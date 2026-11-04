@@ -1,0 +1,15 @@
+# Environment variables
+.env
+.env.*
+
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# CMS PUF datasets
+data/cms_puf/raw/*
+data/cms_puf/processed/*
