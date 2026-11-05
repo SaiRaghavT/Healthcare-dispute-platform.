@@ -12,7 +12,10 @@ export async function getTasks() {
   if (!Array.isArray(parsed) || parsed.some((task) => !task || typeof task.id !== 'string')) {
     throw new Error('Saved demo task data is invalid. Reset the demo data to continue.')
   }
-  return parsed
+  const savedById = new Map(parsed.map((task) => [task.id, task]))
+  const seeded = mockTasks.map((task) => ({ ...task, ...savedById.get(task.id) }))
+  const seededIds = new Set(mockTasks.map((task) => task.id))
+  return [...seeded, ...parsed.filter((task) => !seededIds.has(task.id))]
 }
 
 export async function saveTasks(tasks) {

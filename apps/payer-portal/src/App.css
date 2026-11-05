@@ -549,6 +549,219 @@ button:disabled {
 .status-success { background: #f6efe9; color: #2e2e2e; }
 .status-warn { background: #f8e7d9; color: #6d3a00; }
 .status-neutral { background: #f1f1ef; color: #333333; }
+.status-danger { background: #1d1d1d; color: #ffffff; }
+
+.deadline-overdue,
+.intake-warning {
+  color: #9a3412;
+  font-weight: 700;
+}
+
+.intake-summary {
+  margin: 0 0 1.2rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: 10px;
+  background: #fffaf5;
+}
+
+.intake-summary-card {
+  padding: 0.9rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.intake-summary-card:first-of-type {
+  border-top: 0;
+}
+
+.intake-summary-card .primary-button {
+  margin-top: 0.3rem;
+}
+
+.intake-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem 1rem;
+  margin: 0.75rem 0;
+  font-size: 0.88rem;
+}
+
+.intake-create {
+  margin: 0 0 1.2rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.intake-create summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.intake-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.8rem;
+  margin-top: 0.8rem;
+}
+
+.intake-form-grid label,
+.determination-form label,
+.eligibility-criterion label {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.intake-form-grid input,
+.intake-form-grid select,
+.determination-form input,
+.determination-form textarea,
+.eligibility-criterion input,
+.eligibility-criterion select {
+  width: 100%;
+  min-width: 0;
+}
+
+.case-workspace-summary {
+  display: grid;
+  gap: 0.8rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.case-summary-heading,
+.workflow-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.55rem 1rem;
+}
+
+.case-summary-heading > div {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.case-summary-heading span,
+.workflow-meta {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.case-summary-amount {
+  color: #111111;
+  font-size: 1.25rem;
+}
+
+.workflow-indicator {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.45rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.workflow-indicator li {
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  padding: 0.55rem 0.25rem;
+  border-bottom: 3px solid var(--border);
+  color: var(--muted);
+  text-align: center;
+}
+
+.workflow-indicator li > span {
+  display: grid;
+  place-items: center;
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 50%;
+  background: #eeeeee;
+  color: #111111;
+  font-weight: 800;
+}
+
+.workflow-indicator li.current {
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.workflow-indicator li.complete > span,
+.workflow-indicator li.current > span {
+  background: var(--accent);
+}
+
+.workflow-indicator small {
+  overflow-wrap: anywhere;
+}
+
+.workflow-meta {
+  justify-content: flex-start;
+  gap: 0.4rem 1rem;
+}
+
+.workflow-meta span:last-child {
+  flex-basis: 100%;
+  color: var(--ink);
+}
+
+.eligibility-criterion {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(130px, 0.6fr) minmax(220px, 2fr);
+  align-items: end;
+  gap: 0.6rem;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.readiness-panel,
+.closure-panel,
+.determination-form {
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fffaf5;
+}
+
+.readiness-panel h4,
+.closure-panel h4,
+.determination-form h4 {
+  margin-top: 0;
+}
+
+.determination-form {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.closure-checklist {
+  display: grid;
+  gap: 0.5rem;
+  padding-left: 1.2rem;
+}
+
+.stage-list a,
+.stacked-list a {
+  color: var(--ink);
+  text-decoration-color: var(--accent);
+  text-underline-offset: 0.15em;
+}
+
+.helper-text {
+  color: var(--muted);
+}
 
 .workflow-steps {
   display: grid;
@@ -1043,6 +1256,18 @@ label {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .intake-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .eligibility-criterion {
+    grid-template-columns: minmax(120px, 1fr) minmax(120px, 0.7fr);
+  }
+
+  .eligibility-criterion label:last-child {
+    grid-column: 1 / -1;
+  }
+
   .workflow-guide-list {
     grid-template-columns: 1fr;
   }
@@ -1124,5 +1349,30 @@ label {
 
   .workflow-steps {
     grid-template-columns: 1fr;
+  }
+
+  .workflow-indicator {
+    grid-template-columns: 1fr;
+  }
+
+  .workflow-indicator li {
+    grid-template-columns: 1.65rem 1fr;
+    justify-items: start;
+    text-align: left;
+  }
+
+  .workflow-meta,
+  .intake-facts,
+  .intake-form-grid,
+  .eligibility-criterion {
+    grid-template-columns: 1fr;
+  }
+
+  .eligibility-criterion label:last-child {
+    grid-column: auto;
+  }
+
+  .case-summary-heading {
+    align-items: flex-start;
   }
 }

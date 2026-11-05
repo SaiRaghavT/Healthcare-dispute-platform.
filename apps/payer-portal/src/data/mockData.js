@@ -5,6 +5,7 @@ export const mockDisputes = [
     provider: 'North Valley Cardiology',
     member: 'A. Johnson',
     serviceDate: '2026-02-10',
+    receivedDate: '2026-02-11',
     amount: 1845.25,
     reason: 'Out-of-network anesthesia',
     currentStage: 'Pre-IDR Review',
@@ -20,6 +21,7 @@ export const mockDisputes = [
     allowedAmount: 1280.0,
     paidAmount: 620.0,
     adjustments: 70.5,
+    memberResponsibility: 589.5,
     providerInfo: {
       name: 'North Valley Cardiology',
       taxId: '84-5527741',
@@ -42,6 +44,7 @@ export const mockDisputes = [
       paidAmount: 620.0,
       allowedAmount: 1280.0,
       adjustments: 70.5,
+      memberResponsibility: 589.5,
       diagnosisCodes: ['M25.561', 'E11.9'],
     },
     serviceLines: [
@@ -89,6 +92,10 @@ export const mockDisputes = [
       determination: 'Pending',
       finalAmount: 0,
       paymentStatus: 'Not started',
+      determinationDate: '',
+      determinationDetails: '',
+      determinationDocument: '',
+      paymentDueDate: '',
     },
     documents: [
       { name: 'claim-48391.pdf', type: 'Claim', caseId: 'PD-2048', uploadedDate: '2026-02-12', uploadedBy: 'R. Patel', status: 'Ready' },
@@ -111,10 +118,12 @@ export const mockDisputes = [
     provider: 'Summit Imaging Group',
     member: 'M. Torres',
     serviceDate: '2025-12-04',
+    receivedDate: '2025-12-06',
     amount: 3425.6,
     reason: 'Medical necessity review',
     currentStage: 'Open Negotiation',
     status: 'In Progress',
+    claimReviewComplete: true,
     deadline: '2026-11-15',
     assignedUser: 'K. White',
     priority: 'Medium',
@@ -126,6 +135,7 @@ export const mockDisputes = [
     allowedAmount: 1960.0,
     paidAmount: 930.0,
     adjustments: 130.0,
+    memberResponsibility: 900,
     providerInfo: {
       name: 'Summit Imaging Group',
       taxId: '61-8895002',
@@ -148,6 +158,7 @@ export const mockDisputes = [
       paidAmount: 930.0,
       allowedAmount: 1960.0,
       adjustments: 130.0,
+      memberResponsibility: 900,
       diagnosisCodes: ['J45.901', 'R07.9'],
     },
     serviceLines: [
@@ -204,6 +215,10 @@ export const mockDisputes = [
       determination: 'Pending',
       finalAmount: 0,
       paymentStatus: 'Not started',
+      determinationDate: '',
+      determinationDetails: '',
+      determinationDocument: '',
+      paymentDueDate: '',
     },
     documents: [
       { name: 'claim-47214.pdf', type: 'Claim', caseId: 'PD-2019', uploadedDate: '2025-12-05', uploadedBy: 'K. White', status: 'Ready' },
@@ -211,6 +226,7 @@ export const mockDisputes = [
     ],
     tasks: [
       { id: 'T-2034', title: 'Review provider offer', status: 'In Progress', assignee: 'K. White', dueDate: '2026-11-14' },
+      { id: 'T-2035', title: 'Review negotiation deadline', status: 'Open', assignee: 'Brendan Pierce', dueDate: '2026-11-14' },
     ],
     communications: [
       { from: 'Member', subject: 'Coverage concern', date: '2026-03-10', summary: 'Member reported duplicate billing questions and requested a response.' },
@@ -226,10 +242,12 @@ export const mockDisputes = [
     provider: 'Aurora Surgical Center',
     member: 'P. Nguyen',
     serviceDate: '2025-11-18',
+    receivedDate: '2025-11-20',
     amount: 2080.0,
     reason: 'Billing discrepancy',
     currentStage: 'IDR Management',
     status: 'Awaiting Determination',
+    claimReviewComplete: true,
     deadline: '2026-11-18',
     assignedUser: 'M. Cruz',
     priority: 'High',
@@ -241,6 +259,7 @@ export const mockDisputes = [
     allowedAmount: 1380.0,
     paidAmount: 540.0,
     adjustments: 85.0,
+    memberResponsibility: 755,
     providerInfo: {
       name: 'Aurora Surgical Center',
       taxId: '81-6623901',
@@ -263,6 +282,7 @@ export const mockDisputes = [
       paidAmount: 540.0,
       allowedAmount: 1380.0,
       adjustments: 85.0,
+      memberResponsibility: 755,
       diagnosisCodes: ['N30.00', 'G47.33'],
     },
     serviceLines: [
@@ -310,6 +330,10 @@ export const mockDisputes = [
       determination: 'Awaiting external determination',
       finalAmount: 0,
       paymentStatus: 'Pending',
+      determinationDate: '',
+      determinationDetails: '',
+      determinationDocument: '',
+      paymentDueDate: '',
     },
     documents: [
       { name: 'idr-submission.pdf', type: 'IDR', caseId: 'PD-1988', uploadedDate: '2026-02-05', uploadedBy: 'M. Cruz', status: 'Submitted' },
@@ -331,6 +355,7 @@ export const mockDisputes = [
     provider: 'Bay Harbor Orthopedics',
     member: 'L. Brooks',
     serviceDate: '2025-10-11',
+    receivedDate: '2025-10-13',
     amount: 2980.5,
     reason: 'Facility billing discrepancy',
     currentStage: 'CRM Follow-up',
@@ -346,6 +371,7 @@ export const mockDisputes = [
     allowedAmount: 2265.0,
     paidAmount: 2265.0,
     adjustments: 0,
+    memberResponsibility: 0,
     providerInfo: {
       name: 'Bay Harbor Orthopedics',
       taxId: '68-2904510',
@@ -368,6 +394,7 @@ export const mockDisputes = [
       paidAmount: 2265.0,
       allowedAmount: 2265.0,
       adjustments: 0,
+      memberResponsibility: 0,
       diagnosisCodes: ['M17.11', 'S83.211A'],
     },
     serviceLines: [
@@ -411,6 +438,10 @@ export const mockDisputes = [
       determination: 'Resolved',
       finalAmount: 2265.0,
       paymentStatus: 'Paid',
+      determinationDate: '',
+      determinationDetails: '',
+      determinationDocument: '',
+      paymentDueDate: '',
     },
     documents: [
       { name: 'settlement-letter.pdf', type: 'Settlement', caseId: 'PD-1942', uploadedDate: '2025-11-13', uploadedBy: 'J. Nguyen', status: 'Closed' },
@@ -432,10 +463,11 @@ export const mockDisputes = [
     provider: 'Cedar Health Associates',
     member: 'S. Daniels',
     serviceDate: '2025-09-29',
+    receivedDate: '2025-10-01',
     amount: 1450.0,
     reason: 'Coordination of benefits',
     currentStage: 'Pre-IDR Review',
-    status: 'Needs More Info',
+    status: 'Needs information',
     deadline: '2026-11-16',
     assignedUser: 'T. Ross',
     priority: 'Medium',
@@ -447,6 +479,7 @@ export const mockDisputes = [
     allowedAmount: 990.0,
     paidAmount: 350.0,
     adjustments: 60.0,
+    memberResponsibility: 580,
     providerInfo: {
       name: 'Cedar Health Associates',
       taxId: '91-4203364',
@@ -469,6 +502,7 @@ export const mockDisputes = [
       paidAmount: 350.0,
       allowedAmount: 990.0,
       adjustments: 60.0,
+      memberResponsibility: 580,
       diagnosisCodes: ['Z00.121', 'E78.5'],
     },
     serviceLines: [
@@ -512,6 +546,10 @@ export const mockDisputes = [
       determination: 'Pending',
       finalAmount: 0,
       paymentStatus: 'Not started',
+      determinationDate: '',
+      determinationDetails: '',
+      determinationDocument: '',
+      paymentDueDate: '',
     },
     documents: [
       { name: 'cob-supporting-docs.pdf', type: 'Coverage', caseId: 'PD-1920', uploadedDate: '2025-09-30', uploadedBy: 'T. Ross', status: 'Needs review' },
@@ -532,6 +570,7 @@ export const mockDisputes = [
 export const mockTasks = [
   { id: 'T-1001', title: 'Validate QPA comparison', caseId: 'PD-2048', status: 'Open', assignee: 'R. Patel', dueDate: '2026-11-10' },
   { id: 'T-2034', title: 'Review provider offer', caseId: 'PD-2019', status: 'In Progress', assignee: 'K. White', dueDate: '2026-11-14' },
+  { id: 'T-2035', title: 'Review negotiation deadline', caseId: 'PD-2019', status: 'Open', assignee: 'Brendan Pierce', dueDate: '2026-11-14' },
   { id: 'T-3002', title: 'Monitor IDR status', caseId: 'PD-1988', status: 'Open', assignee: 'M. Cruz', dueDate: '2026-11-20' },
   { id: 'T-4920', title: 'Collect COB documentation', caseId: 'PD-1920', status: 'Open', assignee: 'T. Ross', dueDate: '2026-11-17' },
 ]
