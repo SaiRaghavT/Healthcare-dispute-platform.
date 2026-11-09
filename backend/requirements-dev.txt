@@ -1,0 +1,5 @@
+-r requirements.txt
+
+# API tests (FastAPI TestClient uses HTTPX).
+pytest==8.3.5
+httpx==0.28.1

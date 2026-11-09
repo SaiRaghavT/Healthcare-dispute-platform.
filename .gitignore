@@ -8,7 +8,13 @@
 __pycache__/
 *.py[cod]
 .venv/
+.venv311/
 venv/
+
+# Node.js
+node_modules/
+apps/payer-portal/dist/
+apps/payer-portal/*.tsbuildinfo
 
 # CMS PUF datasets
 data/cms_puf/raw/*
