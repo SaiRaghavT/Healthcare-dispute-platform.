@@ -1,4 +1,4 @@
-﻿import os
+import os
 from pathlib import Path
 from collections.abc import Generator
 
@@ -6,6 +6,8 @@ from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session, sessionmaker
+
+from backend.app.core.base import Base
 
 
 # Load environment variables from project root

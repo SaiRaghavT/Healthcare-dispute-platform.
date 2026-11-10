@@ -1,7 +1,10 @@
-﻿from fastapi import FastAPI
+from fastapi import FastAPI
 
 from backend.app.api.provider_preidr import (
     router as provider_preidr_router,
+)
+from backend.app.modules.provider_preidr.agents.document_intake.router import (
+    router as document_router,
 )
 
 app = FastAPI(
@@ -14,6 +17,10 @@ app = FastAPI(
 )
 
 app.include_router(provider_preidr_router)
+app.include_router(
+    document_router,
+    prefix="/api/v1/provider-preidr",
+)
 
 
 @app.get("/health", tags=["System"], summary="Health check")
