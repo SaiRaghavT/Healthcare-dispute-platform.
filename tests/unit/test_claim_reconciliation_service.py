@@ -117,3 +117,17 @@ def test_missing_comparison_values_return_insufficient_data(
 
     assert result["status"] == "INSUFFICIENT_DATA"
     assert result["summary"]["matched_fields"] == 0
+
+
+def test_empty_unprovided_diagnosis_codes_are_unavailable_not_invalid(
+    dispute,
+    document_result,
+):
+    dispute["claim"]["diagnosisCodes"] = []
+
+    result = reconcile_claim(dispute, document_result)
+
+    assert result["comparisons"]["diagnosis_codes"]["status"] == "NOT_AVAILABLE"
+    assert result["summary"]["invalid_fields"] == 0
+    assert result["summary"]["unavailable_fields"] == 1
+    assert result["status"] == "INSUFFICIENT_DATA"

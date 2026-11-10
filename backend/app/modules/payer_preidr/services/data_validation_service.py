@@ -492,7 +492,11 @@ def validate_conflicts(
                     recommended_action="Resolve reconciliation discrepancies prior to Pre-IDR settlement.",
                 )
             )
-        elif recon_status in ("INVALID_DATA", "DOCUMENT_REVIEW_REQUIRED"):
+        elif recon_status in (
+            "INVALID_DATA",
+            "DOCUMENT_REVIEW_REQUIRED",
+            "INSUFFICIENT_DATA",
+        ):
             issues.append(
                 ValidationIssue(
                     category=CATEGORY_CONFLICT,

@@ -1,4 +1,20 @@
-from fastapi import FastAPI
+import logging
+import os
+from contextlib import asynccontextmanager
+from uuid import UUID, uuid4
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from psycopg2 import Error as PsycopgError
+
+from backend.app.core.database import close_db_pool, get_db_connection
+from backend.app.core.authorization import oidc_configuration_is_ready
+from backend.app.core.upload_limits import UploadRequestLimitMiddleware
+
+from backend.app.api.dispute_intake import (
+    router as dispute_intake_router,
+)
 
 from backend.app.api.document_intelligence import (
     router as document_intelligence_router,
@@ -9,14 +25,71 @@ from backend.app.api.claim_reconciliation import (
 from backend.app.api.data_validation import (
     router as data_validation_router,
 )
+from backend.app.api.preidr_workflow import (
+    router as preidr_workflow_router,
+)
+from backend.app.api.tenant_admin import router as tenant_admin_router
+
+
+is_production = os.getenv("APP_ENV", "").casefold() == "production"
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    try:
+        yield
+    finally:
+        close_db_pool()
 
 
 app = FastAPI(
     title="Healthcare Dispute Platform",
     description="API services for the Payer Pre-IDR CRM platform.",
     version="1.0.0",
+    docs_url=None if is_production else "/docs",
+    redoc_url=None if is_production else "/redoc",
+    lifespan=lifespan,
 )
 
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+if "*" in allowed_origins:
+    raise RuntimeError("CORS_ALLOWED_ORIGINS must contain explicit origins, not '*'.")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=[
+        "Accept",
+        "Authorization",
+        "Content-Type",
+        "Idempotency-Key",
+        "X-Organization-ID",
+        "X-Trace-ID",
+    ],
+)
+app.add_middleware(UploadRequestLimitMiddleware)
+
+
+@app.middleware("http")
+async def add_trace_id(request: Request, call_next):
+    supplied = request.headers.get("X-Trace-ID", "")
+    try:
+        trace_id = str(uuid4()) if not supplied else str(UUID(supplied))
+    except (ValueError, AttributeError):
+        trace_id = str(uuid4())
+    request.state.trace_id = trace_id
+    response = await call_next(request)
+    response.headers["X-Trace-ID"] = trace_id
+    return response
+
+
+# Register PY-01 Dispute Intake API
+app.include_router(dispute_intake_router)
 
 # Register PY-02 Document Intelligence API
 app.include_router(document_intelligence_router)
@@ -26,6 +99,10 @@ app.include_router(claim_reconciliation_router)
 
 # Register PY-04 Data Validation API
 app.include_router(data_validation_router)
+
+# Coordinated PY-01 to PY-04 workflow API
+app.include_router(preidr_workflow_router)
+app.include_router(tenant_admin_router)
 
 
 @app.get("/", tags=["Health"])
@@ -42,3 +119,81 @@ async def health_check():
         "status": "healthy",
         "application": "Healthcare Dispute Platform",
     }
+
+
+@app.get("/ready", tags=["Health"])
+async def readiness_check():
+    if not oidc_configuration_is_ready():
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "reason": "authentication is not configured"},
+        )
+    connection = None
+    try:
+        connection = get_db_connection()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT
+                    to_regclass('workflow_executions'),
+                    to_regclass('workflow_execution_events'),
+                    EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_name = 'workflow_executions'
+                          AND column_name = 'trace_id'
+                    ),
+                    EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_name = 'workflow_execution_events'
+                          AND column_name = 'duration_ms'
+                    ),
+                    to_regclass('organizations'),
+                    to_regclass('organization_memberships'),
+                    EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_name = 'workflow_executions'
+                          AND column_name = 'organization_id'
+                    ),
+                    EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_name = 'disputes'
+                          AND column_name = 'organization_id'
+                    )
+                """
+            )
+            (
+                execution_table,
+                events_table,
+                has_trace,
+                has_duration,
+                organizations_table,
+                memberships_table,
+                execution_tenant,
+                dispute_tenant,
+            ) = cursor.fetchone()
+        if not all(
+            (
+                execution_table,
+                events_table,
+                has_trace,
+                has_duration,
+                organizations_table,
+                memberships_table,
+                execution_tenant,
+                dispute_tenant,
+            )
+        ):
+            return JSONResponse(
+                status_code=503,
+                content={"status": "not_ready", "reason": "required database migrations are missing"},
+            )
+        return {"status": "ready", "database": "available"}
+    except (PsycopgError, RuntimeError):
+        logging.getLogger(__name__).error("Readiness check failed: database unavailable.")
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "reason": "database unavailable"},
+        )
+    finally:
+        if connection is not None:
+            connection.close()

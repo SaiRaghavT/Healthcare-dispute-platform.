@@ -32,7 +32,8 @@ DATE_FIELDS = (
 
 
 def _normalized(value: object) -> str:
-    return str(value or "").strip().casefold()
+    # Match PostgreSQL LOWER(BTRIM(...)) used by the repository lookup.
+    return str(value or "").strip().lower()
 
 
 def get_missing_fields(payload: Mapping[str, object]) -> list[str]:

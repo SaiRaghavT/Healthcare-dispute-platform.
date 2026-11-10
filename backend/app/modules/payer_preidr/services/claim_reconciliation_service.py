@@ -64,14 +64,21 @@ def compare_values(
     data_type: str,
 ) -> dict[str, Any]:
 
-    if dispute_value is None or dispute_value == "":
+    def is_missing(value: Any) -> bool:
+        return (
+            value is None
+            or (isinstance(value, str) and not value.strip())
+            or (isinstance(value, (list, tuple, set)) and not value)
+        )
+
+    if is_missing(dispute_value):
         return {
             "status": "NOT_AVAILABLE",
             "dispute_value": dispute_value,
             "document_value": document_value,
         }
 
-    if document_value is None or document_value == "":
+    if is_missing(document_value):
         return {
             "status": "NOT_AVAILABLE",
             "dispute_value": dispute_value,

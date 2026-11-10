@@ -124,6 +124,43 @@ class DocumentIntelligenceAPITests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("document content", response.json()["detail"].lower())
 
+    def test_analyze_rejects_oversized_upload_before_processing(self):
+        response = self.client.post(
+            "/api/payer-preidr/documents/analyze",
+            files={
+                "file": (
+                    "large.txt",
+                    io.BytesIO(b"x" * (10 * 1024 * 1024 + 1)),
+                    "text/plain",
+                ),
+            },
+        )
+
+        self.assertEqual(response.status_code, 413)
+
+    def test_request_body_middleware_rejects_excessive_multipart_body(self):
+        response = self.client.post(
+            "/api/payer-preidr/documents/analyze",
+            files={
+                "file": (
+                    "large.txt",
+                    io.BytesIO(b"x" * (12 * 1024 * 1024)),
+                    "text/plain",
+                ),
+            },
+        )
+
+        self.assertEqual(response.status_code, 413)
+
+    def test_analyze_rejects_mismatched_file_extension_and_content(self):
+        response = self.client.post(
+            "/api/payer-preidr/documents/analyze",
+            files={"file": ("document.pdf", b"not a pdf", "application/pdf")},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["detail"], "Uploaded document content is invalid.")
+
 
 if __name__ == "__main__":
     unittest.main()

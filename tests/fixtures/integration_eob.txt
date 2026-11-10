@@ -1,0 +1,15 @@
+EXPLANATION OF BENEFITS (EOB)
+
+Claim Number: CLM-INT-1001
+Member ID: MEM-1001
+Provider NPI: 1234567893
+Date of Service: 2026-10-15
+
+Billed Amount: 1500.00
+Allowed Amount: 1200.00
+Paid Amount: 1000.00
+
+Diagnosis Code: J18.9
+CPT Code: 99213
+
+Claim Status: Processed

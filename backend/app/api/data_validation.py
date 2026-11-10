@@ -1,6 +1,13 @@
 from typing import Any
+import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+
+from backend.app.core.authorization import (
+    AuthenticatedActor,
+    Permission,
+    require_permission,
+)
 
 from backend.app.modules.payer_preidr.agents.data_validation_agent import (
     data_validation_agent,
@@ -11,12 +18,16 @@ router = APIRouter(
     prefix="/api/payer-preidr/validation",
     tags=["PY-04 Data Validation"],
 )
+logger = logging.getLogger(__name__)
 
 
 @router.post("/validate")
 @router.post("/run")
 async def run_data_validation(
     payload: dict[str, Any],
+    _actor: AuthenticatedActor = Depends(
+        require_permission(Permission.DISPUTE_VALIDATION)
+    ),
 ):
     """
     Validate a complete or partial dispute package.
@@ -67,8 +78,14 @@ async def run_data_validation(
             "data": result,
         }
 
-    except (ValueError, TypeError) as error:
+    except (ValueError, TypeError):
         raise HTTPException(
             status_code=400,
-            detail=str(error),
-        ) from error
+            detail="Dispute package could not be validated.",
+        ) from None
+    except Exception as exc:
+        logger.error("Dispute validation failed error_type=%s", type(exc).__name__)
+        raise HTTPException(
+            status_code=500,
+            detail="Dispute package validation could not be completed.",
+        ) from None
