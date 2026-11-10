@@ -13,3 +13,6 @@ venv/
 # CMS PUF datasets
 data/cms_puf/raw/*
 data/cms_puf/processed/*
+
+# Database dumps
+*.dump

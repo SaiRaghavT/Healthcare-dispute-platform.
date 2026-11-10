@@ -1,0 +1,86 @@
+from typing import Any
+
+from backend.app.modules.payer_preidr.graph.document_intelligence_graph import (
+    document_intelligence_graph,
+)
+
+
+class DocumentIntelligenceAgent:
+    """
+    PY-02: Document Intelligence Agent.
+
+    Responsibilities:
+    1. Accept an uploaded document.
+    2. Execute the document intelligence LangGraph workflow.
+    3. Extract and classify document information using ML/NLP.
+    4. Provide calibrated confidence scores and validation.
+    5. Return structured fields and processing status.
+    6. Flag documents and fields that require manual review.
+    """
+
+    def __init__(self):
+        self.graph = document_intelligence_graph
+
+    def process_document(
+        self,
+        filename: str,
+        content: bytes,
+    ) -> dict[str, Any]:
+        """
+        Process a single uploaded document.
+
+        Args:
+            filename: Original uploaded filename.
+            content: Raw document bytes.
+
+        Returns:
+            Structured document intelligence result.
+
+        Raises:
+            ValueError: If required input is missing.
+            DocumentExtractionError: If document extraction fails.
+        """
+
+        if not isinstance(filename, str) or not filename.strip():
+            raise ValueError("A valid filename is required.")
+
+        if not isinstance(content, bytes) or not content:
+            raise ValueError("Valid document content is required.")
+
+        initial_state = {
+            "filename": filename.strip(),
+            "content": content,
+        }
+
+        result = self.graph.invoke(initial_state)
+
+        return {
+            "filename": result.get("filename"),
+            "file_type": result.get("file_type"),
+            "page_count": result.get("page_count"),
+            "character_count": result.get("character_count"),
+            "document_type": result.get("document_type"),
+            "classification_confidence": result.get(
+                "classification_confidence"
+            ),
+            "matched_keywords": result.get("matched_keywords", []),
+            "extracted_fields": result.get("extracted_fields", {}),
+            "status": result.get("status"),
+            "review_required": result.get("review_required", True),
+            # ML/NLP enhancements
+            "classification_method": result.get("classification_method", "ML"),
+            "class_probabilities": result.get("class_probabilities", {}),
+            "field_confidences": result.get("field_confidences", {}),
+            "overall_quality": result.get("overall_quality", 0.0),
+            "field_evidence": result.get("field_evidence", {}),
+            "normalized_values": result.get("normalized_values", {}),
+            "validation_errors": result.get("validation_errors", []),
+            "review_reasons": result.get("review_reasons", []),
+            "recommended_actions": result.get("recommended_actions", []),
+            "conflicts": result.get("conflicts", []),
+            "extraction_method": result.get("extraction_method", "NLP_HYBRID"),
+        }
+
+
+# Reusable agent instance for application integration.
+document_intelligence_agent = DocumentIntelligenceAgent()
