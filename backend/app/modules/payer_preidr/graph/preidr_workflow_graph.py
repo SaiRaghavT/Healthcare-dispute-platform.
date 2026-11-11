@@ -23,6 +23,9 @@ from backend.app.modules.payer_preidr.agents.dispute_intake_agent import (
 from backend.app.modules.payer_preidr.agents.document_intelligence_agent import (
     document_intelligence_agent,
 )
+from backend.app.modules.payer_preidr.graph.payment_validation_graph import (
+    payment_validation_graph,
+)
 from backend.app.modules.payer_preidr.repositories import dispute_repository
 from backend.app.modules.payer_preidr.repositories import workflow_repository
 from backend.app.modules.payer_preidr.services.document_extraction_service import (
@@ -47,12 +50,13 @@ class PreIDRWorkflowState(TypedDict, total=False):
     document_result: dict[str, Any]
     reconciliation_result: dict[str, Any]
     validation_result: dict[str, Any]
+    payment_validation_result: dict[str, Any]
     agent_status: dict[str, str]
     errors: list[dict[str, Any]]
     workflow_status: str
 
 
-_AGENTS = ("PY-01", "PY-02", "PY-03", "PY-04")
+_AGENTS = ("PY-01", "PY-02", "PY-03", "PY-04", "PY-06")
 DOCUMENT_TIMEOUT_SECONDS = 30
 _DOCUMENT_WORKER_LIMIT = asyncio.Semaphore(2)
 
@@ -194,6 +198,7 @@ def _persistable_state(state: PreIDRWorkflowState, duration_ms: int) -> dict[str
         "document_result",
         "reconciliation_result",
         "validation_result",
+        "payment_validation_result",
         "agent_status",
         "errors",
     )
@@ -363,6 +368,42 @@ def run_py04(state: PreIDRWorkflowState) -> dict[str, Any]:
     return {"validation_result": result, "agent_status": statuses}
 
 
+def run_py06(state: PreIDRWorkflowState) -> dict[str, Any]:
+    try:
+        result = payment_validation_graph.invoke(
+            {
+                "dispute": state["dispute"],
+                "document_result": state["document_result"],
+                "reconciliation_result": state["reconciliation_result"],
+                "validation_result": state["validation_result"],
+            }
+        )
+        if result.get("error") or not isinstance(
+            result.get("payment_validation_result"), dict
+        ):
+            raise ValueError("Payment validation graph returned no result.")
+    except (ValueError, TypeError):
+        return _failed(
+            state,
+            "PY-06",
+            "PAYMENT_VALIDATION_FAILED",
+            "Payment validation could not be completed.",
+        )
+    except Exception:
+        return _failed(
+            state,
+            "PY-06",
+            "PAYMENT_VALIDATION_FAILED",
+            "Payment validation could not be completed.",
+        )
+    statuses = dict(state.get("agent_status", {}))
+    statuses["PY-06"] = "COMPLETED"
+    return {
+        "payment_validation_result": result["payment_validation_result"],
+        "agent_status": statuses,
+    }
+
+
 def finalize(state: PreIDRWorkflowState) -> dict[str, str]:
     statuses = dict(state.get("agent_status", {}))
     for agent in _AGENTS:
@@ -393,6 +434,7 @@ def build_preidr_workflow_graph():
     graph.add_node("py02_document", _checkpoint_node("PY-02", run_py02))
     graph.add_node("py03_reconciliation", _checkpoint_node("PY-03", run_py03))
     graph.add_node("py04_validation", _checkpoint_node("PY-04", run_py04))
+    graph.add_node("py06_payment_validation", _checkpoint_node("PY-06", run_py06))
     graph.add_node("finalize", _checkpoint_node("FINALIZE", finalize))
     graph.add_conditional_edges(
         START,
@@ -404,6 +446,7 @@ def build_preidr_workflow_graph():
                     ("PY-02", "py02_document"),
                     ("PY-03", "py03_reconciliation"),
                     ("PY-04", "py04_validation"),
+                    ("PY-06", "py06_payment_validation"),
                 )
                 if state.get("agent_status", {}).get(agent) != "COMPLETED"
             ),
@@ -414,6 +457,7 @@ def build_preidr_workflow_graph():
             "py02_document": "py02_document",
             "py03_reconciliation": "py03_reconciliation",
             "py04_validation": "py04_validation",
+            "py06_payment_validation": "py06_payment_validation",
             "finalize": "finalize",
         },
     )
@@ -429,7 +473,19 @@ def build_preidr_workflow_graph():
         "py03_reconciliation", lambda state: _next(state, "PY-03", "py04_validation"),
         {"py04_validation": "py04_validation", "finalize": "finalize"},
     )
-    graph.add_edge("py04_validation", "finalize")
+    graph.add_conditional_edges(
+        "py04_validation",
+        lambda state: _next(
+            state,
+            "PY-04",
+            "py06_payment_validation",
+        ),
+        {
+            "py06_payment_validation": "py06_payment_validation",
+            "finalize": "finalize",
+        },
+    )
+    graph.add_edge("py06_payment_validation", "finalize")
     graph.add_edge("finalize", END)
     return graph.compile()
 

@@ -49,8 +49,8 @@ def create_or_get_execution(
                         id, idempotency_key, request_hash, intake_payload,
                         trace_id,
                         document_extension, document_content, workflow_state,
-                        organization_id
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        organization_id, agent_status
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (organization_id, idempotency_key) DO NOTHING
                     """,
                     (
@@ -63,6 +63,18 @@ def create_or_get_execution(
                         Binary(encrypt_workflow_value(document_content)),
                         Binary(_seal_json({})),
                         UUID(organization_id),
+                        Json(
+                            {
+                                agent: "PENDING"
+                                for agent in (
+                                    "PY-01",
+                                    "PY-02",
+                                    "PY-03",
+                                    "PY-04",
+                                    "PY-06",
+                                )
+                            }
+                        ),
                     ),
                 )
                 created = cursor.rowcount == 1

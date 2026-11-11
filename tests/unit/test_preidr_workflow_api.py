@@ -16,12 +16,16 @@ class PreIDRWorkflowAPITests(unittest.TestCase):
         self.workflow_id = str(uuid4())
         self.workflow_result = {
             "workflow_status": "COMPLETED",
-            "agent_status": {f"PY-0{i}": "COMPLETED" for i in range(1, 5)},
+            "agent_status": {
+                **{f"PY-0{i}": "COMPLETED" for i in range(1, 5)},
+                "PY-06": "COMPLETED",
+            },
             "errors": [],
             "dispute": {"id": "PD-1"},
             "document_result": {"document_type": "EOB"},
             "reconciliation_result": {"status": "MATCHED"},
             "validation_result": {"status": "VALID"},
+            "payment_validation_result": {"agent_id": "PY-06", "status": "PASSED"},
         }
         self.execution_record = {
             "id": self.workflow_id,
@@ -79,6 +83,10 @@ class PreIDRWorkflowAPITests(unittest.TestCase):
         self.assertTrue(body["success"])
         self.assertEqual(body["workflow_status"], "COMPLETED")
         self.assertEqual(body["data"]["validation_result"]["status"], "VALID")
+        self.assertEqual(
+            body["data"]["payment_validation_result"]["agent_id"],
+            "PY-06",
+        )
         invoke.assert_awaited_once()
 
     def test_rejects_non_object_intake_json(self):
@@ -139,6 +147,7 @@ class PreIDRWorkflowAPITests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("document_content", response.json())
         self.assertEqual(response.json()["workflow_status"], "PARTIAL")
+        self.assertEqual(response.json()["agent_status"]["PY-06"], "SKIPPED")
 
     def test_status_endpoint_validates_workflow_id(self):
         response = self.client.get("/api/payer-preidr/workflows/not-a-uuid")
@@ -222,6 +231,7 @@ class PreIDRWorkflowAPITests(unittest.TestCase):
                 "PY-02": "FAILED",
                 "PY-03": "SKIPPED",
                 "PY-04": "SKIPPED",
+                "PY-06": "SKIPPED",
             },
             "error_details": [
                 {
@@ -238,6 +248,7 @@ class PreIDRWorkflowAPITests(unittest.TestCase):
                     "PY-02": "FAILED",
                     "PY-03": "SKIPPED",
                     "PY-04": "SKIPPED",
+                    "PY-06": "SKIPPED",
                 },
                 "errors": [
                     {
@@ -281,6 +292,7 @@ class PreIDRWorkflowAPITests(unittest.TestCase):
         invocation_state = invoke.await_args.args[0]
         self.assertEqual(invocation_state["agent_status"]["PY-01"], "COMPLETED")
         self.assertEqual(invocation_state["agent_status"]["PY-02"], "PENDING")
+        self.assertEqual(invocation_state["agent_status"]["PY-06"], "PENDING")
         self.assertEqual(invocation_state["errors"], [])
 
     def test_database_unavailable_returns_safe_response(self):

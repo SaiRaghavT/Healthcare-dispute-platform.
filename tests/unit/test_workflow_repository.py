@@ -39,6 +39,8 @@ class WorkflowRepositoryTests(unittest.TestCase):
             "ON CONFLICT (organization_id, idempotency_key) DO NOTHING",
             self.cursor.execute.call_args_list[0].args[0],
         )
+        initial_status = self.cursor.execute.call_args_list[0].args[1][9].adapted
+        self.assertEqual(initial_status["PY-06"], "PENDING")
 
     def test_idempotency_key_cannot_be_reused_with_different_request(self):
         self.cursor.fetchone.return_value = (self.execution_id, "original")

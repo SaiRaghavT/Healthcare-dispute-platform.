@@ -28,7 +28,7 @@ from backend.app.modules.payer_preidr.services.intake_service import validate_in
 
 MAX_INTAKE_JSON_SIZE = 64 * 1024
 _SAFE_KEY = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
-_AGENTS = ("PY-01", "PY-02", "PY-03", "PY-04")
+_AGENTS = ("PY-01", "PY-02", "PY-03", "PY-04", "PY-06")
 _MAX_FIELD_LENGTHS = {
     "claimId": 128,
     "provider": 256,
@@ -51,6 +51,7 @@ class WorkflowData(BaseModel):
     document_result: dict[str, Any] | None = None
     reconciliation_result: dict[str, Any] | None = None
     validation_result: dict[str, Any] | None = None
+    payment_validation_result: dict[str, Any] | None = None
 
 
 class WorkflowResponse(BaseModel):
@@ -76,13 +77,19 @@ def _workflow_response(
     status: str | None = None,
 ) -> dict[str, Any]:
     result_status = status or state.get("workflow_status", "RUNNING")
+    agent_status = dict(
+        state.get("agent_status", {agent: "PENDING" for agent in _AGENTS})
+    )
+    for agent in _AGENTS:
+        agent_status.setdefault(
+            agent,
+            "SKIPPED" if result_status in ("COMPLETED", "PARTIAL", "FAILED") else "PENDING",
+        )
     return {
         "success": result_status == "COMPLETED",
         "workflow_id": workflow_id,
         "workflow_status": result_status,
-        "agent_status": state.get(
-            "agent_status", {agent: "PENDING" for agent in _AGENTS}
-        ),
+        "agent_status": agent_status,
         "errors": state.get("errors", []),
         "data": {
             key: state.get(key)
@@ -91,18 +98,23 @@ def _workflow_response(
                 "document_result",
                 "reconciliation_result",
                 "validation_result",
+                "payment_validation_result",
             )
         },
     }
 
 
 def _status_payload(record: dict[str, Any]) -> dict[str, Any]:
+    agent_status = dict(record["agent_status"])
+    terminal = record["workflow_status"] in ("COMPLETED", "PARTIAL", "FAILED")
+    for agent in _AGENTS:
+        agent_status.setdefault(agent, "SKIPPED" if terminal else "PENDING")
     return {
         "workflow_id": record["workflow_id"],
         "dispute_id": record["dispute_id"],
         "current_stage": record["current_stage"],
         "workflow_status": record["workflow_status"],
-        "agent_status": record["agent_status"],
+        "agent_status": agent_status,
         "started_at": record["started_at"],
         "completed_at": record["completed_at"],
         "errors": record["errors"],
@@ -272,6 +284,8 @@ async def run_preidr_workflow(
 
         saved = record["workflow_state"]
         statuses = dict(saved.get("agent_status", {agent: "PENDING" for agent in _AGENTS}))
+        for agent in _AGENTS:
+            statuses.setdefault(agent, "PENDING")
         errors = list(record["error_details"] or [])
         retryable_agents = {
             error.get("agent")

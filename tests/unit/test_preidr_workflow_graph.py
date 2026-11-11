@@ -29,6 +29,11 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
         }
         self.reconciliation = {"status": "MATCHED", "comparisons": {}}
         self.validation = {"status": "VALID", "is_valid": True}
+        self.payment_validation = {
+            "agent_id": "PY-06",
+            "status": "PASSED",
+            "review_required": False,
+        }
 
     def invoke(self, persistent=False, state_updates=None):
         state = {
@@ -67,6 +72,10 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             order.append("PY-04")
             self.assertEqual(kwargs["reconciliation_result"], self.reconciliation)
             return self.validation
+        def payment_validate(state):
+            order.append("PY-06")
+            self.assertEqual(state["validation_result"], self.validation)
+            return {"payment_validation_result": self.payment_validation}
 
         with (
             patch.object(workflow.dispute_repository, "find_existing_disputes", return_value=[]),
@@ -76,13 +85,15 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             patch.object(workflow, "_analyze_document_isolated", new=AsyncMock(side_effect=lambda *args: analyze(*args))),
             patch.object(workflow.claim_reconciliation_agent, "run", side_effect=reconcile),
             patch.object(workflow.data_validation_agent, "validate", side_effect=validate),
+            patch.object(workflow.payment_validation_graph, "invoke", side_effect=payment_validate),
         ):
             result = self.invoke()
 
-        self.assertEqual(order, ["PY-01", "PY-02", "PY-03", "PY-04"])
+        self.assertEqual(order, ["PY-01", "PY-02", "PY-03", "PY-04", "PY-06"])
         self.assertEqual(result["workflow_status"], "COMPLETED")
         self.assertEqual(set(result["agent_status"].values()), {"COMPLETED"})
         self.assertEqual(result["validation_result"], self.validation)
+        self.assertEqual(result["payment_validation_result"], self.payment_validation)
 
     def test_checkpoints_each_agent_and_terminal_state(self):
         fake_intake = SimpleNamespace(
@@ -98,18 +109,27 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             patch.object(workflow, "_analyze_document_isolated", new=AsyncMock(return_value=self.document)),
             patch.object(workflow.claim_reconciliation_agent, "run", return_value=self.reconciliation),
             patch.object(workflow.data_validation_agent, "validate", return_value=self.validation),
+            patch.object(
+                workflow.payment_validation_graph,
+                "invoke",
+                return_value={"payment_validation_result": self.payment_validation},
+            ),
             patch.object(workflow.workflow_repository, "checkpoint") as checkpoint,
         ):
             result = self.invoke(persistent=True)
 
         self.assertEqual(result["workflow_status"], "COMPLETED")
-        self.assertEqual(checkpoint.call_count, 5)
+        self.assertEqual(checkpoint.call_count, 6)
         first_state = checkpoint.call_args_list[0].kwargs["workflow_state"]
         self.assertEqual(first_state["agent_status"]["PY-01"], "COMPLETED")
         self.assertNotIn("content", first_state)
         self.assertEqual(
             checkpoint.call_args_list[-1].kwargs["overall_status"],
             "COMPLETED",
+        )
+        self.assertIn(
+            "payment_validation_result",
+            checkpoint.call_args_list[-1].kwargs["workflow_state"],
         )
 
     def test_graph_resumes_after_completed_intake(self):
@@ -119,6 +139,13 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             patch.object(workflow, "_analyze_document_isolated", new=AsyncMock(side_effect=lambda *args: order.append("PY-02") or self.document)),
             patch.object(workflow.claim_reconciliation_agent, "run", side_effect=lambda **kwargs: order.append("PY-03") or self.reconciliation),
             patch.object(workflow.data_validation_agent, "validate", side_effect=lambda **kwargs: order.append("PY-04") or self.validation),
+            patch.object(
+                workflow.payment_validation_graph,
+                "invoke",
+                side_effect=lambda state: order.append("PY-06") or {
+                    "payment_validation_result": self.payment_validation
+                },
+            ),
         ):
             result = self.invoke(
                 state_updates={
@@ -127,13 +154,64 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                         "PY-02": "PENDING",
                         "PY-03": "PENDING",
                         "PY-04": "PENDING",
+                        "PY-06": "PENDING",
                     },
                     "dispute": self.dispute,
                 }
             )
 
-        self.assertEqual(order, ["PY-02", "PY-03", "PY-04"])
+        self.assertEqual(order, ["PY-02", "PY-03", "PY-04", "PY-06"])
         self.assertEqual(result["workflow_status"], "COMPLETED")
+
+    def test_graph_resumes_from_completed_py04_into_py06(self):
+        state = {
+            "workflow_id": "workflow-test-id",
+            "organization_id": "00000000-0000-0000-0000-000000000001",
+            "dispute": self.dispute,
+            "document_result": self.document,
+            "reconciliation_result": self.reconciliation,
+            "validation_result": self.validation,
+            "agent_status": {
+                "PY-01": "COMPLETED",
+                "PY-02": "COMPLETED",
+                "PY-03": "COMPLETED",
+                "PY-04": "COMPLETED",
+                "PY-06": "PENDING",
+            },
+            "errors": [],
+        }
+        with (
+            patch.object(
+                workflow,
+                "run_py01",
+                side_effect=AssertionError("PY-01 must not rerun"),
+            ),
+            patch.object(
+                workflow,
+                "run_py02",
+                side_effect=AssertionError("PY-02 must not rerun"),
+            ),
+            patch.object(
+                workflow,
+                "run_py03",
+                side_effect=AssertionError("PY-03 must not rerun"),
+            ),
+            patch.object(
+                workflow,
+                "run_py04",
+                side_effect=AssertionError("PY-04 must not rerun"),
+            ),
+            patch.object(
+                workflow.payment_validation_graph,
+                "invoke",
+                return_value={"payment_validation_result": self.payment_validation},
+            ) as invoke,
+        ):
+            result = asyncio.run(workflow.preidr_workflow_graph.ainvoke(state))
+
+        self.assertEqual(result["agent_status"]["PY-06"], "COMPLETED")
+        self.assertEqual(result["workflow_status"], "COMPLETED")
+        invoke.assert_called_once()
 
     def test_document_failure_is_isolated_and_downstream_agents_are_skipped(self):
         fake_intake = SimpleNamespace(
@@ -152,6 +230,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             ),
             patch.object(workflow.claim_reconciliation_agent, "run") as reconcile,
             patch.object(workflow.data_validation_agent, "validate") as validate,
+            patch.object(workflow.payment_validation_graph, "invoke") as payment_validate,
         ):
             with self.assertLogs(workflow.logger, level="WARNING") as captured:
                 result = self.invoke()
@@ -160,10 +239,12 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
         self.assertEqual(result["agent_status"]["PY-02"], "FAILED")
         self.assertEqual(result["agent_status"]["PY-03"], "SKIPPED")
         self.assertEqual(result["agent_status"]["PY-04"], "SKIPPED")
+        self.assertEqual(result["agent_status"]["PY-06"], "SKIPPED")
         self.assertNotIn("sensitive", str(result["errors"]))
         self.assertNotIn("sensitive", "\n".join(captured.output))
         reconcile.assert_not_called()
         validate.assert_not_called()
+        payment_validate.assert_not_called()
 
     def test_py01_database_failure_is_retryable_and_safe(self):
         state = {
@@ -213,6 +294,19 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             failed_validation = workflow.run_py04(state)
         self.assertEqual(failed_validation["agent_status"]["PY-04"], "FAILED")
         self.assertNotIn("sensitive", str(failed_validation["errors"]))
+
+        with patch.object(
+            workflow.payment_validation_graph,
+            "invoke",
+            side_effect=RuntimeError("sensitive payment details"),
+        ):
+            failed_payment = workflow.run_py06(state)
+        self.assertEqual(failed_payment["agent_status"]["PY-06"], "FAILED")
+        self.assertEqual(
+            failed_payment["errors"][0]["code"],
+            "PAYMENT_VALIDATION_FAILED",
+        )
+        self.assertNotIn("sensitive", str(failed_payment["errors"]))
 
     def test_isolated_worker_is_terminated_when_timed_out(self):
         async def run():
