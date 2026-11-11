@@ -6,6 +6,9 @@ from backend.app.api.provider_preidr import (
 from backend.app.modules.provider_preidr.agents.document_intake.router import (
     router as document_router,
 )
+from backend.app.modules.provider_preidr.agents.document_intelligence.router import (
+    router as document_intelligence_router,
+)
 
 app = FastAPI(
     title="Provider Pre-IDR Engine API",
@@ -19,6 +22,11 @@ app = FastAPI(
 app.include_router(provider_preidr_router)
 app.include_router(
     document_router,
+    prefix="/api/v1/provider-preidr",
+)
+
+app.include_router(
+    document_intelligence_router,
     prefix="/api/v1/provider-preidr",
 )
 

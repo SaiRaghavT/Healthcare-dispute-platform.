@@ -48,3 +48,18 @@ class LocalDocumentStorage:
 
         if file_path.exists():
             file_path.unlink()
+            
+    def read(self, storage_key: str) -> bytes:
+        """
+        Read a stored document and return its original bytes.
+        """
+
+        file_path = (self.storage_root / storage_key).resolve()
+
+        if self.storage_root.resolve() not in file_path.parents:
+            raise ValueError("Invalid storage key.")
+
+        if not file_path.exists():
+            raise FileNotFoundError("Stored document not found.")
+
+        return file_path.read_bytes()

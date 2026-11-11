@@ -1,4 +1,3 @@
-
 from uuid import UUID
 
 from sqlalchemy import MetaData, Table, insert, select
@@ -22,6 +21,23 @@ document_version_table = Table(
 
 
 class DocumentRepository:
+    
+    def find_by_id(self, document_id: str, organization_id: str):
+        """Retrieve document metadata using document ID
+        while enforcing organization-level access."""
+
+        query = (
+            select(document_table)
+            .where(
+                document_table.c.document_id == UUID(document_id),
+                document_table.c.organization_id == UUID(organization_id),
+            )
+        )
+
+        with engine.connect() as connection:
+            result = connection.execute(query).mappings().first()
+
+        return dict(result) if result else None
 
     def find_by_checksum(self, organization_id: str, checksum: str):
         """
