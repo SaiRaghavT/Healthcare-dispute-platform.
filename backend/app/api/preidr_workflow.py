@@ -600,6 +600,39 @@ async def get_workflow_status(
     return _status_payload(record)
 
 
+@router.get("/{workflow_id}/result", response_model=WorkflowResponse)
+async def get_workflow_result(
+    workflow_id: UUID,
+    actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_READ)),
+):
+    """Return persisted agent outputs without exposing intake or document blobs."""
+    try:
+        record = workflow_repository.get_execution_result(
+            str(workflow_id),
+            str(actor.organization_id),
+        )
+    except (PsycopgError, RuntimeError, ValueError) as result_error:
+        logger.warning(
+            "Workflow result unavailable error_type=%s",
+            type(result_error).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Workflow result is temporarily unavailable.",
+        ) from None
+    if record is None:
+        raise HTTPException(status_code=404, detail="Workflow execution was not found.")
+
+    state = dict(record["workflow_state"])
+    state["agent_status"] = record["agent_status"]
+    state["errors"] = record["errors"]
+    return _workflow_response(
+        str(workflow_id),
+        state,
+        record["workflow_status"],
+    )
+
+
 @router.get("/{workflow_id}/history")
 async def get_workflow_history(
     workflow_id: UUID,

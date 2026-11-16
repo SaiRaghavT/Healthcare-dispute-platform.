@@ -104,6 +104,49 @@ class WorkflowRepositoryTests(unittest.TestCase):
         self.assertIn("organization_id = %s", query)
         self.assertEqual(str(params[1]), self.organization_id)
 
+    def test_result_query_is_tenant_scoped_and_omits_upload_blobs(self):
+        stored_state = {"validation_result": {"status": "VALID"}}
+        self.cursor.fetchone.return_value = (
+            "COMPLETED",
+            {"PY-01": "COMPLETED"},
+            [],
+            b"encrypted-state",
+        )
+        with (
+            patch.object(repo, "get_db_connection", return_value=self.connection),
+            patch.object(repo, "_open_json", return_value=stored_state) as open_json,
+        ):
+            result = repo.get_execution_result(
+                self.execution_id,
+                self.organization_id,
+            )
+
+        self.assertEqual(
+            result,
+            {
+                "workflow_status": "COMPLETED",
+                "agent_status": {"PY-01": "COMPLETED"},
+                "errors": [],
+                "workflow_state": stored_state,
+            },
+        )
+        open_json.assert_called_once_with(b"encrypted-state")
+        query, params = self.cursor.execute.call_args.args
+        self.assertIn("WHERE id = %s AND organization_id = %s", query)
+        self.assertNotIn("document_content", query)
+        self.assertNotIn("intake_payload", query)
+        self.assertEqual(str(params[1]), self.organization_id)
+
+    def test_result_query_returns_none_for_another_tenant(self):
+        self.cursor.fetchone.return_value = None
+        with patch.object(repo, "get_db_connection", return_value=self.connection):
+            result = repo.get_execution_result(
+                self.execution_id,
+                self.organization_id,
+            )
+
+        self.assertIsNone(result)
+
     def test_history_query_is_tenant_scoped(self):
         self.cursor.fetchall.return_value = []
         with patch.object(repo, "get_db_connection", return_value=self.connection):

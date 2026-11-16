@@ -314,6 +314,8 @@ def _failed(
 def _persistable_state(state: PreIDRWorkflowState, duration_ms: int) -> dict[str, Any]:
     keys = (
         "dispute",
+        "duplicate_check_status",
+        "duplicate_check_review_required",
         "document_result",
         "document_results",
         "uploaded_documents",

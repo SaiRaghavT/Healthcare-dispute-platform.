@@ -107,6 +107,10 @@ class PreIDRWorkflowAPITests(unittest.TestCase):
         schema = app.openapi()
         self.assertIn("post", schema["paths"]["/api/payer-preidr/workflows/run"])
         self.assertIn("get", schema["paths"]["/api/payer-preidr/workflows/{workflow_id}"])
+        self.assertIn(
+            "get",
+            schema["paths"]["/api/payer-preidr/workflows/{workflow_id}/result"],
+        )
 
     def test_runs_workflow_and_returns_consolidated_contract(self):
         with (
@@ -538,6 +542,131 @@ class PreIDRWorkflowAPITests(unittest.TestCase):
     def test_status_endpoint_validates_workflow_id(self):
         response = self.client.get("/api/payer-preidr/workflows/not-a-uuid")
         self.assertEqual(response.status_code, 422)
+
+    def test_result_endpoint_returns_completed_agent_outputs_without_storage_blobs(self):
+        state = {
+            **self.workflow_result,
+            "document_content": b"must not be returned",
+            "intake_payload": {"claimId": "must not be returned"},
+        }
+        record = {
+            "workflow_status": "COMPLETED",
+            "agent_status": self.workflow_result["agent_status"],
+            "errors": [],
+            "workflow_state": state,
+        }
+        with patch(
+            "backend.app.api.preidr_workflow.workflow_repository.get_execution_result",
+            return_value=record,
+        ) as get_result:
+            response = self.client.get(
+                f"/api/payer-preidr/workflows/{self.workflow_id}/result"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["workflow_status"], "COMPLETED")
+        self.assertEqual(body["agent_status"], self.workflow_result["agent_status"])
+        self.assertEqual(
+            body["data"]["similar_dispute_result"]["agent_id"],
+            "PY-14",
+        )
+        self.assertNotIn("workflow_state", body)
+        self.assertNotIn("document_content", body)
+        self.assertNotIn("intake_payload", body)
+        self.assertEqual(
+            get_result.call_args.args,
+            (self.workflow_id, "00000000-0000-0000-0000-000000000001"),
+        )
+
+    def test_result_endpoint_preserves_partial_and_failed_statuses(self):
+        for status in ("PARTIAL", "FAILED"):
+            state = {
+                "agent_status": {"PY-01": "COMPLETED", "PY-02": "FAILED"},
+                "errors": [
+                    {
+                        "agent": "PY-02",
+                        "code": "DOCUMENT_TIMEOUT",
+                        "message": "Safe failure",
+                        "retryable": True,
+                        "failure_category": "TIMEOUT",
+                    }
+                ],
+            }
+            record = {
+                "workflow_status": status,
+                "agent_status": state["agent_status"],
+                "errors": state["errors"],
+                "workflow_state": state,
+            }
+            with self.subTest(status=status), patch(
+                "backend.app.api.preidr_workflow.workflow_repository.get_execution_result",
+                return_value=record,
+            ):
+                response = self.client.get(
+                    f"/api/payer-preidr/workflows/{self.workflow_id}/result"
+                )
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["workflow_status"], status)
+            self.assertFalse(response.json()["execution_success"])
+            self.assertEqual(
+                response.json()["errors"][0]["failure_category"],
+                "TIMEOUT",
+            )
+
+    def test_result_endpoint_returns_pending_for_incomplete_workflow(self):
+        state = {
+            "agent_status": {
+                agent: "PENDING"
+                for agent in self.workflow_result["agent_status"]
+            }
+        }
+        record = {
+            "workflow_status": "PENDING",
+            "agent_status": state["agent_status"],
+            "errors": [],
+            "workflow_state": state,
+        }
+        with patch(
+            "backend.app.api.preidr_workflow.workflow_repository.get_execution_result",
+            return_value=record,
+        ):
+            response = self.client.get(
+                f"/api/payer-preidr/workflows/{self.workflow_id}/result"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["workflow_status"], "PENDING")
+        self.assertEqual(response.json()["business_status"], "INCOMPLETE")
+        self.assertFalse(response.json()["execution_success"])
+
+    def test_result_endpoint_hides_cross_tenant_records(self):
+        with patch(
+            "backend.app.api.preidr_workflow.workflow_repository.get_execution_result",
+            return_value=None,
+        ) as get_result:
+            response = self.client.get(
+                f"/api/payer-preidr/workflows/{self.workflow_id}/result"
+            )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            get_result.call_args.args,
+            (self.workflow_id, "00000000-0000-0000-0000-000000000001"),
+        )
+
+    def test_result_endpoint_returns_safe_service_unavailable_error(self):
+        with patch(
+            "backend.app.api.preidr_workflow.workflow_repository.get_execution_result",
+            side_effect=RuntimeError("database secret"),
+        ):
+            response = self.client.get(
+                f"/api/payer-preidr/workflows/{self.workflow_id}/result"
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("database secret", response.text)
 
     def test_history_endpoint_returns_tenant_scoped_agent_events(self):
         events = [

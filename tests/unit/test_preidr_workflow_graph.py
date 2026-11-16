@@ -261,6 +261,48 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             checkpoint.call_args_list[-1].kwargs["workflow_state"],
         )
 
+    def test_persisted_checkpoint_preserves_duplicate_review_status(self):
+        state = {
+            "agent_status": {agent: "COMPLETED" for agent in workflow._AGENTS},
+            "duplicate_check_status": "INDETERMINATE",
+            "duplicate_check_review_required": True,
+            "dispute": {"id": "PD-SYNTHETIC"},
+            "document_result": {
+                "status": "FIELDS_EXTRACTED",
+                "review_required": False,
+            },
+            "reconciliation_result": {
+                "status": "RECONCILED",
+                "review_required": False,
+            },
+            "validation_result": {"status": "VALID", "review_required": False},
+            "payment_validation_result": {
+                "status": "PASSED",
+                "review_required": False,
+            },
+            "evidence_readiness_result": {
+                "readiness_status": "READY",
+                "review_required": False,
+            },
+            "communication_quality_result": {
+                "communication_status": "NO_DRAFT",
+                "human_review_required": False,
+            },
+            "similar_dispute_result": {"status": "INSUFFICIENT_DATA"},
+        }
+
+        checkpoint = workflow._persistable_state(state, 1)
+
+        self.assertEqual(
+            checkpoint["duplicate_check_status"],
+            "INDETERMINATE",
+        )
+        self.assertTrue(checkpoint["duplicate_check_review_required"])
+        self.assertEqual(
+            workflow.derive_business_status(checkpoint),
+            "REVIEW_REQUIRED",
+        )
+
     def test_graph_resumes_after_completed_intake(self):
         order = []
         with (

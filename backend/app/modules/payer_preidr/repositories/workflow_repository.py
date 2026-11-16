@@ -178,6 +178,42 @@ def get_execution(execution_id: str, organization_id: str) -> dict[str, Any] | N
         connection.close()
 
 
+def get_execution_result(
+    execution_id: str,
+    organization_id: str,
+) -> dict[str, Any] | None:
+    """Load only the tenant-scoped result state, without document or intake blobs."""
+    connection = get_db_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT overall_status, agent_status, error_details, workflow_state
+                FROM workflow_executions
+                WHERE id = %s AND organization_id = %s
+                """,
+                (UUID(execution_id), UUID(organization_id)),
+            )
+            row = cursor.fetchone()
+        if row is None:
+            return None
+
+        workflow_state = _open_json(row[3])
+        if not isinstance(workflow_state, dict):
+            raise RuntimeError("Stored workflow result state is invalid.")
+        if not isinstance(row[1], dict) or not isinstance(row[2], list):
+            raise RuntimeError("Stored workflow result metadata is invalid.")
+
+        return {
+            "workflow_status": row[0],
+            "agent_status": row[1],
+            "errors": row[2],
+            "workflow_state": workflow_state,
+        }
+    finally:
+        connection.close()
+
+
 def _record(row) -> dict[str, Any]:
     return {
         "id": str(row[0]),

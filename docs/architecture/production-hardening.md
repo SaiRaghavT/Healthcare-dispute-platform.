@@ -54,7 +54,12 @@ resubmitting the exact request with the same idempotency key after the current
 lease expires. At most three recovery retries are allowed; permanent failures
 and exhausted retryable failures are blocked. Status and event history are
 available at `GET /api/payer-preidr/workflows/{workflow_id}` and
-`GET /api/payer-preidr/workflows/{workflow_id}/history`.
+`GET /api/payer-preidr/workflows/{workflow_id}/history`. Persisted agent
+outputs are retrieved from
+`GET /api/payer-preidr/workflows/{workflow_id}/result`; it returns only the
+organization-scoped workflow state exposed by the response contract, not the
+stored intake or document blobs. Incomplete, partial, and failed executions
+retain their recorded workflow and agent statuses.
 
 If any PY-01 duplicate identity field (claim ID, provider, member, or service
 date) is missing, intake may still be registered as incomplete, but the
@@ -109,17 +114,21 @@ procedure. The exact issuer and subject must match the provider's `iss` and
 or granting administrator privileges. A tenant administrator can provision
 memberships for analysts, reviewers, and auditors within their own organization
 through `POST /api/admin/memberships`, but cannot grant another administrator.
-Losing the initial administrator requires a privileged, audited database
-bootstrap procedure.
+The request body contains the identity's exact OIDC `subject` and one of
+`DISPUTE_ANALYST`, `REVIEWER`, or `READ_ONLY_AUDITOR`; the server derives the
+issuer and organization from the authenticated administrator, not from
+caller-supplied tenant fields. Losing the initial administrator requires a
+privileged, audited database bootstrap procedure. Never bootstrap membership
+from an unverified request or grant a user access automatically.
 
 The server-side permissions are:
 
 | Role | Permissions |
 |---|---|
 | Payer Administrator | All listed operations, including tenant membership administration |
-| Dispute Analyst | Dispute intake, document analysis, reconciliation, validation, workflow execution and read/history |
-| Reviewer | Document analysis, reconciliation, validation, workflow read/history |
-| Read-only Auditor | Workflow status and history read |
+| Dispute Analyst | Dispute intake, document analysis, reconciliation, validation, workflow execution and read/status/result/history |
+| Reviewer | Document analysis, reconciliation, validation, workflow read/status/result/history |
+| Read-only Auditor | Workflow status, result, and history read |
 
 Every `/api/` operation requires a valid bearer token and active organization
 membership. `X-Organization-ID` is only a tenant selector; the API verifies
