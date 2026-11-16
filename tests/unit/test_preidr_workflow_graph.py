@@ -1,9 +1,12 @@
 import asyncio
+import base64
 import unittest
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
+
+from psycopg2 import IntegrityError, OperationalError
 
 from backend.app.modules.payer_preidr.graph import preidr_workflow_graph as workflow
 
@@ -22,17 +25,61 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
         }
         self.dispute = {"id": "PD-WORKFLOW-1", **self.payload}
         self.document = {
+            "filename": "eob.txt",
             "document_type": "EOB",
             "status": "FIELDS_EXTRACTED",
             "review_required": False,
             "extracted_fields": {"claim_id": "CLM-WORKFLOW-1"},
         }
-        self.reconciliation = {"status": "MATCHED", "comparisons": {}}
-        self.validation = {"status": "VALID", "is_valid": True}
+        self.reconciliation = {
+            "status": "RECONCILED",
+            "review_required": False,
+            "comparisons": {},
+            "summary": {},
+        }
+        self.validation = {
+            "status": "VALID",
+            "is_valid": True,
+            "review_required": False,
+            "summary": {},
+            "issues": [],
+        }
         self.payment_validation = {
             "agent_id": "PY-06",
             "status": "PASSED",
             "review_required": False,
+            "summary": {},
+            "comparisons": {},
+            "issues": [],
+        }
+        self.evidence_readiness = {
+            "agent_id": "PY-09",
+            "readiness_status": "NOT_ASSESSED",
+            "review_required": False,
+            "findings": [],
+            "missing_evidence": [],
+        }
+        self.communication_quality = {
+            "agent_id": "PY-10",
+            "communication_status": "NO_DRAFT",
+            "human_review_required": False,
+            "contradictions": [],
+            "unsupported_statements": [],
+            "ambiguous_statements": [],
+            "missing_information": [],
+        }
+        self.similar_dispute = {
+            "agent_id": "PY-14",
+            "status": "INSUFFICIENT_DATA",
+            "similar_disputes": [],
+            "similarity_scores": [],
+            "matching_attributes": [],
+            "pattern_categories": [],
+            "recurring_issues": [],
+            "analysis_context": {},
+            "historical_resolution_summary": None,
+            "confidence": None,
+            "recommended_actions": [],
         }
 
     def invoke(self, persistent=False, state_updates=None):
@@ -54,9 +101,13 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
     def test_coordinates_agents_in_order_and_consolidates_results(self):
         order = []
         fake_intake = SimpleNamespace(
-            register=lambda payload, existing: (
+            register=lambda payload, existing, audit_actor=None: (
                 order.append("PY-01") or SimpleNamespace(
-                    validation_errors=(), duplicates=(), dispute=self.dispute
+                    validation_errors=(),
+                    duplicates=(),
+                    dispute=self.dispute,
+                    duplicate_check_status="COMPLETED",
+                    duplicate_check_review_required=False,
                 )
             )
         )
@@ -77,6 +128,32 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             self.assertEqual(state["validation_result"], self.validation)
             return {"payment_validation_result": self.payment_validation}
 
+        def assess_evidence(state):
+            order.append("PY-09")
+            self.assertEqual(
+                state["payment_validation_result"],
+                self.payment_validation,
+            )
+            return self.evidence_readiness
+
+        def assess_communication(state):
+            order.append("PY-10")
+            self.assertEqual(
+                state["evidence_readiness_result"],
+                self.evidence_readiness,
+            )
+            return self.communication_quality
+
+        def find_similar(state, organization_id):
+            order.append("PY-14")
+            self.assertEqual(state["evidence_readiness_result"], self.evidence_readiness)
+            self.assertEqual(
+                state["communication_quality_result"],
+                self.communication_quality,
+            )
+            self.assertEqual(organization_id, "00000000-0000-0000-0000-000000000001")
+            return self.similar_dispute
+
         with (
             patch.object(workflow.dispute_repository, "find_existing_disputes", return_value=[]),
             patch.object(workflow.dispute_repository, "find_dispute_by_workflow_execution_id", return_value=None),
@@ -86,19 +163,44 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             patch.object(workflow.claim_reconciliation_agent, "run", side_effect=reconcile),
             patch.object(workflow.data_validation_agent, "validate", side_effect=validate),
             patch.object(workflow.payment_validation_graph, "invoke", side_effect=payment_validate),
+            patch.object(workflow.evidence_readiness_agent, "assess", side_effect=assess_evidence),
+            patch.object(workflow.communication_quality_agent, "evaluate", side_effect=assess_communication),
+            patch.object(workflow.similar_dispute_agent, "analyze", side_effect=find_similar),
         ):
             result = self.invoke()
 
-        self.assertEqual(order, ["PY-01", "PY-02", "PY-03", "PY-04", "PY-06"])
+        self.assertEqual(
+            order,
+            [
+                "PY-01",
+                "PY-02",
+                "PY-03",
+                "PY-04",
+                "PY-06",
+                "PY-09",
+                "PY-10",
+                "PY-14",
+            ],
+        )
         self.assertEqual(result["workflow_status"], "COMPLETED")
         self.assertEqual(set(result["agent_status"].values()), {"COMPLETED"})
         self.assertEqual(result["validation_result"], self.validation)
         self.assertEqual(result["payment_validation_result"], self.payment_validation)
+        self.assertEqual(result["evidence_readiness_result"], self.evidence_readiness)
+        self.assertEqual(
+            result["communication_quality_result"],
+            self.communication_quality,
+        )
+        self.assertEqual(result["similar_dispute_result"], self.similar_dispute)
 
     def test_checkpoints_each_agent_and_terminal_state(self):
         fake_intake = SimpleNamespace(
-            register=lambda payload, existing: SimpleNamespace(
-                validation_errors=(), duplicates=(), dispute=self.dispute
+            register=lambda payload, existing, audit_actor=None: SimpleNamespace(
+                validation_errors=(),
+                duplicates=(),
+                dispute=self.dispute,
+                duplicate_check_status="COMPLETED",
+                duplicate_check_review_required=False,
             )
         )
         with (
@@ -114,12 +216,27 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                 "invoke",
                 return_value={"payment_validation_result": self.payment_validation},
             ),
+            patch.object(
+                workflow.evidence_readiness_agent,
+                "assess",
+                return_value=self.evidence_readiness,
+            ),
+            patch.object(
+                workflow.communication_quality_agent,
+                "evaluate",
+                return_value=self.communication_quality,
+            ),
+            patch.object(
+                workflow.similar_dispute_agent,
+                "analyze",
+                return_value=self.similar_dispute,
+            ),
             patch.object(workflow.workflow_repository, "checkpoint") as checkpoint,
         ):
             result = self.invoke(persistent=True)
 
         self.assertEqual(result["workflow_status"], "COMPLETED")
-        self.assertEqual(checkpoint.call_count, 6)
+        self.assertEqual(checkpoint.call_count, 9)
         first_state = checkpoint.call_args_list[0].kwargs["workflow_state"]
         self.assertEqual(first_state["agent_status"]["PY-01"], "COMPLETED")
         self.assertNotIn("content", first_state)
@@ -129,6 +246,18 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
         )
         self.assertIn(
             "payment_validation_result",
+            checkpoint.call_args_list[-1].kwargs["workflow_state"],
+        )
+        self.assertIn(
+            "evidence_readiness_result",
+            checkpoint.call_args_list[-1].kwargs["workflow_state"],
+        )
+        self.assertIn(
+            "communication_quality_result",
+            checkpoint.call_args_list[-1].kwargs["workflow_state"],
+        )
+        self.assertIn(
+            "similar_dispute_result",
             checkpoint.call_args_list[-1].kwargs["workflow_state"],
         )
 
@@ -146,6 +275,21 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                     "payment_validation_result": self.payment_validation
                 },
             ),
+            patch.object(
+                workflow.evidence_readiness_agent,
+                "assess",
+                side_effect=lambda state: order.append("PY-09") or self.evidence_readiness,
+            ),
+            patch.object(
+                workflow.communication_quality_agent,
+                "evaluate",
+                side_effect=lambda state: order.append("PY-10") or self.communication_quality,
+            ),
+            patch.object(
+                workflow.similar_dispute_agent,
+                "analyze",
+                side_effect=lambda state, organization_id: order.append("PY-14") or self.similar_dispute,
+            ),
         ):
             result = self.invoke(
                 state_updates={
@@ -160,7 +304,10 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                 }
             )
 
-        self.assertEqual(order, ["PY-02", "PY-03", "PY-04", "PY-06"])
+        self.assertEqual(
+            order,
+            ["PY-02", "PY-03", "PY-04", "PY-06", "PY-09", "PY-10", "PY-14"],
+        )
         self.assertEqual(result["workflow_status"], "COMPLETED")
 
     def test_graph_resumes_from_completed_py04_into_py06(self):
@@ -206,17 +353,222 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                 "invoke",
                 return_value={"payment_validation_result": self.payment_validation},
             ) as invoke,
+            patch.object(
+                workflow.evidence_readiness_agent,
+                "assess",
+                return_value=self.evidence_readiness,
+            ),
+            patch.object(
+                workflow.communication_quality_agent,
+                "evaluate",
+                return_value=self.communication_quality,
+            ),
+            patch.object(
+                workflow.similar_dispute_agent,
+                "analyze",
+                return_value=self.similar_dispute,
+            ),
         ):
             result = asyncio.run(workflow.preidr_workflow_graph.ainvoke(state))
 
         self.assertEqual(result["agent_status"]["PY-06"], "COMPLETED")
         self.assertEqual(result["workflow_status"], "COMPLETED")
         invoke.assert_called_once()
+        self.assertEqual(result["agent_status"]["PY-09"], "COMPLETED")
+        self.assertEqual(result["agent_status"]["PY-10"], "COMPLETED")
+        self.assertEqual(result["agent_status"]["PY-14"], "COMPLETED")
+
+    def test_graph_resumes_after_py09_py10_and_py14_without_rerunning_completed_agents(self):
+        state_fields = {
+            "dispute": self.dispute,
+            "document_result": self.document,
+            "reconciliation_result": self.reconciliation,
+            "validation_result": self.validation,
+            "payment_validation_result": self.payment_validation,
+            "evidence_readiness_result": self.evidence_readiness,
+            "communication_quality_result": self.communication_quality,
+            "similar_dispute_result": self.similar_dispute,
+        }
+        cases = (
+            ("PY-09", ["PY-09", "PY-10", "PY-14"]),
+            ("PY-10", ["PY-10", "PY-14"]),
+            ("PY-14", ["PY-14"]),
+        )
+
+        for start_agent, expected_order in cases:
+            with self.subTest(start_agent=start_agent):
+                start_index = workflow._AGENTS.index(start_agent)
+                order = []
+                statuses = {
+                    agent: (
+                        "COMPLETED"
+                        if index < start_index
+                        else "PENDING"
+                    )
+                    for index, agent in enumerate(workflow._AGENTS)
+                }
+
+                def assess_evidence(state):
+                    self.assertEqual(state["dispute"], self.dispute)
+                    order.append("PY-09")
+                    return self.evidence_readiness
+
+                def assess_communication(state):
+                    self.assertEqual(
+                        state["evidence_readiness_result"],
+                        self.evidence_readiness,
+                    )
+                    order.append("PY-10")
+                    return self.communication_quality
+
+                def find_similar(state, organization_id):
+                    self.assertEqual(
+                        state["evidence_readiness_result"],
+                        self.evidence_readiness,
+                    )
+                    self.assertEqual(
+                        state["communication_quality_result"],
+                        self.communication_quality,
+                    )
+                    self.assertEqual(
+                        organization_id,
+                        "00000000-0000-0000-0000-000000000001",
+                    )
+                    order.append("PY-14")
+                    return self.similar_dispute
+
+                with (
+                    patch.object(
+                        workflow,
+                        "run_py01",
+                        side_effect=AssertionError("completed agents must not rerun"),
+                    ),
+                    patch.object(
+                        workflow,
+                        "run_py02",
+                        side_effect=AssertionError("completed agents must not rerun"),
+                    ),
+                    patch.object(
+                        workflow,
+                        "run_py03",
+                        side_effect=AssertionError("completed agents must not rerun"),
+                    ),
+                    patch.object(
+                        workflow,
+                        "run_py04",
+                        side_effect=AssertionError("completed agents must not rerun"),
+                    ),
+                    patch.object(
+                        workflow,
+                        "run_py06",
+                        side_effect=AssertionError("completed agents must not rerun"),
+                    ),
+                    patch.object(
+                        workflow.evidence_readiness_agent,
+                        "assess",
+                        side_effect=assess_evidence,
+                    ),
+                    patch.object(
+                        workflow.communication_quality_agent,
+                        "evaluate",
+                        side_effect=assess_communication,
+                    ),
+                    patch.object(
+                        workflow.similar_dispute_agent,
+                        "analyze",
+                        side_effect=find_similar,
+                    ),
+                ):
+                    result = self.invoke(
+                        state_updates={
+                            **state_fields,
+                            "agent_status": statuses,
+                        }
+                    )
+
+                self.assertEqual(
+                    order,
+                    expected_order,
+                    f"agent_status={result['agent_status']!r}; errors={result['errors']!r}",
+                )
+                self.assertEqual(result["workflow_status"], "COMPLETED")
+                self.assertEqual(
+                    set(result["agent_status"].values()),
+                    {"COMPLETED"},
+                )
+
+    def test_py10_failure_does_not_block_optional_py14(self):
+        state_updates = {
+            "dispute": self.dispute,
+            "document_result": self.document,
+            "reconciliation_result": self.reconciliation,
+            "validation_result": self.validation,
+            "payment_validation_result": self.payment_validation,
+            "evidence_readiness_result": self.evidence_readiness,
+            "agent_status": {
+                **{agent: "COMPLETED" for agent in workflow._AGENTS},
+                "PY-10": "PENDING",
+                "PY-14": "PENDING",
+            },
+        }
+        with (
+            patch.object(
+                workflow.communication_quality_agent,
+                "evaluate",
+                side_effect=RuntimeError("optional communication failure"),
+            ),
+            patch.object(
+                workflow.similar_dispute_agent,
+                "analyze",
+                return_value=self.similar_dispute,
+            ) as find_similar,
+        ):
+            result = self.invoke(state_updates=state_updates)
+
+        self.assertEqual(result["agent_status"]["PY-10"], "FAILED")
+        self.assertEqual(result["agent_status"]["PY-14"], "COMPLETED")
+        self.assertEqual(result["workflow_status"], "PARTIAL")
+        find_similar.assert_called_once()
+
+    def test_recovery_does_not_rerun_completed_py14_after_py10(self):
+        state_updates = {
+            "dispute": self.dispute,
+            "document_result": self.document,
+            "reconciliation_result": self.reconciliation,
+            "validation_result": self.validation,
+            "payment_validation_result": self.payment_validation,
+            "evidence_readiness_result": self.evidence_readiness,
+            "similar_dispute_result": self.similar_dispute,
+            "agent_status": {
+                **{agent: "COMPLETED" for agent in workflow._AGENTS},
+                "PY-10": "PENDING",
+            },
+        }
+        with (
+            patch.object(
+                workflow.communication_quality_agent,
+                "evaluate",
+                return_value=self.communication_quality,
+            ),
+            patch.object(
+                workflow.similar_dispute_agent,
+                "analyze",
+                side_effect=AssertionError("completed PY-14 must not rerun"),
+            ),
+        ):
+            result = self.invoke(state_updates=state_updates)
+
+        self.assertEqual(result["workflow_status"], "COMPLETED")
+        self.assertEqual(result["agent_status"]["PY-14"], "COMPLETED")
 
     def test_document_failure_is_isolated_and_downstream_agents_are_skipped(self):
         fake_intake = SimpleNamespace(
-            register=lambda payload, existing: SimpleNamespace(
-                validation_errors=(), duplicates=(), dispute=self.dispute
+            register=lambda payload, existing, audit_actor=None: SimpleNamespace(
+                validation_errors=(),
+                duplicates=(),
+                dispute=self.dispute,
+                duplicate_check_status="COMPLETED",
+                duplicate_check_review_required=False,
             )
         )
         with (
@@ -240,6 +592,9 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
         self.assertEqual(result["agent_status"]["PY-03"], "SKIPPED")
         self.assertEqual(result["agent_status"]["PY-04"], "SKIPPED")
         self.assertEqual(result["agent_status"]["PY-06"], "SKIPPED")
+        self.assertEqual(result["agent_status"]["PY-09"], "SKIPPED")
+        self.assertEqual(result["agent_status"]["PY-10"], "SKIPPED")
+        self.assertEqual(result["agent_status"]["PY-14"], "SKIPPED")
         self.assertNotIn("sensitive", str(result["errors"]))
         self.assertNotIn("sensitive", "\n".join(captured.output))
         reconcile.assert_not_called()
@@ -254,18 +609,49 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             "agent_status": {agent: "PENDING" for agent in workflow._AGENTS},
             "errors": [],
         }
+        def wrapped_database_error(*args, **kwargs):
+            try:
+                raise OperationalError("connection unavailable")
+            except OperationalError as error:
+                raise RuntimeError("database secret and claim PHI") from error
+
         with patch.object(
             workflow.dispute_repository,
             "find_existing_disputes",
-            side_effect=RuntimeError("database secret and claim PHI"),
-        ):
+            side_effect=wrapped_database_error,
+        ) as find_existing:
             result = workflow.run_py01(state)
 
         self.assertEqual(result["agent_status"]["PY-01"], "FAILED")
         self.assertEqual(result["errors"][0]["code"], "DATABASE_UNAVAILABLE")
         self.assertTrue(result["errors"][0]["retryable"])
+        self.assertEqual(find_existing.call_count, 2)
+        self.assertEqual(
+            result["errors"][0]["failure_category"],
+            "DATABASE_CONNECTION",
+        )
         self.assertNotIn("secret", str(result["errors"]))
         self.assertNotIn("PHI", str(result["errors"]))
+
+    def test_py01_non_database_runtime_error_is_not_retryable(self):
+        state = {
+            "workflow_id": "workflow-test-id",
+            "organization_id": "00000000-0000-0000-0000-000000000001",
+            "intake_payload": self.payload,
+            "agent_status": {agent: "PENDING" for agent in workflow._AGENTS},
+            "errors": [],
+        }
+        with patch.object(
+            workflow.dispute_repository,
+            "find_existing_disputes",
+            side_effect=RuntimeError("unexpected processing failure"),
+        ) as find_existing:
+            result = workflow.run_py01(state)
+
+        self.assertEqual(result["agent_status"]["PY-01"], "FAILED")
+        self.assertEqual(result["errors"][0]["failure_category"], "PERMANENT_PROCESSING")
+        self.assertFalse(result["errors"][0]["retryable"])
+        find_existing.assert_called_once()
 
     def test_py03_and_py04_failures_are_safe_and_preserve_stage(self):
         state = {
@@ -274,6 +660,9 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             "dispute": self.dispute,
             "document_result": self.document,
             "reconciliation_result": self.reconciliation,
+            "validation_result": self.validation,
+            "payment_validation_result": self.payment_validation,
+            "evidence_readiness_result": self.evidence_readiness,
             "agent_status": {agent: "COMPLETED" for agent in workflow._AGENTS},
             "errors": [],
         }
@@ -307,6 +696,310 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             "PAYMENT_VALIDATION_FAILED",
         )
         self.assertNotIn("sensitive", str(failed_payment["errors"]))
+
+        with patch.object(
+            workflow.evidence_readiness_agent,
+            "assess",
+            side_effect=RuntimeError("sensitive evidence details"),
+        ):
+            failed_evidence = workflow.run_py09(state)
+        self.assertEqual(failed_evidence["agent_status"]["PY-09"], "FAILED")
+        self.assertEqual(
+            failed_evidence["errors"][0]["code"],
+            "EVIDENCE_READINESS_FAILED",
+        )
+        self.assertNotIn("sensitive", str(failed_evidence["errors"]))
+
+        with patch.object(
+            workflow.communication_quality_agent,
+            "evaluate",
+            side_effect=RuntimeError("sensitive communication text"),
+        ):
+            failed_communication = workflow.run_py10(state)
+        self.assertEqual(failed_communication["agent_status"]["PY-10"], "FAILED")
+        self.assertEqual(
+            failed_communication["errors"][0]["code"],
+            "COMMUNICATION_QUALITY_FAILED",
+        )
+        self.assertNotIn("sensitive", str(failed_communication["errors"]))
+
+        with patch.object(
+            workflow.similar_dispute_agent,
+            "analyze",
+            side_effect=RuntimeError("sensitive historical data"),
+        ):
+            failed_similarity = workflow.run_py14(state)
+        self.assertEqual(failed_similarity["agent_status"]["PY-14"], "FAILED")
+        self.assertEqual(
+            failed_similarity["errors"][0]["code"],
+            "SIMILAR_DISPUTE_FAILED",
+        )
+        self.assertNotIn("sensitive", str(failed_similarity["errors"]))
+
+    def test_py03_through_py14_retry_only_transient_failure_categories(self):
+        state = {
+            "workflow_id": "workflow-test-id",
+            "organization_id": "00000000-0000-0000-0000-000000000001",
+            "dispute": self.dispute,
+            "document_result": self.document,
+            "reconciliation_result": self.reconciliation,
+            "validation_result": self.validation,
+            "payment_validation_result": self.payment_validation,
+            "evidence_readiness_result": self.evidence_readiness,
+            "agent_status": {agent: "COMPLETED" for agent in workflow._AGENTS},
+            "errors": [],
+        }
+        cases = (
+            (OSError("network unavailable"), "TRANSIENT_INFRASTRUCTURE", True),
+            (TimeoutError("processing timed out"), "TIMEOUT", True),
+            (ValueError("invalid input"), "INVALID_INPUT", False),
+            (
+                workflow.BusinessRuleFailure("business rejection"),
+                "BUSINESS_RULE",
+                False,
+            ),
+            (RuntimeError("unexpected processing error"), "PERMANENT_PROCESSING", False),
+        )
+        runners = (
+            (
+                workflow.run_py03,
+                workflow.claim_reconciliation_agent,
+                "run",
+            ),
+            (
+                workflow.run_py04,
+                workflow.data_validation_agent,
+                "validate",
+            ),
+            (
+                workflow.run_py06,
+                workflow.payment_validation_graph,
+                "invoke",
+            ),
+            (
+                workflow.run_py09,
+                workflow.evidence_readiness_agent,
+                "assess",
+            ),
+            (
+                workflow.run_py10,
+                workflow.communication_quality_agent,
+                "evaluate",
+            ),
+            (
+                workflow.run_py14,
+                workflow.similar_dispute_agent,
+                "analyze",
+            ),
+        )
+
+        for runner, owner, method in runners:
+            for error, category, retryable in cases:
+                with self.subTest(agent=runner.__name__, category=category):
+                    with patch.object(owner, method, side_effect=error):
+                        result = runner(state)
+                    failure = result["errors"][-1]
+                    self.assertEqual(failure["failure_category"], category)
+                    self.assertEqual(failure["retryable"], retryable)
+
+    def test_py10_receives_template_and_py09_collection_findings(self):
+        state = {
+            "dispute": self.dispute,
+            "reconciliation_result": self.reconciliation,
+            "validation_result": self.validation,
+            "payment_validation_result": self.payment_validation,
+            "evidence_readiness_result": {
+                **self.evidence_readiness,
+                "readiness_status": "INCOMPLETE",
+                "missing_evidence": ["EOB"],
+                "source_references": [
+                    {"source_agent": "PY-02", "document_id": "doc-eob"}
+                ],
+            },
+            "communication_template": "EVIDENCE_CLARIFICATION",
+            "generate_communication_draft": True,
+            "agent_status": {agent: "PENDING" for agent in workflow._AGENTS},
+            "errors": [],
+        }
+        with patch.object(
+            workflow.communication_quality_agent,
+            "evaluate",
+            return_value={
+                **self.communication_quality,
+                "communication_status": "REVIEW_REQUIRED",
+                "human_review_required": True,
+            },
+        ) as evaluate:
+            result = workflow.run_py10(state)
+
+        payload = evaluate.call_args.args[0]
+        self.assertEqual(payload["communication_template"], "EVIDENCE_CLARIFICATION")
+        self.assertEqual(
+            payload["evidence_readiness_result"]["missing_evidence"],
+            ["EOB"],
+        )
+        self.assertEqual(result["agent_status"]["PY-10"], "COMPLETED")
+
+    def test_wrapped_timeout_is_classified_as_retryable(self):
+        try:
+            raise TimeoutError("timed out")
+        except TimeoutError as timeout:
+            wrapped = RuntimeError("worker failed")
+            wrapped.__cause__ = timeout
+
+        self.assertEqual(
+            workflow._failure_category(wrapped),
+            ("TIMEOUT", True),
+        )
+
+    def test_wrapped_database_connection_retries_but_integrity_error_does_not(self):
+        try:
+            raise OperationalError("connection unavailable")
+        except OperationalError as database_error:
+            wrapped = RuntimeError("database request failed")
+            wrapped.__cause__ = database_error
+
+        self.assertEqual(
+            workflow._failure_category(wrapped),
+            ("DATABASE_CONNECTION", True),
+        )
+        self.assertEqual(
+            workflow._failure_category(IntegrityError("constraint violation")),
+            ("INTEGRITY_ERROR", False),
+        )
+
+    def test_wrapped_nontransient_errors_are_never_retried(self):
+        for error, category in (
+            (PermissionError("permission denied"), "PERMISSION_DENIED"),
+            (FileNotFoundError("missing document"), "MISSING_FILE"),
+            (IntegrityError("constraint violation"), "INTEGRITY_ERROR"),
+        ):
+            with self.subTest(category=category):
+                wrapped = RuntimeError("worker failed")
+                wrapped.__cause__ = error
+                self.assertEqual(
+                    workflow._failure_category(wrapped),
+                    (category, False),
+                )
+
+    def test_unknown_document_worker_failure_is_not_retryable(self):
+        state = {
+            "filename": "eob.txt",
+            "content": b"document",
+            "agent_status": {agent: "PENDING" for agent in workflow._AGENTS},
+            "errors": [],
+        }
+        with patch.object(
+            workflow,
+            "_analyze_document_isolated",
+            new=AsyncMock(
+                side_effect=workflow.DocumentWorkerError(
+                    "worker failed",
+                    "PERMANENT_PROCESSING",
+                )
+            ),
+        ):
+            result = asyncio.run(workflow.run_py02(state))
+
+        self.assertEqual(result["errors"][0]["failure_category"], "PERMANENT_PROCESSING")
+        self.assertFalse(result["errors"][0]["retryable"])
+
+    def test_py02_analyzes_each_upload_and_isolates_a_bad_document(self):
+        state = {
+            "filename": "eob.txt",
+            "content": b"first document",
+            "document_id": "doc-1",
+            "uploaded_documents": [
+                {
+                    "filename": "claim.txt",
+                    "content_base64": base64.b64encode(b"second document").decode("ascii"),
+                    "document_id": "doc-2",
+                }
+            ],
+            "agent_status": {agent: "PENDING" for agent in workflow._AGENTS},
+            "errors": [],
+        }
+
+        async def analyze(filename, content):
+            if filename == "claim.txt":
+                raise ValueError("unreadable document")
+            return {**self.document, "filename": filename}
+
+        with patch.object(
+            workflow,
+            "_analyze_document_isolated",
+            new=AsyncMock(side_effect=analyze),
+        ) as analyze_document:
+            result = asyncio.run(workflow.run_py02(state))
+
+        self.assertEqual(result["agent_status"]["PY-02"], "COMPLETED")
+        self.assertEqual(
+            [document["document_id"] for document in result["document_results"]],
+            ["doc-1", "doc-2"],
+        )
+        self.assertEqual(result["document_result"], result["document_results"][0])
+        self.assertEqual(result["document_results"][1]["status"], "NEEDS_MANUAL_REVIEW")
+        self.assertEqual(result["uploaded_documents"], [])
+        self.assertEqual(analyze_document.await_count, 2)
+
+    def test_transient_document_worker_failure_remains_retryable(self):
+        state = {
+            "filename": "eob.txt",
+            "content": b"document",
+            "agent_status": {agent: "PENDING" for agent in workflow._AGENTS},
+            "errors": [],
+        }
+        with patch.object(
+            workflow,
+            "_analyze_document_isolated",
+            new=AsyncMock(
+                side_effect=workflow.DocumentWorkerError(
+                    "worker unavailable",
+                    "TRANSIENT_INFRASTRUCTURE",
+                )
+            ),
+        ):
+            result = asyncio.run(workflow.run_py02(state))
+
+        self.assertEqual(
+            result["errors"][0]["failure_category"],
+            "TRANSIENT_INFRASTRUCTURE",
+        )
+        self.assertTrue(result["errors"][0]["retryable"])
+
+    def test_py06_business_validation_failure_does_not_fail_workflow_execution(self):
+        state = {
+            "dispute": self.dispute,
+            "document_result": self.document,
+            "reconciliation_result": self.reconciliation,
+            "validation_result": self.validation,
+            "payment_validation_result": self.payment_validation,
+            "agent_status": {agent: "PENDING" for agent in workflow._AGENTS},
+            "errors": [],
+        }
+        financial_failure = {
+            "payment_validation_result": {
+                "agent_id": "PY-06",
+                "status": "FAILED",
+                "review_required": True,
+                "summary": {},
+                "comparisons": {},
+                "issues": [],
+            }
+        }
+        with patch.object(
+            workflow.payment_validation_graph,
+            "invoke",
+            return_value=financial_failure,
+        ):
+            result = workflow.run_py06(state)
+
+        self.assertEqual(result["agent_status"]["PY-06"], "COMPLETED")
+        self.assertEqual(
+            result["payment_validation_result"]["status"],
+            "FAILED",
+        )
+        self.assertEqual(result.get("errors", []), [])
 
     def test_isolated_worker_is_terminated_when_timed_out(self):
         async def run():

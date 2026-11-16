@@ -1,7 +1,8 @@
 from typing import Any
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from backend.app.core.authorization import (
     AuthenticatedActor,
@@ -11,6 +12,20 @@ from backend.app.core.authorization import (
 
 from backend.app.modules.payer_preidr.agents.claim_reconciliation_agent import (
     claim_reconciliation_agent,
+)
+from backend.app.modules.payer_preidr.services.financial_amount_service import (
+    decimal_safe_json_value,
+    parse_json_with_decimals,
+)
+from backend.app.modules.payer_preidr.services.claim_reconciliation_service import (
+    normalize_amount,
+)
+
+
+_FINANCIAL_COMPARISON_FIELDS = (
+    "billed_amount",
+    "allowed_amount",
+    "paid_amount",
 )
 
 
@@ -23,11 +38,13 @@ logger = logging.getLogger(__name__)
 
 @router.post("/run")
 async def run_claim_reconciliation(
+    request: Request,
     payload: dict[str, Any],
     _actor: AuthenticatedActor = Depends(
         require_permission(Permission.CLAIM_RECONCILIATION)
     ),
 ):
+    payload = parse_json_with_decimals(await request.body())
     dispute = payload.get("dispute")
     document_result = payload.get("document_result")
 
@@ -48,12 +65,20 @@ async def run_claim_reconciliation(
             dispute=dispute,
             document_result=document_result,
         )
+        comparisons = result.get("comparisons", {})
+        for field in _FINANCIAL_COMPARISON_FIELDS:
+            comparison = comparisons.get(field)
+            if isinstance(comparison, dict):
+                for value_key in ("dispute_value", "document_value"):
+                    amount = normalize_amount(comparison.get(value_key))
+                    if amount is not None:
+                        comparison[value_key] = amount
 
-        return {
+        return JSONResponse(content=decimal_safe_json_value({
             "success": True,
             "message": "Claim reconciliation completed.",
             "data": result,
-        }
+        }))
 
     except (ValueError, TypeError):
         raise HTTPException(

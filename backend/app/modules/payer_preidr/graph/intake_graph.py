@@ -15,6 +15,7 @@ from ..services.intake_service import (
 class IntakeState(TypedDict, total=False):
     payload: Mapping[str, object]
     existing_disputes: Sequence[Mapping[str, object]]
+    audit_actor: str | None
     missing_fields: list[str]
     validation_errors: list[str]
     duplicates: list[Mapping[str, object]]
@@ -67,7 +68,10 @@ def build_intake_graph(
         timestamp = created_at.astimezone(timezone.utc).isoformat()
         return {
             "dispute": build_intake_dispute(
-                state["payload"], dispute_id, timestamp
+                state["payload"],
+                dispute_id,
+                timestamp,
+                audit_actor=state.get("audit_actor"),
             )
         }
 

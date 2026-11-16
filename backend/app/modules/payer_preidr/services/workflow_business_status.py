@@ -1,0 +1,94 @@
+from collections.abc import Mapping
+from typing import Any
+
+
+_AGENT_OUTPUTS = {
+    "PY-01": "dispute",
+    "PY-02": "document_result",
+    "PY-03": "reconciliation_result",
+    "PY-04": "validation_result",
+    "PY-06": "payment_validation_result",
+    "PY-09": "evidence_readiness_result",
+    "PY-10": "communication_quality_result",
+    "PY-14": "similar_dispute_result",
+}
+
+
+def derive_business_status(state: Mapping[str, Any]) -> str:
+    agent_status = state.get("agent_status", {})
+    if not isinstance(agent_status, Mapping):
+        return "INCOMPLETE"
+    if any(agent_status.get(agent) == "FAILED" for agent in _AGENT_OUTPUTS):
+        return "FAILED"
+    if any(agent_status.get(agent) != "COMPLETED" for agent in _AGENT_OUTPUTS):
+        return "INCOMPLETE"
+    if any(
+        not isinstance(state.get(output_key), Mapping)
+        for output_key in _AGENT_OUTPUTS.values()
+    ):
+        return "INCOMPLETE"
+
+    outcomes: list[str] = []
+    duplicate_status = state.get("duplicate_check_status")
+    if duplicate_status == "DUPLICATE":
+        return "FAILED"
+    if duplicate_status == "INDETERMINATE" or state.get(
+        "duplicate_check_review_required"
+    ):
+        outcomes.append("REVIEW_REQUIRED")
+
+    document = state["document_result"]
+    if document.get("review_required") or document.get("status") != "FIELDS_EXTRACTED":
+        outcomes.append("REVIEW_REQUIRED")
+
+    reconciliation = state["reconciliation_result"]
+    reconciliation_status = reconciliation.get("status")
+    if reconciliation_status == "INVALID_DATA":
+        return "FAILED"
+    if reconciliation_status == "INSUFFICIENT_DATA":
+        outcomes.append("INCOMPLETE")
+    elif (
+        reconciliation_status != "RECONCILED"
+        or reconciliation.get("review_required") is True
+    ):
+        outcomes.append("REVIEW_REQUIRED")
+
+    validation = state["validation_result"]
+    validation_status = validation.get("status")
+    if validation_status == "INVALID":
+        return "FAILED"
+    if validation_status == "INCOMPLETE":
+        outcomes.append("INCOMPLETE")
+    elif validation_status != "VALID" or validation.get("review_required") is True:
+        outcomes.append("REVIEW_REQUIRED")
+
+    payment = state["payment_validation_result"]
+    payment_status = payment.get("status")
+    if payment_status in ("FAILED", "INVALID"):
+        return "FAILED"
+    if payment_status == "INCOMPLETE":
+        outcomes.append("INCOMPLETE")
+    elif payment_status != "PASSED" or payment.get("review_required") is True:
+        outcomes.append("REVIEW_REQUIRED")
+
+    evidence = state["evidence_readiness_result"]
+    evidence_status = evidence.get("readiness_status")
+    if evidence_status in ("NOT_ASSESSED", "INCOMPLETE"):
+        outcomes.append("INCOMPLETE")
+    elif (
+        evidence_status != "READY"
+        or evidence.get("review_required") is True
+    ):
+        outcomes.append("REVIEW_REQUIRED")
+
+    communication = state["communication_quality_result"]
+    if (
+        communication.get("communication_status") != "NO_DRAFT"
+        or communication.get("human_review_required") is True
+    ):
+        outcomes.append("REVIEW_REQUIRED")
+
+    for outcome in ("INCOMPLETE", "REVIEW_REQUIRED"):
+        if outcome in outcomes:
+            return outcome
+    return "PASSED"

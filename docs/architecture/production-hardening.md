@@ -34,7 +34,9 @@ returned.
 
 `POST /api/payer-preidr/workflows/run` accepts an optional `Idempotency-Key`.
 Without one, it derives a stable key from the canonical intake payload, file
-extension, and file bytes. Reusing a key with different content returns 409.
+names, extensions, and bytes. The multipart request requires `file` and accepts
+additional documents as repeated `files` fields, up to 10 documents and 10 MiB
+combined. Reusing a key with different content or document order returns 409.
 An identical in-progress request returns 202; a completed replay returns the
 stored result without running agents again.
 
@@ -54,13 +56,39 @@ and exhausted retryable failures are blocked. Status and event history are
 available at `GET /api/payer-preidr/workflows/{workflow_id}` and
 `GET /api/payer-preidr/workflows/{workflow_id}/history`.
 
+If any PY-01 duplicate identity field (claim ID, provider, member, or service
+date) is missing, intake may still be registered as incomplete, but the
+duplicate check is `INDETERMINATE` and requires review; it is not reported as a
+completed no-match.
+
 PY-02 runs in a separate process with a 30-second deadline, termination on
-timeout/cancellation, at most two concurrent document workers, a 10 MiB upload
-limit, and a 50 MiB expanded DOCX limit. Configure the ingress proxy/web server
-to enforce an equivalent request-body limit; application-level multipart limits
-cannot protect bandwidth or buffering that occurs before ASGI receives a
-request. Hard per-process OS memory/CPU quotas must also be configured in the
-deployment runtime (for example a container/cgroup or Windows Job Object).
+timeout/cancellation, at most two concurrent document workers, a 10 MiB
+combined upload limit, and a 50 MiB expanded DOCX limit per document. PY-03,
+PY-04, and PY-06 retain their primary-document inputs; PY-09 evaluates the full
+PY-02 document collection. Configure the ingress proxy/web server to enforce an
+equivalent request-body limit; application-level multipart limits cannot
+protect bandwidth or buffering that occurs before ASGI receives a request. Hard
+per-process OS memory/CPU quotas must also be configured in the deployment
+runtime (for example a container/cgroup or Windows Job Object).
+
+## Financial API values and validation output
+
+The standalone PY-01, PY-03, and PY-04 endpoints parse fractional JSON numbers
+as decimals; PY-02 extracts financial amounts into decimals. All four serialize
+financial Decimal values as fixed-point JSON strings (for example,
+`"1500.00"`). Clients should treat monetary response values as decimal strings
+rather than binary floating-point numbers.
+
+PY-04 includes `rule_details`, with a stable `rule_id` and outcome for each
+evaluated or skipped rule. Existing summary counters and `rule_results` outcome
+semantics are unchanged. It validates dispute identifier types, extracted
+document dates and monetary formats, and sends unknown reconciliation statuses
+to review. PY-06 also gates its payment outcome on the aggregate PY-03 and PY-04
+statuses, not only individual financial comparisons. PY-02 Logistic Regression
+confidence/probability values are uncalibrated model scores; uncertain or
+unknown classifications continue to use keyword fallback and manual review.
+The in-repository classifier corpus is small and self-curated; cross-validation
+metrics on it are not a substitute for independent production evaluation.
 
 ## Authentication, authorization, and tenant onboarding
 

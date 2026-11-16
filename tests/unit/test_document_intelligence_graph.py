@@ -1,11 +1,17 @@
 import unittest
+from unittest.mock import patch
 
 from backend.app.modules.payer_preidr.graph.document_intelligence_graph import (
     document_intelligence_graph,
+    finalize_node,
 )
 
+from backend.app.modules.payer_preidr.services.document_classification_service import (
+    ClassificationResult,
+)
 from backend.app.modules.payer_preidr.services.document_extraction_service import (
     DocumentExtractionError,
+    ExtractionResult,
 )
 
 
@@ -46,12 +52,25 @@ class DocumentIntelligenceGraphTests(unittest.TestCase):
         )
 
     def test_routes_unknown_document_to_manual_review(self):
-        content = b"General document containing unrelated information."
+        classification = ClassificationResult(
+            document_type="UNKNOWN",
+            confidence=0.0,
+            matched_keywords=(),
+            status="NEEDS_REVIEW",
+            method="KEYWORD_FALLBACK",
+            review_required=True,
+            review_reasons=("No matching document keywords detected",),
+        )
+        content = b"Claim Number: CLM-UNKNOWN-1\nBilled Amount: $250.00"
 
-        result = document_intelligence_graph.invoke({
-            "filename": "unknown.txt",
-            "content": content,
-        })
+        with patch(
+            "backend.app.modules.payer_preidr.graph.document_intelligence_graph.classify_document",
+            return_value=classification,
+        ):
+            result = document_intelligence_graph.invoke({
+                "filename": "unknown.txt",
+                "content": content,
+            })
 
         self.assertEqual(result["document_type"], "UNKNOWN")
         self.assertTrue(result["review_required"])
@@ -59,6 +78,73 @@ class DocumentIntelligenceGraphTests(unittest.TestCase):
             result["status"],
             "NEEDS_MANUAL_REVIEW",
         )
+        self.assertEqual(result["extracted_fields"]["claim_id"], "CLM-UNKNOWN-1")
+        self.assertEqual(result["extracted_fields"]["billed_amount"], 250.0)
+        self.assertTrue(result["review_reasons"])
+
+    def test_one_missing_eob_mandatory_field_has_consistent_review_result(self):
+        result = document_intelligence_graph.invoke({
+            "filename": "incomplete-eob.txt",
+            "content": (
+                b"Explanation of Benefits\n"
+                b"Claim Number: CLM-ONE-MISSING\n"
+                b"Date of Service: 2026-10-15\n"
+                b"Billed Amount: $1,500.00\n"
+                b"Allowed Amount: $1,200.00\n"
+            ),
+        })
+
+        self.assertEqual(result["status"], "NEEDS_MANUAL_REVIEW")
+        self.assertTrue(result["review_required"])
+        self.assertTrue(result["review_reasons"])
+        self.assertEqual(
+            result["extracted_fields"]["billed_amount"],
+            1500.0,
+        )
+
+    def test_known_document_type_uses_its_own_required_fields(self):
+        classification = ClassificationResult(
+            document_type="CLINICAL_NOTES",
+            confidence=0.9,
+            matched_keywords=("clinical notes",),
+            status="CLASSIFIED",
+            method="ML",
+            review_required=False,
+        )
+
+        with patch(
+            "backend.app.modules.payer_preidr.graph.document_intelligence_graph.classify_document",
+            return_value=classification,
+        ):
+            result = document_intelligence_graph.invoke({
+                "filename": "clinical-note.txt",
+                "content": b"Member ID: MEM-CLINICAL-1\nDate of Service: 2026-10-16",
+            })
+
+        self.assertEqual(result["document_type"], "CLINICAL_NOTES")
+        self.assertEqual(result["status"], "FIELDS_EXTRACTED")
+        self.assertFalse(result["review_required"])
+        self.assertIsNone(result["extracted_fields"]["claim_id"])
+        self.assertIsNone(result["extracted_fields"]["billed_amount"])
+
+    def test_finalize_normalizes_inconsistent_field_review_state(self):
+        result = finalize_node(
+            {
+                "document_type": "EOB",
+                "classification_confidence": 0.9,
+                "classification_review_required": False,
+                "field_extraction_review_required": True,
+                "extracted_fields": {"claim_id": "CLM-REVIEW-1"},
+                "review_reasons": [],
+                "validation_errors": [],
+                "conflicts": [],
+                "recommended_actions": [],
+            }
+        )
+
+        self.assertEqual(result["status"], "NEEDS_MANUAL_REVIEW")
+        self.assertTrue(result["review_required"])
+        self.assertTrue(result["review_reasons"])
 
     def test_routes_document_without_claim_fields_to_review(self):
         content = b"""
@@ -116,6 +202,42 @@ class DocumentIntelligenceGraphTests(unittest.TestCase):
         self.assertTrue(len(result["conflicts"]) > 0)
         self.assertTrue(any("exceeds billed" in r for r in result["review_reasons"]))
 
+    def test_preserves_classifier_review_requirement_above_graph_threshold(self):
+        classification = ClassificationResult(
+            document_type="EOB",
+            confidence=0.52,
+            matched_keywords=("explanation of benefits",),
+            status="NEEDS_REVIEW",
+            method="ML",
+            review_required=True,
+            review_reasons=(
+                "Classification confidence (0.52) below threshold (0.55)",
+            ),
+        )
+        content = b"""
+        Explanation of Benefits
+        Claim Number: CLM-SYN-1001
+        Date of Service: 2026-10-15
+        Billed Amount: $1,200.00
+        Allowed Amount: $1,000.00
+        Paid Amount: $800.00
+        """
+
+        with patch(
+            "backend.app.modules.payer_preidr.graph.document_intelligence_graph.classify_document",
+            return_value=classification,
+        ):
+            result = document_intelligence_graph.invoke(
+                {"filename": "low-confidence-eob.txt", "content": content}
+            )
+
+        self.assertTrue(result["review_required"])
+        self.assertEqual(result["status"], "NEEDS_MANUAL_REVIEW")
+        self.assertIn(
+            "Classification confidence (0.52) below threshold (0.55)",
+            result["review_reasons"],
+        )
+
     def test_graph_populates_enrichment_metadata(self):
         content = b"""
         Explanation of Benefits
@@ -136,6 +258,61 @@ class DocumentIntelligenceGraphTests(unittest.TestCase):
         self.assertIn("field_evidence", result)
         self.assertIn("normalized_values", result)
         self.assertGreater(result["overall_quality"], 0.70)
+
+    def test_conflict_across_pdf_pages_preserves_page_provenance(self):
+        pages = (
+            "Explanation of Benefits\n"
+            "Claim Number: CLM-PAGES-1\n"
+            "Date of Service: 2026-10-15\n"
+            "Billed Amount: $1,500.00\n"
+            "Allowed Amount: $1,200.00\n"
+            "Paid Amount: $900.00",
+            "Paid Amount: $850.00",
+        )
+        extraction = ExtractionResult(
+            filename="multi-page.pdf",
+            file_type="pdf",
+            extracted_text="\n".join(pages),
+            page_count=2,
+            character_count=sum(map(len, pages)),
+            status="EXTRACTED",
+            page_texts=pages,
+        )
+        classification = ClassificationResult(
+            document_type="EOB",
+            confidence=0.9,
+            matched_keywords=("explanation of benefits",),
+            status="CLASSIFIED",
+            method="ML",
+            review_required=False,
+        )
+
+        with (
+            patch(
+                "backend.app.modules.payer_preidr.graph.document_intelligence_graph.extract_document_text",
+                return_value=extraction,
+            ),
+            patch(
+                "backend.app.modules.payer_preidr.graph.document_intelligence_graph.classify_document",
+                return_value=classification,
+            ),
+        ):
+            result = document_intelligence_graph.invoke({
+                "filename": "multi-page.pdf",
+                "content": b"%PDF-test",
+            })
+
+        conflict = next(
+            item for item in result["field_conflicts"]
+            if item["field_name"] == "paid_amount"
+        )
+        self.assertIsNone(result["extracted_fields"]["paid_amount"])
+        self.assertTrue(result["review_required"])
+        self.assertEqual(
+            [candidate["location"]["page"] for candidate in conflict["candidates"]],
+            [1, 2],
+        )
+        self.assertEqual(result["page_count"], 2)
 
 
 if __name__ == "__main__":

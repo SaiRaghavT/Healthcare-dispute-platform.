@@ -1,7 +1,9 @@
 import hashlib
+import base64
 import json
 import logging
 import re
+from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -17,18 +19,30 @@ from backend.app.core.authorization import (
 from backend.app.modules.payer_preidr.graph.preidr_workflow_graph import (
     preidr_workflow_graph,
 )
+from backend.app.modules.payer_preidr.agent_registry import PAYER_PREIDR_AGENT_IDS
 from backend.app.modules.payer_preidr.repositories import workflow_repository
-from backend.app.modules.payer_preidr.services.document_extraction_service import MAX_FILE_SIZE
 from backend.app.modules.payer_preidr.services.document_upload_service import (
     DocumentUploadError,
+    MAX_TOTAL_UPLOAD_SIZE,
+    MAX_WORKFLOW_DOCUMENTS,
     validate_uploaded_document,
 )
 from backend.app.modules.payer_preidr.services.intake_service import validate_intake
+from backend.app.modules.payer_preidr.services.financial_amount_service import (
+    json_dumps_with_decimals,
+)
+from backend.app.modules.payer_preidr.services.workflow_failure_service import (
+    is_retryable_failure,
+)
+from backend.app.modules.payer_preidr.services.workflow_business_status import (
+    derive_business_status,
+)
 
 
 MAX_INTAKE_JSON_SIZE = 64 * 1024
+MAX_COMMUNICATION_DRAFT_SIZE = 64 * 1024
 _SAFE_KEY = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
-_AGENTS = ("PY-01", "PY-02", "PY-03", "PY-04", "PY-06")
+_AGENTS = PAYER_PREIDR_AGENT_IDS
 _MAX_FIELD_LENGTHS = {
     "claimId": 128,
     "provider": 256,
@@ -44,18 +58,37 @@ class WorkflowError(BaseModel):
     code: str
     message: str
     retryable: bool = False
+    failure_category: Literal[
+        "TRANSIENT_INFRASTRUCTURE",
+        "DATABASE_CONNECTION",
+        "TIMEOUT",
+        "PERMISSION_DENIED",
+        "MISSING_FILE",
+        "INTEGRITY_ERROR",
+        "INVALID_INPUT",
+        "BUSINESS_RULE",
+        "PERMANENT_PROCESSING",
+    ] | None = None
 
 
 class WorkflowData(BaseModel):
     dispute: dict[str, Any] | None = None
+    duplicate_check_status: str | None = None
+    duplicate_check_review_required: bool | None = None
     document_result: dict[str, Any] | None = None
+    document_results: list[dict[str, Any]] | None = None
     reconciliation_result: dict[str, Any] | None = None
     validation_result: dict[str, Any] | None = None
     payment_validation_result: dict[str, Any] | None = None
+    evidence_readiness_result: dict[str, Any] | None = None
+    communication_quality_result: dict[str, Any] | None = None
+    similar_dispute_result: dict[str, Any] | None = None
 
 
 class WorkflowResponse(BaseModel):
     success: bool
+    execution_success: bool
+    business_status: Literal["PASSED", "REVIEW_REQUIRED", "INCOMPLETE", "FAILED"]
     workflow_id: str
     workflow_status: Literal[
         "PENDING", "RUNNING", "COMPLETED", "PARTIAL", "FAILED"
@@ -77,6 +110,7 @@ def _workflow_response(
     status: str | None = None,
 ) -> dict[str, Any]:
     result_status = status or state.get("workflow_status", "RUNNING")
+    business_status = state.get("business_status") or derive_business_status(state)
     agent_status = dict(
         state.get("agent_status", {agent: "PENDING" for agent in _AGENTS})
     )
@@ -85,8 +119,21 @@ def _workflow_response(
             agent,
             "SKIPPED" if result_status in ("COMPLETED", "PARTIAL", "FAILED") else "PENDING",
         )
-    return {
-        "success": result_status == "COMPLETED",
+    def encode_decimals(value: Any) -> Any:
+        if isinstance(value, Decimal):
+            return format(value, "f")
+        if isinstance(value, dict):
+            return {key: encode_decimals(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [encode_decimals(item) for item in value]
+        if isinstance(value, tuple):
+            return [encode_decimals(item) for item in value]
+        return value
+
+    return encode_decimals({
+        "success": result_status == "COMPLETED" and business_status == "PASSED",
+        "execution_success": result_status == "COMPLETED",
+        "business_status": business_status,
         "workflow_id": workflow_id,
         "workflow_status": result_status,
         "agent_status": agent_status,
@@ -95,13 +142,19 @@ def _workflow_response(
             key: state.get(key)
             for key in (
                 "dispute",
+                "duplicate_check_status",
+                "duplicate_check_review_required",
                 "document_result",
+                "document_results",
                 "reconciliation_result",
                 "validation_result",
                 "payment_validation_result",
+                "evidence_readiness_result",
+                "communication_quality_result",
+                "similar_dispute_result",
             )
         },
-    }
+    })
 
 
 def _status_payload(record: dict[str, Any]) -> dict[str, Any]:
@@ -137,18 +190,55 @@ async def run_preidr_workflow(
     actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_EXECUTE)),
     dispute: str = Form(..., description="JSON object containing PY-01 intake fields"),
     file: UploadFile = File(...),
+    files: list[UploadFile] | None = File(
+        default=None,
+        description="Additional documents for the same dispute, up to 10 documents total",
+    ),
+    communication_draft: str | None = Form(
+        default=None,
+        description="Optional communication draft for PY-10 quality review",
+    ),
+    generate_communication_draft: bool = Form(
+        default=False,
+        description="Generate a deterministic draft for human review",
+    ),
+    communication_template: Literal[
+        "GENERAL_REVIEW",
+        "MISSING_INFORMATION",
+        "SUPPORTING_DOCUMENTATION",
+        "CLAIM_PAYMENT_DISCREPANCY",
+        "EVIDENCE_CLARIFICATION",
+        "DISPUTE_STATUS",
+        "INTERNAL_REVIEWER_SUMMARY",
+    ] = Form(
+        default="GENERAL_REVIEW",
+        description="Template to use if a PY-10 draft is requested",
+    ),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
-    """Run or safely resume the durable four-agent workflow."""
+    """Run or safely resume the durable payer Pre-IDR workflow."""
     try:
         if len(dispute.encode("utf-8")) > MAX_INTAKE_JSON_SIZE:
             raise HTTPException(status_code=413, detail="Dispute intake payload is too large.")
+        if (
+            communication_draft is not None
+            and len(communication_draft.encode("utf-8"))
+            > MAX_COMMUNICATION_DRAFT_SIZE
+        ):
+            raise HTTPException(
+                status_code=413,
+                detail="Communication draft is too large.",
+            )
         try:
-            intake_payload = json.loads(dispute, parse_constant=_reject_nonfinite_json)
+            intake_payload = json.loads(
+                dispute,
+                parse_float=Decimal,
+                parse_constant=_reject_nonfinite_json,
+            )
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
             raise HTTPException(status_code=400, detail="dispute must be a valid JSON object.") from exc
         if not isinstance(intake_payload, dict) or any(
-            not isinstance(value, (str, int, float, bool, type(None)))
+            not isinstance(value, (str, int, float, Decimal, bool, type(None)))
             for value in intake_payload.values()
         ):
             raise HTTPException(status_code=400, detail="dispute must be a JSON object with scalar fields.")
@@ -167,22 +257,81 @@ async def run_preidr_workflow(
                 status_code=400,
                 detail={"message": "Dispute intake validation failed.", "validation_errors": validation_errors},
             )
-        if not file.filename or not file.filename.strip():
-            raise HTTPException(status_code=400, detail="Uploaded filename is required.")
-        content = await file.read(MAX_FILE_SIZE + 1)
-        if len(content) > MAX_FILE_SIZE:
-            raise HTTPException(status_code=413, detail="Document exceeds the 10 MB size limit.")
-        try:
-            extension = validate_uploaded_document(file.filename, content)
-        except DocumentUploadError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+        if any(
+            isinstance(value, Decimal) and not value.is_finite()
+            for value in intake_payload.values()
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Dispute numeric fields must contain finite values.",
+            )
+        upload_files = [file, *(files or [])]
+        if len(upload_files) > MAX_WORKFLOW_DOCUMENTS:
+            raise HTTPException(
+                status_code=400,
+                detail="A workflow may contain at most 10 documents.",
+            )
+        uploaded_documents: list[dict[str, Any]] = []
+        total_size = 0
+        first_document_by_digest: dict[str, str] = {}
+        for upload in upload_files:
+            if not upload.filename or not upload.filename.strip():
+                raise HTTPException(status_code=400, detail="Uploaded filename is required.")
+            remaining_size = MAX_TOTAL_UPLOAD_SIZE - total_size
+            content = await upload.read(remaining_size + 1)
+            total_size += len(content)
+            if total_size > MAX_TOTAL_UPLOAD_SIZE:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Combined documents exceed the 10 MB size limit.",
+                )
+            try:
+                extension = validate_uploaded_document(upload.filename, content)
+            except DocumentUploadError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+            document_id = str(uuid4())
+            digest = hashlib.sha256(
+                extension.encode("ascii") + b"\0" + content
+            ).hexdigest()
+            duplicate_of = first_document_by_digest.get(digest)
+            if duplicate_of is None:
+                first_document_by_digest[digest] = document_id
+            uploaded_documents.append(
+                {
+                    "document_id": document_id,
+                    "filename": upload.filename,
+                    "extension": extension,
+                    "content": content,
+                    "upload_sha256": digest,
+                    "duplicate_of": duplicate_of,
+                }
+            )
 
-        payload_bytes = json.dumps(
+        payload_bytes = json_dumps_with_decimals(
             intake_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         ).encode("utf-8")
-        request_hash = hashlib.sha256(
-            payload_bytes + b"\0" + extension.encode("ascii") + b"\0" + content
-        ).hexdigest()
+        request_material = payload_bytes
+        for document in uploaded_documents:
+            request_material += (
+                b"\0document\0"
+                + document["filename"].encode("utf-8")
+                + b"\0"
+                + document["extension"].encode("ascii")
+                + b"\0"
+                + document["content"]
+            )
+        if communication_draft is not None:
+            request_material += (
+                b"\0communication_draft\0"
+                + communication_draft.encode("utf-8")
+            )
+        if generate_communication_draft:
+            request_material += b"\0generate_communication_draft\0true"
+        request_material += (
+            b"\0communication_template\0"
+            + communication_template.encode("ascii")
+        )
+        request_hash = hashlib.sha256(request_material).hexdigest()
         key = (
             idempotency_key
             if idempotency_key is not None
@@ -199,10 +348,18 @@ async def run_preidr_workflow(
                 idempotency_key=key,
                 request_hash=request_hash,
                 intake_payload=intake_payload,
-                document_extension=extension,
-                document_content=content,
+                document_extension=uploaded_documents[0]["extension"],
+                document_content=uploaded_documents[0]["content"],
                 organization_id=str(actor.organization_id),
                 trace_id=trace,
+                communication_draft=communication_draft,
+                generate_communication_draft=generate_communication_draft,
+                communication_template=communication_template,
+                audit_actor=actor.subject,
+                document_filename=uploaded_documents[0]["filename"],
+                document_id=uploaded_documents[0]["document_id"],
+                upload_sha256=uploaded_documents[0]["upload_sha256"],
+                uploaded_documents=uploaded_documents[1:],
             )
             workflow_id = record["id"]
             execution_created = record["created"]
@@ -282,7 +439,26 @@ async def run_preidr_workflow(
                 detail="Workflow execution could not be loaded.",
             ) from None
 
-        saved = record["workflow_state"]
+        saved = dict(record["workflow_state"])
+        saved.setdefault("document_filename", uploaded_documents[0]["filename"])
+        saved.setdefault("document_id", uploaded_documents[0]["document_id"])
+        saved.setdefault("upload_sha256", uploaded_documents[0]["upload_sha256"])
+        saved.setdefault(
+            "uploaded_documents",
+            [
+                {
+                    **{
+                        key: value
+                        for key, value in document.items()
+                        if key != "content"
+                    },
+                    "content_base64": base64.b64encode(
+                        document["content"]
+                    ).decode("ascii"),
+                }
+                for document in uploaded_documents[1:]
+            ],
+        )
         statuses = dict(saved.get("agent_status", {agent: "PENDING" for agent in _AGENTS}))
         for agent in _AGENTS:
             statuses.setdefault(agent, "PENDING")
@@ -290,7 +466,8 @@ async def run_preidr_workflow(
         retryable_agents = {
             error.get("agent")
             for error in errors
-            if error.get("retryable") and error.get("agent")
+            if is_retryable_failure(error)
+            and error.get("agent")
         }
         for agent in _AGENTS:
             if statuses.get(agent) in ("FAILED", "SKIPPED") and (
@@ -308,8 +485,12 @@ async def run_preidr_workflow(
                     "lease_token": claim["lease_token"],
                     "trace_id": trace,
                     "intake_payload": record["intake_payload"],
-                    "filename": f"document{record['document_extension']}",
+                    "filename": saved.get("document_filename")
+                    or f"document{record['document_extension']}",
                     "content": record["document_content"],
+                    "communication_draft": communication_draft,
+                    "generate_communication_draft": generate_communication_draft,
+                    "communication_template": communication_template,
                     "agent_status": statuses,
                     "errors": errors,
                 }
@@ -332,6 +513,7 @@ async def run_preidr_workflow(
                         "code": "WORKFLOW_INTERRUPTED",
                         "message": "Workflow execution was interrupted and may be resumed.",
                         "retryable": True,
+                        "failure_category": "TRANSIENT_INFRASTRUCTURE",
                     },
                 ],
             }
@@ -351,6 +533,7 @@ async def run_preidr_workflow(
                                 "code": "WORKFLOW_INTERRUPTED",
                                 "message": "Workflow execution was interrupted and may be resumed.",
                                 "retryable": True,
+                                "failure_category": "TRANSIENT_INFRASTRUCTURE",
                             },
                         ],
                     }
@@ -392,6 +575,8 @@ async def run_preidr_workflow(
         return _workflow_response(workflow_id, result)
     finally:
         await file.close()
+        for upload in files or []:
+            await upload.close()
 
 
 @router.get("/{workflow_id}")

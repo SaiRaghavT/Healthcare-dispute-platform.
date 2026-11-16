@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from backend.app.modules.payer_preidr.agents.data_validation_agent import (
     data_validation_agent,
@@ -74,6 +75,17 @@ class DataValidationAgentTests(unittest.TestCase):
                 dispute=self.dispute,
                 document_result="invalid-doc",
             )
+
+    def test_agent_does_not_convert_service_exception_to_success(self):
+        with patch(
+            "backend.app.modules.payer_preidr.graph.data_validation_graph.validate_dispute_package",
+            side_effect=RuntimeError("synthetic validation failure"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "synthetic validation failure"):
+                data_validation_agent.validate(
+                    dispute=self.dispute,
+                    document_result=self.document_result,
+                )
 
 
 if __name__ == "__main__":

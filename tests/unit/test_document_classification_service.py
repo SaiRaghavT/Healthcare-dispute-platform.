@@ -1,7 +1,11 @@
 import unittest
 from unittest.mock import patch
 
+from sklearn.metrics import classification_report
+from sklearn.model_selection import StratifiedKFold, cross_val_predict
+
 from backend.app.modules.payer_preidr.services.document_classification_service import (
+    DOCUMENT_TRAINING_CORPUS,
     classify_document,
     classify_document_keywords,
     get_ml_classifier,
@@ -66,14 +70,14 @@ class DocumentClassificationTests(unittest.TestCase):
 
     # --- New ML & Fallback Tests ---
 
-    def test_ml_classification_returns_calibrated_probabilities(self):
+    def test_ml_classification_returns_uncalibrated_model_probabilities(self):
         result = classify_document(
             "Explanation of benefits statement showing allowed amount and patient responsibility."
         )
 
         self.assertEqual(result.document_type, "EOB")
         self.assertEqual(result.method, "ML")
-        self.assertTrue(result.calibrated)
+        self.assertFalse(result.calibrated)
         self.assertGreaterEqual(result.confidence, 0.5)
         self.assertIsInstance(result.class_probabilities, dict)
         self.assertIn("EOB", result.class_probabilities)
@@ -83,11 +87,35 @@ class DocumentClassificationTests(unittest.TestCase):
             delta=0.05,
         )
 
+    def test_tfidf_logistic_regression_cross_validation_metrics(self):
+        classifier = get_ml_classifier()
+        if classifier is None or not classifier.is_available:
+            self.skipTest("scikit-learn classifier is unavailable")
+
+        texts, labels = zip(*DOCUMENT_TRAINING_CORPUS)
+        predictions = cross_val_predict(
+            classifier._pipeline,
+            texts,
+            labels,
+            cv=StratifiedKFold(n_splits=3, shuffle=True, random_state=17),
+        )
+        report = classification_report(
+            labels,
+            predictions,
+            output_dict=True,
+            zero_division=0,
+        )
+
+        self.assertGreaterEqual(report["macro avg"]["precision"], 0.70)
+        self.assertGreaterEqual(report["macro avg"]["recall"], 0.70)
+        self.assertGreaterEqual(report["macro avg"]["f1-score"], 0.70)
+        self.assertGreaterEqual(report["accuracy"], 0.70)
+
     def test_classification_confidence_threshold_routing(self):
         # Setting an impossible confidence threshold routes to manual review
         result = classify_document(
             "Explanation of benefits allowed amount",
-            confidence_threshold=0.99,
+            confidence_threshold=1.01,
         )
 
         self.assertTrue(result.review_required)

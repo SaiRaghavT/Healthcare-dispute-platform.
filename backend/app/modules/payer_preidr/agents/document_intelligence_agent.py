@@ -13,7 +13,7 @@ class DocumentIntelligenceAgent:
     1. Accept an uploaded document.
     2. Execute the document intelligence LangGraph workflow.
     3. Extract and classify document information using ML/NLP.
-    4. Provide calibrated confidence scores and validation.
+    4. Provide classification scores and field validation.
     5. Return structured fields and processing status.
     6. Flag documents and fields that require manual review.
     """
@@ -73,6 +73,8 @@ class DocumentIntelligenceAgent:
             "field_confidences": result.get("field_confidences", {}),
             "overall_quality": result.get("overall_quality", 0.0),
             "field_evidence": result.get("field_evidence", {}),
+            "field_candidates": result.get("field_candidates", {}),
+            "field_conflicts": result.get("field_conflicts", []),
             "normalized_values": result.get("normalized_values", {}),
             "validation_errors": result.get("validation_errors", []),
             "review_reasons": result.get("review_reasons", []),

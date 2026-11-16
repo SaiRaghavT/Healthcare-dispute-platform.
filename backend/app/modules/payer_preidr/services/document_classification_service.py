@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 # Configurable classification thresholds
 DEFAULT_CONFIDENCE_THRESHOLD = 0.55
 FALLBACK_REVIEW_THRESHOLD = 0.34
+AMBIGUITY_MARGIN_THRESHOLD = 0.10
+KEYWORD_OVERRIDE_THRESHOLD = 0.90
 
 DOCUMENT_KEYWORDS = {
     "EOB": [
@@ -54,6 +56,14 @@ DOCUMENT_KEYWORDS = {
         "dispute the denial",
         "appeal decision",
     ],
+}
+DOCUMENT_TITLE_KEYWORDS = {
+    "EOB": ("explanation of benefits",),
+    "ERA": ("electronic remittance advice",),
+    "CLAIM_FORM": ("claim form", "cms-1500", "ub-04", "hcfa"),
+    "MEDICAL_RECORD": ("medical record",),
+    "CLINICAL_NOTES": ("clinical notes", "soap note"),
+    "APPEAL_LETTER": ("appeal letter", "grievance"),
 }
 
 DOCUMENT_TRAINING_CORPUS = [
@@ -131,8 +141,9 @@ class ClassificationResult:
 
 class MLDocumentClassifier:
     """
-    Lightweight, high-accuracy ML Document Classifier using TF-IDF n-grams
-    and multinomial Logistic Regression producing calibrated class probabilities.
+    TF-IDF n-gram and multinomial Logistic Regression document classifier.
+
+    Logistic Regression probabilities are uncalibrated model scores.
     """
 
     def __init__(self):
@@ -181,7 +192,7 @@ class MLDocumentClassifier:
 
     def predict(self, text: str) -> tuple[str, float, dict[str, float]]:
         """
-        Predict document category and calibrated probabilities.
+        Predict a document category and return uncalibrated model probabilities.
         """
         if not self.is_available:
             raise RuntimeError("ML Document Classifier is not available.")
@@ -224,8 +235,21 @@ def classify_document_keywords(text: str) -> ClassificationResult:
         matched = [kw for kw in keywords if kw in normalized_text]
         scores[doc_type] = matched
 
-    best_type = max(scores, key=lambda k: len(scores[k]))
+    weighted_scores = {
+        doc_type: sum(
+            2 if keyword in DOCUMENT_TITLE_KEYWORDS.get(doc_type, ()) else 1
+            for keyword in matches
+        )
+        for doc_type, matches in scores.items()
+    }
+    best_count = max(weighted_scores.values())
+    best_type = next(
+        doc_type
+        for doc_type, score in weighted_scores.items()
+        if score == best_count
+    )
     matched_keywords = scores[best_type]
+    ambiguous = sum(score == best_count for score in weighted_scores.values()) > 1
 
     if not matched_keywords:
         return ClassificationResult(
@@ -239,9 +263,18 @@ def classify_document_keywords(text: str) -> ClassificationResult:
             calibrated=False,
         )
 
-    confidence = min(len(matched_keywords) / 3, 1.0)
-    status = "CLASSIFIED" if confidence >= FALLBACK_REVIEW_THRESHOLD else "NEEDS_REVIEW"
+    confidence = min(best_count / 3, 1.0)
+    status = (
+        "CLASSIFIED"
+        if confidence >= FALLBACK_REVIEW_THRESHOLD and not ambiguous
+        else "NEEDS_REVIEW"
+    )
     review_req = status == "NEEDS_REVIEW"
+    review_reasons = []
+    if confidence < FALLBACK_REVIEW_THRESHOLD:
+        review_reasons.append("Low keyword match confidence")
+    if ambiguous:
+        review_reasons.append("Keyword matches are ambiguous across document types")
 
     return ClassificationResult(
         document_type=best_type,
@@ -250,9 +283,7 @@ def classify_document_keywords(text: str) -> ClassificationResult:
         status=status,
         method="KEYWORD_FALLBACK",
         review_required=review_req,
-        review_reasons=(
-            ("Low keyword match confidence",) if review_req else ()
-        ),
+        review_reasons=tuple(review_reasons),
         calibrated=False,
     )
 
@@ -300,6 +331,60 @@ def classify_document(
                 # Route uncertain predictions or UNKNOWN to manual review
                 is_unknown = predicted_type == "UNKNOWN"
                 is_low_confidence = confidence < confidence_threshold
+                top_probabilities = sorted(prob_dict.values(), reverse=True)
+                is_ambiguous = (
+                    len(top_probabilities) > 1
+                    and top_probabilities[0] - top_probabilities[1]
+                    < AMBIGUITY_MARGIN_THRESHOLD
+                )
+
+                if is_ambiguous:
+                    keyword_result = classify_document_keywords(text)
+                    keyword_match = keyword_result.document_type != "UNKNOWN"
+                    if (
+                        keyword_match
+                        and not keyword_result.review_required
+                        and keyword_result.confidence
+                        >= max(KEYWORD_OVERRIDE_THRESHOLD, confidence_threshold)
+                    ):
+                        return ClassificationResult(
+                            document_type=keyword_result.document_type,
+                            confidence=keyword_result.confidence,
+                            matched_keywords=keyword_result.matched_keywords,
+                            status="CLASSIFIED",
+                            method="KEYWORD_FALLBACK",
+                            class_probabilities=prob_dict,
+                            review_required=False,
+                            review_reasons=(),
+                            calibrated=False,
+                        )
+                    return ClassificationResult(
+                        document_type=(
+                            keyword_result.document_type
+                            if keyword_match
+                            else predicted_type
+                        ),
+                        confidence=(
+                            keyword_result.confidence
+                            if keyword_match
+                            else confidence
+                        ),
+                        matched_keywords=(
+                            keyword_result.matched_keywords
+                            if keyword_match
+                            else class_keywords or tuple(all_matched_keywords)
+                        ),
+                        status="NEEDS_REVIEW",
+                        method=(
+                            "KEYWORD_FALLBACK" if keyword_match else "ML"
+                        ),
+                        class_probabilities=prob_dict,
+                        review_required=True,
+                        review_reasons=(
+                            "Top model classes have insufficient score separation",
+                        ),
+                        calibrated=False,
+                    )
 
                 if is_unknown or is_low_confidence:
                     # Check if keyword fallback has a strong signal
@@ -307,6 +392,7 @@ def classify_document(
                     if (
                         kw_result.document_type != "UNKNOWN"
                         and kw_result.confidence >= confidence_threshold
+                        and not kw_result.review_required
                     ):
                         return ClassificationResult(
                             document_type=kw_result.document_type,
@@ -338,7 +424,7 @@ def classify_document(
                         class_probabilities=prob_dict,
                         review_required=True,
                         review_reasons=tuple(review_reasons),
-                        calibrated=True,
+                        calibrated=False,
                     )
 
                 return ClassificationResult(
@@ -350,7 +436,7 @@ def classify_document(
                     class_probabilities=prob_dict,
                     review_required=False,
                     review_reasons=(),
-                    calibrated=True,
+                    calibrated=False,
                 )
 
         except Exception as exc:

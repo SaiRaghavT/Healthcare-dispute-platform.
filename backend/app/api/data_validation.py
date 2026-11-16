@@ -1,7 +1,8 @@
 from typing import Any
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from backend.app.core.authorization import (
     AuthenticatedActor,
@@ -11,6 +12,10 @@ from backend.app.core.authorization import (
 
 from backend.app.modules.payer_preidr.agents.data_validation_agent import (
     data_validation_agent,
+)
+from backend.app.modules.payer_preidr.services.financial_amount_service import (
+    decimal_safe_json_value,
+    parse_json_with_decimals,
 )
 
 
@@ -24,6 +29,7 @@ logger = logging.getLogger(__name__)
 @router.post("/validate")
 @router.post("/run")
 async def run_data_validation(
+    request: Request,
     payload: dict[str, Any],
     _actor: AuthenticatedActor = Depends(
         require_permission(Permission.DISPUTE_VALIDATION)
@@ -43,6 +49,7 @@ async def run_data_validation(
     - Chronological & Entity Consistency
     - Financial Integrity & Discrepancy Conflicts
     """
+    payload = parse_json_with_decimals(await request.body())
     dispute = payload.get("dispute")
     document_result = payload.get("document_result")
     reconciliation_result = payload.get("reconciliation_result")
@@ -72,11 +79,11 @@ async def run_data_validation(
             reconciliation_result=reconciliation_result,
         )
 
-        return {
+        return JSONResponse(content=decimal_safe_json_value({
             "success": True,
             "message": "Dispute package validation completed.",
             "data": result,
-        }
+        }))
 
     except (ValueError, TypeError):
         raise HTTPException(

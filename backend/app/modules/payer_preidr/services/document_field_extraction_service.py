@@ -1,7 +1,11 @@
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Optional
+
+from .financial_amount_service import FinancialAmountError, parse_financial_amount
 
 
 @dataclass(frozen=True)
@@ -11,9 +15,9 @@ class ExtractedFields:
     member_id: Optional[str]
     provider_id: Optional[str]
     service_date: Optional[str]
-    billed_amount: Optional[float]
-    allowed_amount: Optional[float]
-    paid_amount: Optional[float]
+    billed_amount: Optional[Decimal]
+    allowed_amount: Optional[Decimal]
+    paid_amount: Optional[Decimal]
     diagnosis_codes: tuple[str, ...]
     procedure_codes: tuple[str, ...]
     status: str
@@ -29,6 +33,8 @@ class ExtractedFields:
     review_required: bool = False
     conflicts: tuple[str, ...] = ()
     method: str = "NLP_HYBRID"
+    field_candidates: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    field_conflicts: tuple[dict[str, Any], ...] = ()
 
 
 # Comprehensive regex patterns serving as baseline fallback
@@ -61,21 +67,40 @@ PATTERNS = {
     ],
     "billed_amount": [
         r"(?:billed\s*amount|total\s*billed|total\s*charges|submitted\s*charges|amount\s*billed)"
-        r"\s*[:#-]?\s*\$?\s*([\d,]+(?:\.\d{2})?)",
+        r"\s*[:#-]?[ \t]*([^\r\n]*)",
     ],
     "allowed_amount": [
         r"(?:allowed\s*amount|contracted\s*rate|eligible\s*amount|plan\s*allowance|allowable\s*charges?)"
-        r"\s*[:#-]?\s*\$?\s*([\d,]+(?:\.\d{2})?)",
+        r"\s*[:#-]?[ \t]*([^\r\n]*)",
     ],
     "paid_amount": [
         r"(?:paid\s*amount|amount\s*paid|payment\s*amount|plan\s*paid|net\s*paid|insurer\s*payment)"
-        r"\s*[:#-]?\s*\$?\s*([\d,]+(?:\.\d{2})?)",
+        r"\s*[:#-]?[ \t]*([^\r\n]*)",
     ],
 }
 
 DIAGNOSIS_CODE_PATTERN = r"\b[A-Z]\d{2}(?:\.[A-Z0-9]{1,4})?\b"
 PROCEDURE_CODE_PATTERN = r"\b\d{5}\b"
 HCPCS_CODE_PATTERN = r"\b[A-Z]\d{4}\b"
+
+DOCUMENT_REQUIRED_FIELDS = {
+    "EOB": ("claim_id", "service_date", "billed_amount", "allowed_amount", "paid_amount"),
+    "ERA": ("claim_id", "service_date", "billed_amount", "allowed_amount", "paid_amount"),
+    "CLAIM_FORM": ("claim_id", "member_id", "provider_id", "service_date", "billed_amount"),
+    "MEDICAL_RECORD": ("member_id", "service_date"),
+    "CLINICAL_NOTES": ("member_id", "service_date"),
+    "APPEAL_LETTER": ("claim_id",),
+}
+DEFAULT_REQUIRED_FIELDS = ("claim_id", "service_date", "billed_amount")
+FIELD_LABELS = {
+    "claim_id": "Claim ID",
+    "member_id": "Member ID",
+    "provider_id": "Provider ID",
+    "service_date": "Date of Service",
+    "billed_amount": "Billed Amount",
+    "allowed_amount": "Allowed Amount",
+    "paid_amount": "Paid Amount",
+}
 
 MONTH_NAMES = {
     "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
@@ -92,15 +117,180 @@ def _extract_regex_first(patterns: list[str], text: str) -> tuple[Optional[str],
     return None, None
 
 
-def _extract_amount_val(patterns: list[str], text: str) -> tuple[Optional[float], Optional[str]]:
+def _extract_regex_candidates(
+    patterns: list[str],
+    text: str,
+    source_pages: list[str] | tuple[str, ...] | None = None,
+) -> list[dict[str, Any]]:
+    candidates: list[dict[str, Any]] = []
+    seen: set[tuple[int | None, int, int, str]] = set()
+    sources = (
+        ((page_text, page_number) for page_number, page_text in enumerate(source_pages, 1))
+        if source_pages is not None
+        else ((text, None),)
+    )
+
+    for source_text, page_number in sources:
+        for pattern in patterns:
+            for match in re.finditer(pattern, source_text, re.IGNORECASE):
+                raw_value = (
+                    match.group(1) if match.lastindex else match.group(0)
+                ).strip()
+                if not raw_value:
+                    continue
+                line_number = source_text.count("\n", 0, match.start()) + 1
+                key = (page_number, line_number, match.start(), raw_value)
+                if key in seen:
+                    continue
+                seen.add(key)
+
+                line_start = source_text.rfind("\n", 0, match.start()) + 1
+                line_end = source_text.find("\n", match.end())
+                if line_end < 0:
+                    line_end = len(source_text)
+                location = {"line": line_number}
+                if page_number is not None:
+                    location["page"] = page_number
+                candidates.append(
+                    {
+                        "raw_value": raw_value,
+                        "source_snippet": source_text[line_start:line_end].strip(),
+                        "location": location,
+                    }
+                )
+    return candidates
+
+
+def _record_field_conflict(
+    field_name: str,
+    candidates: list[dict[str, Any]],
+    field_conflicts: list[dict[str, Any]],
+    conflicts: list[str],
+    review_reasons: list[str],
+    recommended_actions: list[str],
+) -> bool:
+    if len(candidates) < 2:
+        return False
+
+    normalized_values = [
+        candidate["normalized_value"]
+        for candidate in candidates
+        if candidate["normalized_value"] is not None
+    ]
+    distinct_values: list[Any] = []
+    for value in normalized_values:
+        if not any(value == existing for existing in distinct_values):
+            distinct_values.append(value)
+    invalid_values = [
+        candidate["raw_value"]
+        for candidate in candidates
+        if candidate["normalized_value"] is None
+    ]
+    distinct_invalid_values = {value.casefold() for value in invalid_values}
+    conflict = (
+        len(distinct_values) > 1
+        or (bool(distinct_values) and bool(invalid_values))
+        or (not distinct_values and len(distinct_invalid_values) > 1)
+    )
+    if not conflict:
+        return False
+
+    candidate_values = [candidate["raw_value"] for candidate in candidates]
+    field_conflicts.append(
+        {
+            "field_name": field_name,
+            "candidate_values": candidate_values,
+            "candidates": candidates,
+        }
+    )
+    message = (
+        f"Conflicting values for {field_name}: "
+        + ", ".join(repr(value) for value in candidate_values)
+        + "."
+    )
+    conflicts.append(message)
+    review_reasons.append(message)
+    recommended_actions.append(
+        f"Manually verify the conflicting {field_name.replace('_', ' ')} values."
+    )
+    return True
+
+
+def _resolve_scalar_candidates(
+    field_name: str,
+    patterns: list[str],
+    text: str,
+    source_pages: list[str] | tuple[str, ...] | None,
+    normalizer: Callable[[str], Any],
+    field_candidates: dict[str, list[dict[str, Any]]],
+    field_conflicts: list[dict[str, Any]],
+    conflicts: list[str],
+    review_reasons: list[str],
+    recommended_actions: list[str],
+    on_invalid: Callable[[str, Exception], None] | None = None,
+) -> tuple[Any, list[dict[str, Any]], bool]:
+    candidates = _extract_regex_candidates(patterns, text, source_pages)
+    field_candidates[field_name] = candidates
+
+    for candidate in candidates:
+        raw_value = candidate["raw_value"]
+        try:
+            normalized_value = normalizer(raw_value)
+        except (FinancialAmountError, ValueError) as exc:
+            normalized_value = None
+            if on_invalid:
+                on_invalid(raw_value, exc)
+        else:
+            if normalized_value is None and on_invalid:
+                on_invalid(raw_value, ValueError("Value could not be normalized."))
+        candidate["normalized_value"] = normalized_value
+
+    is_conflict = _record_field_conflict(
+        field_name,
+        candidates,
+        field_conflicts,
+        conflicts,
+        review_reasons,
+        recommended_actions,
+    )
+    selected_value = (
+        None
+        if is_conflict or not candidates
+        else candidates[0]["normalized_value"]
+    )
+    return selected_value, candidates, is_conflict
+
+
+def _extract_amount_val(
+    patterns: list[str],
+    text: str,
+) -> tuple[Optional[Decimal], Optional[str]]:
     val_str, evidence = _extract_regex_first(patterns, text)
     if val_str is None:
         return None, None
+    if not val_str:
+        return None, evidence
+    amount = parse_financial_amount(val_str, allow_negative=True)
+    return amount, evidence
+
+
+def _extract_financial_amount(
+    field_label: str,
+    patterns: list[str],
+    text: str,
+    validation_errors: list[str],
+    review_reasons: list[str],
+    recommended_actions: list[str],
+) -> tuple[Optional[Decimal], Optional[str]]:
     try:
-        cleaned = val_str.replace(",", "").strip()
-        val_float = float(cleaned)
-        return val_float, evidence
-    except ValueError:
+        return _extract_amount_val(patterns, text)
+    except FinancialAmountError as exc:
+        message = f"Invalid {field_label} format: {exc}."
+        validation_errors.append(message)
+        review_reasons.append(message)
+        recommended_actions.append(
+            f"Verify the {field_label.lower()} amount in the source document."
+        )
         return None, None
 
 
@@ -146,6 +336,8 @@ def extract_document_fields(
     text: str,
     confidence_threshold: float = 0.60,
     force_regex: bool = False,
+    document_type: str | None = None,
+    source_pages: list[str] | tuple[str, ...] | None = None,
 ) -> ExtractedFields:
     """
     Intelligent NLP Field Extraction with layout variance handling,
@@ -158,6 +350,8 @@ def extract_document_fields(
     field_evidence: dict[str, str] = {}
     normalized_values: dict[str, Any] = {}
     conflicts: list[str] = []
+    field_candidates: dict[str, list[dict[str, Any]]] = {}
+    field_conflicts: list[dict[str, Any]] = []
     validation_errors: list[str] = []
     review_reasons: list[str] = []
     recommended_actions: list[str] = []
@@ -225,38 +419,155 @@ def extract_document_fields(
         field_confidences["service_date"] = 0.0
 
     # --- 5. Financial Amounts ---
-    billed_amount, billed_ev = _extract_amount_val(PATTERNS["billed_amount"], text)
-    if billed_amount is not None:
+    billed_value, billed_ev = _extract_financial_amount(
+        "Billed amount",
+        PATTERNS["billed_amount"],
+        text,
+        validation_errors,
+        review_reasons,
+        recommended_actions,
+    )
+    billed_amount = billed_value
+    if billed_value is not None:
         field_evidence["billed_amount"] = billed_ev or str(billed_amount)
         field_confidences["billed_amount"] = 0.95
-        normalized_values["billed_amount"] = round(float(billed_amount), 2)
-        if billed_amount < 0:
+        normalized_values["billed_amount"] = billed_value
+        if billed_value < 0:
             validation_errors.append("Billed amount cannot be negative.")
             review_reasons.append("Invalid financial value: Billed amount is negative.")
     else:
         field_confidences["billed_amount"] = 0.0
 
-    allowed_amount, allowed_ev = _extract_amount_val(PATTERNS["allowed_amount"], text)
-    if allowed_amount is not None:
+    allowed_value, allowed_ev = _extract_financial_amount(
+        "Allowed amount",
+        PATTERNS["allowed_amount"],
+        text,
+        validation_errors,
+        review_reasons,
+        recommended_actions,
+    )
+    allowed_amount = allowed_value
+    if allowed_value is not None:
         field_evidence["allowed_amount"] = allowed_ev or str(allowed_amount)
         field_confidences["allowed_amount"] = 0.95
-        normalized_values["allowed_amount"] = round(float(allowed_amount), 2)
-        if allowed_amount < 0:
+        normalized_values["allowed_amount"] = allowed_value
+        if allowed_value < 0:
             validation_errors.append("Allowed amount cannot be negative.")
             review_reasons.append("Invalid financial value: Allowed amount is negative.")
     else:
         field_confidences["allowed_amount"] = 0.0
 
-    paid_amount, paid_ev = _extract_amount_val(PATTERNS["paid_amount"], text)
-    if paid_amount is not None:
+    paid_value, paid_ev = _extract_financial_amount(
+        "Paid amount",
+        PATTERNS["paid_amount"],
+        text,
+        validation_errors,
+        review_reasons,
+        recommended_actions,
+    )
+    paid_amount = paid_value
+    if paid_value is not None:
         field_evidence["paid_amount"] = paid_ev or str(paid_amount)
         field_confidences["paid_amount"] = 0.95
-        normalized_values["paid_amount"] = round(float(paid_amount), 2)
-        if paid_amount < 0:
+        normalized_values["paid_amount"] = paid_value
+        if paid_value < 0:
             validation_errors.append("Paid amount cannot be negative.")
             review_reasons.append("Invalid financial value: Paid amount is negative.")
     else:
         field_confidences["paid_amount"] = 0.0
+
+    def evidence_for(candidates: list[dict[str, Any]]) -> str | None:
+        snippets = list(dict.fromkeys(
+            candidate["source_snippet"]
+            for candidate in candidates
+            if candidate["source_snippet"]
+        ))
+        return " | ".join(snippets) if snippets else None
+
+    def amount_error_handler(field_label: str) -> Callable[[str, Exception], None]:
+        def handle(raw_value: str, exc: Exception) -> None:
+            message = f"Invalid {field_label} format: {exc}."
+            if message not in validation_errors:
+                validation_errors.append(message)
+                review_reasons.append(message)
+                recommended_actions.append(
+                    f"Verify the {field_label.lower()} amount in the source document."
+                )
+
+        return handle
+
+    def invalid_service_date(raw_value: str, exc: Exception) -> None:
+        message = f"Unparseable service date format: '{raw_value}'."
+        if message not in validation_errors:
+            validation_errors.append(message)
+            review_reasons.append(message)
+            recommended_actions.append(
+                "Confirm date of treatment from clinical or billing records."
+            )
+
+    scalar_specs = (
+        ("claim_id", PATTERNS["claim_id"], lambda value: value.strip().upper(), None),
+        ("member_id", PATTERNS["member_id"], lambda value: value.strip().upper(), None),
+        ("provider_id", PATTERNS["provider_id"], lambda value: value.strip().upper(), None),
+        ("service_date", PATTERNS["service_date"], _normalize_iso_date, invalid_service_date),
+        (
+            "billed_amount",
+            PATTERNS["billed_amount"],
+            lambda value: parse_financial_amount(value, allow_negative=True),
+            amount_error_handler("Billed amount"),
+        ),
+        (
+            "allowed_amount",
+            PATTERNS["allowed_amount"],
+            lambda value: parse_financial_amount(value, allow_negative=True),
+            amount_error_handler("Allowed amount"),
+        ),
+        (
+            "paid_amount",
+            PATTERNS["paid_amount"],
+            lambda value: parse_financial_amount(value, allow_negative=True),
+            amount_error_handler("Paid amount"),
+        ),
+    )
+    field_values = {
+        "claim_id": claim_id,
+        "member_id": member_id,
+        "provider_id": provider_id,
+        "service_date": service_date,
+        "billed_amount": billed_amount,
+        "allowed_amount": allowed_amount,
+        "paid_amount": paid_amount,
+    }
+    for field_name, patterns, normalizer, invalid_handler in scalar_specs:
+        normalized_value, candidates, is_conflict = _resolve_scalar_candidates(
+            field_name,
+            patterns,
+            text,
+            source_pages,
+            normalizer,
+            field_candidates,
+            field_conflicts,
+            conflicts,
+            review_reasons,
+            recommended_actions,
+            invalid_handler,
+        )
+        if candidates:
+            field_evidence[field_name] = evidence_for(candidates) or ""
+        if is_conflict:
+            field_values[field_name] = None
+            normalized_values.pop(field_name, None)
+            field_confidences[field_name] = 0.0
+        elif normalized_value is not None:
+            normalized_values[field_name] = normalized_value
+
+    claim_id = field_values["claim_id"]
+    member_id = field_values["member_id"]
+    provider_id = field_values["provider_id"]
+    service_date = field_values["service_date"]
+    billed_amount = field_values["billed_amount"]
+    allowed_amount = field_values["allowed_amount"]
+    paid_amount = field_values["paid_amount"]
 
     # --- Financial Cross-Field Conflict Validation ---
     if billed_amount is not None and allowed_amount is not None:
@@ -289,11 +600,20 @@ def extract_document_fields(
 
     diagnosis_codes = tuple(sorted(diagnosis_codes_set))
     if diagnosis_codes:
-        field_evidence["diagnosis_codes"] = ", ".join(diagnosis_codes)
         field_confidences["diagnosis_codes"] = 0.90
         normalized_values["diagnosis_codes"] = list(diagnosis_codes)
     else:
         field_confidences["diagnosis_codes"] = 0.0
+    diagnosis_candidates = _extract_regex_candidates(
+        [DIAGNOSIS_CODE_PATTERN],
+        text,
+        source_pages,
+    )
+    for candidate in diagnosis_candidates:
+        candidate["normalized_value"] = candidate["raw_value"].upper()
+    field_candidates["diagnosis_codes"] = diagnosis_candidates
+    if diagnosis_candidates:
+        field_evidence["diagnosis_codes"] = evidence_for(diagnosis_candidates) or ""
 
     # --- 7. Procedure Codes (CPT & HCPCS) ---
     cpt_matches = re.findall(PROCEDURE_CODE_PATTERN, text)
@@ -307,11 +627,23 @@ def extract_document_fields(
     procedure_codes = tuple(sorted(all_proc_codes))
 
     if procedure_codes:
-        field_evidence["procedure_codes"] = ", ".join(procedure_codes)
         field_confidences["procedure_codes"] = 0.90
         normalized_values["procedure_codes"] = list(procedure_codes)
     else:
         field_confidences["procedure_codes"] = 0.0
+    procedure_candidates = _extract_regex_candidates(
+        [
+            PROCEDURE_CODE_PATTERN,
+            r"(?:cpt|hcpcs|procedure|service|code)\s*[:#-]?\s*([A-Z]\d{4})",
+        ],
+        text,
+        source_pages,
+    )
+    for candidate in procedure_candidates:
+        candidate["normalized_value"] = candidate["raw_value"].upper()
+    field_candidates["procedure_codes"] = procedure_candidates
+    if procedure_candidates:
+        field_evidence["procedure_codes"] = evidence_for(procedure_candidates) or ""
 
     # --- 8. Overall Extraction Quality Calculation ---
     weights = {
@@ -345,32 +677,61 @@ def extract_document_fields(
     ]
 
     has_any_field = any(bool(v) for v in extracted_values)
+    normalized_document_type = (
+        document_type.strip().upper() if isinstance(document_type, str) else None
+    )
+    if normalized_document_type is None:
+        required_fields = DEFAULT_REQUIRED_FIELDS
+    else:
+        required_fields = DOCUMENT_REQUIRED_FIELDS.get(normalized_document_type, ())
+    extracted_by_name = {
+        "claim_id": claim_id,
+        "member_id": member_id,
+        "provider_id": provider_id,
+        "service_date": service_date,
+        "billed_amount": billed_amount,
+        "allowed_amount": allowed_amount,
+        "paid_amount": paid_amount,
+    }
+    missing_fields = tuple(
+        field_name
+        for field_name in required_fields
+        if extracted_by_name[field_name] is None
+        or (
+            isinstance(extracted_by_name[field_name], str)
+            and not extracted_by_name[field_name].strip()
+        )
+    )
 
     if not has_any_field:
         review_reasons.append("No healthcare claim fields could be extracted from document.")
         recommended_actions.append("Ensure document is a readable electronic claim, EOB, or remittance.")
-        status = "NEEDS_REVIEW"
-        review_required = True
-    else:
-        # Check critical fields
-        missing_critical = []
-        if claim_id is None:
-            missing_critical.append("Claim ID")
-        if service_date is None:
-            missing_critical.append("Date of Service")
-        if billed_amount is None:
-            missing_critical.append("Billed Amount")
+    if missing_fields:
+        labels = [FIELD_LABELS[field_name] for field_name in missing_fields]
+        document_label = normalized_document_type or "document"
+        review_reasons.append(
+            f"Missing mandatory field(s) for {document_label}: {', '.join(labels)}."
+        )
+        recommended_actions.append(
+            "Manually verify missing mandatory fields before proceeding."
+        )
+    if normalized_document_type is not None and normalized_document_type not in DOCUMENT_REQUIRED_FIELDS:
+        review_reasons.append(
+            f"Unknown document type '{normalized_document_type}' requires human review."
+        )
+        recommended_actions.append("Manually assign the document type.")
 
-        if missing_critical:
-            review_reasons.append(
-                f"Missing critical field(s): {', '.join(missing_critical)}."
-            )
-            recommended_actions.append(
-                "Manually verify missing critical dispute fields before proceeding."
-            )
-
-        review_required = bool(conflicts or validation_errors or (len(missing_critical) >= 2))
-        status = "NEEDS_REVIEW" if review_required else "FIELDS_EXTRACTED"
+    review_required = bool(
+        conflicts
+        or validation_errors
+        or missing_fields
+        or not has_any_field
+        or (
+            normalized_document_type is not None
+            and normalized_document_type not in DOCUMENT_REQUIRED_FIELDS
+        )
+    )
+    status = "NEEDS_REVIEW" if review_required else "FIELDS_EXTRACTED"
 
     method = "REGEX_FALLBACK" if force_regex else "NLP_HYBRID"
 
@@ -395,4 +756,6 @@ def extract_document_fields(
         review_required=review_required,
         conflicts=tuple(conflicts),
         method=method,
+        field_candidates=field_candidates,
+        field_conflicts=tuple(field_conflicts),
     )

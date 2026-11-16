@@ -1,5 +1,6 @@
 """Durable workflow execution records with encrypted PHI-bearing state."""
 
+import base64
 import json
 import hashlib
 from datetime import datetime, timezone
@@ -14,18 +15,27 @@ from backend.app.core.workflow_crypto import (
     decrypt_workflow_value,
     encrypt_workflow_value,
 )
+from backend.app.modules.payer_preidr.services.financial_amount_service import (
+    json_dumps_with_decimals,
+    restore_financial_json_values,
+)
+from backend.app.modules.payer_preidr.services.workflow_failure_service import (
+    is_retryable_failure,
+)
 
 
 LEASE_SECONDS = 300
 MAX_RECOVERY_RETRIES = 3
-
-
 def _seal_json(value: Any) -> bytes:
-    return encrypt_workflow_value(json.dumps(value, separators=(",", ":")).encode("utf-8"))
+    return encrypt_workflow_value(
+        json_dumps_with_decimals(value, separators=(",", ":")).encode("utf-8")
+    )
 
 
 def _open_json(value: bytes) -> Any:
-    return json.loads(decrypt_workflow_value(bytes(value)).decode("utf-8"))
+    return restore_financial_json_values(
+        json.loads(decrypt_workflow_value(bytes(value)).decode("utf-8"))
+    )
 
 
 def create_or_get_execution(
@@ -37,8 +47,41 @@ def create_or_get_execution(
     document_content: bytes,
     organization_id: str,
     trace_id: str | None = None,
+    communication_draft: str | None = None,
+    generate_communication_draft: bool = False,
+    communication_template: str = "GENERAL_REVIEW",
+    audit_actor: str | None = None,
+    document_filename: str | None = None,
+    document_id: str | None = None,
+    upload_sha256: str | None = None,
+    uploaded_documents: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     stored_key = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+    initial_state: dict[str, Any] = {
+        key: value
+        for key, value in (
+            ("communication_draft", communication_draft),
+            ("generate_communication_draft", generate_communication_draft),
+            ("communication_template", communication_template),
+            ("audit_actor", audit_actor),
+            ("document_filename", document_filename),
+            ("document_id", document_id),
+            ("upload_sha256", upload_sha256),
+        )
+        if value is not None and value is not False
+    }
+    if uploaded_documents:
+        initial_state["uploaded_documents"] = [
+            {
+                **{
+                    key: value
+                    for key, value in document.items()
+                    if key != "content"
+                },
+                "content_base64": base64.b64encode(document["content"]).decode("ascii"),
+            }
+            for document in uploaded_documents
+        ]
     connection = get_db_connection()
     try:
         with connection:
@@ -61,7 +104,9 @@ def create_or_get_execution(
                         trace_id,
                         document_extension,
                         Binary(encrypt_workflow_value(document_content)),
-                        Binary(_seal_json({})),
+                        Binary(
+                            _seal_json(initial_state)
+                        ),
                         UUID(organization_id),
                         Json(
                             {
@@ -72,6 +117,9 @@ def create_or_get_execution(
                                     "PY-03",
                                     "PY-04",
                                     "PY-06",
+                                    "PY-09",
+                                    "PY-10",
+                                    "PY-14",
                                 )
                             }
                         ),
@@ -183,7 +231,7 @@ def claim_execution(execution_id: str, organization_id: str) -> dict[str, Any]:
                 if status == "RUNNING" and lease_until and lease_until > datetime.now(timezone.utc):
                     return {"state": "RUNNING"}
                 recovering = status in ("RUNNING", "FAILED", "PARTIAL")
-                retryable = any(error.get("retryable") for error in (errors or []))
+                retryable = any(is_retryable_failure(error) for error in (errors or []))
                 if status in ("FAILED", "PARTIAL") and (
                     not retryable or retries >= MAX_RECOVERY_RETRIES
                 ):
@@ -292,7 +340,7 @@ def checkpoint(
                         dispute_id,
                         overall_status,
                         overall_status,
-                        any(error.get("retryable") for error in errors),
+                        any(is_retryable_failure(error) for error in errors),
                         terminal,
                         terminal,
                         terminal,

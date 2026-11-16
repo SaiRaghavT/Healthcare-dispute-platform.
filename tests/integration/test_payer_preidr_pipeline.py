@@ -120,6 +120,10 @@ def test_complete_payer_preidr_four_agent_pipeline():
     assert reconciliation["claim_id"] == "CLM-INT-1001"
 
     comparisons = reconciliation["comparisons"]
+    assert comparisons["billed_amount"]["reconciliation_status"] == "MATCH"
+    assert comparisons["billed_amount"]["source_document"] == fixture.name
+    assert comparisons["diagnosis_codes"]["reconciliation_status"] == "MISSING_IN_CLAIM"
+    assert reconciliation["non_comparable_fields"]["procedure_codes"]["status"] == "NOT_COMPARABLE"
 
     # Expected matching fields
     for field in [
@@ -162,22 +166,31 @@ def test_complete_payer_preidr_four_agent_pipeline():
     validation_summary = validation["summary"]
 
     assert validation_summary["failed_rules"] == 0
-    assert validation_summary["warning_rules"] == 1
+    assert validation_summary["warning_rules"] == 2
 
-    # Verify reconciliation warning is carried forward.
+    # Preserve the aggregate review status and the specific missing-field finding.
     reconciliation_issues = [
         issue
         for issue in validation["issues"]
-        if issue["field"] == "reconciliation"
+        if issue["rule_id"].startswith("conflict.reconciliation")
     ]
 
-    assert len(reconciliation_issues) == 1
+    assert len(reconciliation_issues) == 2
 
-    issue = reconciliation_issues[0]
+    aggregate_issue = next(
+        issue for issue in reconciliation_issues if issue["field"] == "reconciliation"
+    )
 
-    assert issue["category"] == "CONFLICT"
-    assert issue["severity"] == "WARNING"
-    assert issue["dispute_value"] == "INSUFFICIENT_DATA"
+    assert aggregate_issue["category"] == "CONFLICT"
+    assert aggregate_issue["severity"] == "WARNING"
+    assert aggregate_issue["dispute_value"] == "INSUFFICIENT_DATA"
+    missing_finding = next(
+        issue
+        for issue in reconciliation_issues
+        if issue["field"] == "reconciliation.diagnosis_codes"
+    )
+    assert missing_finding["outcome"] == "WARNING"
+    assert missing_finding["details"]["reconciliation_status"] == "MISSING_IN_CLAIM"
 
     assert validation["recommended_actions"]
 
@@ -193,3 +206,76 @@ def test_document_intelligence_rejects_unsupported_file():
             filename="unsupported.exe",
             content=b"test document content",
         )
+
+
+def test_incomplete_py02_result_requires_py03_review_and_preserves_fields():
+    dispute = create_dispute()
+    document = document_intelligence_agent.process_document(
+        filename="incomplete-eob.txt",
+        content=(
+            b"Explanation of Benefits\n"
+            b"Claim Number: CLM-INT-1001\n"
+            b"Date of Service: 2026-10-15\n"
+            b"Billed Amount: $1,500.00\n"
+            b"Allowed Amount: $1,200.00\n"
+        ),
+    )
+
+    reconciliation = claim_reconciliation_agent.run(
+        dispute=dispute,
+        document_result=document,
+    )
+
+    assert document["extracted_fields"]["claim_id"] == "CLM-INT-1001"
+    assert document["extracted_fields"]["billed_amount"] == 1500.0
+    assert document["status"] == "NEEDS_MANUAL_REVIEW"
+    assert document["review_required"] is True
+    assert any("Paid Amount" in reason for reason in document["review_reasons"])
+    assert reconciliation["status"] == "DOCUMENT_REVIEW_REQUIRED"
+    assert reconciliation["review_required"] is True
+
+
+def test_py02_conflicting_payment_values_are_not_confirmed_by_py03():
+    dispute = create_dispute()
+    document = document_intelligence_agent.process_document(
+        filename="conflicting-eob.txt",
+        content=(
+            b"Explanation of Benefits\n"
+            b"Claim Number: CLM-INT-1001\n"
+            b"Date of Service: 2026-10-15\n"
+            b"Billed Amount: $1,500.00\n"
+            b"Allowed Amount: $1,200.00\n"
+            b"Paid Amount: $1,000.00\n"
+            b"Paid Amount: $900.00\n"
+        ),
+    )
+
+    reconciliation = claim_reconciliation_agent.run(
+        dispute=dispute,
+        document_result=document,
+    )
+
+    assert document["extracted_fields"]["paid_amount"] is None
+    assert document["review_required"] is True
+    assert reconciliation["status"] == "DOCUMENT_REVIEW_REQUIRED"
+    assert reconciliation["comparisons"]["paid_amount"]["status"] == "NOT_AVAILABLE"
+    assert (
+        reconciliation["comparisons"]["paid_amount"]["reconciliation_status"]
+        == "CONFLICTING_DOCUMENT_VALUES"
+    )
+    assert reconciliation["comparisons"]["paid_amount"]["document_value"] is None
+    assert reconciliation["document_conflicts"]["fields"][0]["field_name"] == "paid_amount"
+    assert reconciliation["document_conflicts"]["fields"][0]["candidate_values"] == [
+        "$1,000.00",
+        "$900.00",
+    ]
+    validation = data_validation_agent.validate(
+        dispute=dispute,
+        document_result=document,
+        reconciliation_result=reconciliation,
+    )
+    assert validation["review_required"] is True
+    assert any(
+        issue["field"] == "reconciliation"
+        for issue in validation["issues"]
+    )

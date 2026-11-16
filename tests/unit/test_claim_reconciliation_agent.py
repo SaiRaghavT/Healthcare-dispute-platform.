@@ -55,3 +55,11 @@ def test_agent_rejects_invalid_document_input():
             dispute={},
             document_result=None,
         )
+
+
+def test_agent_rejects_malformed_extracted_fields():
+    with pytest.raises(ValueError, match="must contain extracted_fields"):
+        claim_reconciliation_agent.run(
+            dispute={"claimId": "CLM-1"},
+            document_result={"extracted_fields": []},
+        )

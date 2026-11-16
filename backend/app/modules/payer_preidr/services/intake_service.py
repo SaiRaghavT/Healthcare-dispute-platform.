@@ -1,7 +1,8 @@
 from collections.abc import Mapping, Sequence
 from datetime import date
-from decimal import Decimal, InvalidOperation
-from math import isfinite
+from decimal import Decimal
+
+from .financial_amount_service import FinancialAmountError, parse_financial_amount
 
 
 REQUIRED_FIELDS = (
@@ -29,6 +30,13 @@ DATE_FIELDS = (
     ("receivedDate", "Received date"),
     ("deadline", "Due date"),
 )
+TEXT_FIELDS = (
+    *REQUIRED_FIELDS,
+    ("reason", "Reason"),
+    ("priority", "Priority"),
+    ("claimType", "Claim type"),
+    ("placeOfService", "Place of service"),
+)
 
 
 def _normalized(value: object) -> str:
@@ -50,19 +58,26 @@ def get_missing_fields(payload: Mapping[str, object]) -> list[str]:
 
 def validate_intake(payload: Mapping[str, object]) -> list[str]:
     errors: list[str] = []
+    for field, label in TEXT_FIELDS:
+        value = payload.get(field)
+        if value is not None and not isinstance(value, str):
+            errors.append(f"{label} must be text.")
+
     for field, label in AMOUNT_FIELDS:
         value = payload.get(field)
         if value is None or not str(value).strip():
             continue
         try:
-            amount = Decimal(str(value))
-        except (InvalidOperation, ValueError):
-            errors.append(f"{label} must be a valid number.")
+            amount = parse_financial_amount(value, allow_negative=True)
+        except FinancialAmountError as exc:
+            if exc.code == "NON_FINITE":
+                errors.append(f"{label} must be a finite, non-negative number.")
+            else:
+                errors.append(
+                    f"{label} must be a valid amount with at most two decimal places and correctly grouped commas."
+                )
             continue
-        if not amount.is_finite() or amount < 0:
-            errors.append(f"{label} must be a finite, non-negative number.")
-            continue
-        if not isfinite(float(amount)):
+        if amount is not None and amount < 0:
             errors.append(f"{label} must be a finite, non-negative number.")
 
     parsed_dates: dict[str, date] = {}
@@ -104,20 +119,44 @@ def find_duplicate_disputes(
     ]
 
 
+def get_duplicate_check_status(
+    candidate: Mapping[str, object],
+    disputes: Sequence[Mapping[str, object]] = (),
+    duplicates: Sequence[Mapping[str, object]] = (),
+) -> str:
+    if duplicates:
+        return "DUPLICATE"
+    candidate_identity = {
+        field: _normalized(candidate.get(field)) for field in DUPLICATE_FIELDS
+    }
+    if not all(candidate_identity.values()):
+        return "INDETERMINATE"
+    if any(
+        not all(_normalized(dispute.get(field)) for field in DUPLICATE_FIELDS)
+        for dispute in disputes
+    ):
+        return "INDETERMINATE"
+    return "COMPLETED"
+
+
 def _clean_text(value: object) -> str:
     return str(value or "").strip()
 
 
-def _amount_value(value: object) -> float | str:
+def _amount_value(value: object) -> Decimal | str:
     if value is None or not str(value).strip():
         return ""
-    return float(Decimal(str(value)))
+    amount = parse_financial_amount(value)
+    if amount is None:
+        return ""
+    return amount
 
 
 def build_intake_dispute(
     payload: Mapping[str, object],
     dispute_id: str,
     timestamp: str,
+    audit_actor: str | None = None,
 ) -> dict[str, object]:
     validation_errors = validate_intake(payload)
     if validation_errors:
@@ -173,7 +212,7 @@ def build_intake_dispute(
                 "date": timestamp[:10],
                 "timestamp": timestamp,
                 "action": "Dispute intake created",
-                "user": _clean_text(payload.get("assignedUser")) or "System",
+                "user": _clean_text(audit_actor) or "System",
             }
         ],
     }

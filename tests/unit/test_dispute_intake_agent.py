@@ -35,6 +35,12 @@ class DisputeIntakeAgentTests(unittest.TestCase):
         self.assertEqual(result.dispute["amount"], 125.5)
         self.assertEqual(result.dispute["currentStage"], "Pre-IDR Review")
         self.assertEqual(result.dispute["status"], "Pending")
+        self.assertEqual(result.dispute["reason"], "New dispute intake")
+        self.assertEqual(result.dispute["priority"], "Medium")
+        self.assertEqual(result.dispute["claimType"], "")
+        self.assertEqual(result.dispute["pos"], "")
+        self.assertEqual(result.duplicate_check_status, "COMPLETED")
+        self.assertFalse(result.duplicate_check_review_required)
 
     def test_blocks_duplicate_claim_provider_member_and_service_date(self):
         existing = {
@@ -74,8 +80,17 @@ class DisputeIntakeAgentTests(unittest.TestCase):
             ("Billed amount must be a finite, non-negative number.",),
         )
 
+    def test_rejects_nested_values_for_text_fields(self):
+        result = self.agent.register(
+            {**self.payload, "provider": {"name": "Unexpected object"}},
+            [],
+        )
+
+        self.assertIsNone(result.dispute)
+        self.assertEqual(result.validation_errors, ("Provider must be text.",))
+
     def test_rejects_non_finite_amounts(self):
-        for amount in ("NaN", "Infinity", "-Infinity", "1e10000"):
+        for amount in ("NaN", "Infinity", "-Infinity"):
             with self.subTest(amount=amount):
                 result = self.agent.register(
                     {**self.payload, "amount": amount}, []
@@ -85,6 +100,26 @@ class DisputeIntakeAgentTests(unittest.TestCase):
                     "Amount in dispute must be a finite, non-negative number.",
                     result.validation_errors,
                 )
+
+    def test_rejects_unsupported_notation_precision_and_grouping(self):
+        for amount in ("1e10000", "1.001", "1,2.00"):
+            with self.subTest(amount=amount):
+                result = self.agent.register(
+                    {**self.payload, "amount": amount}, []
+                )
+                self.assertIsNone(result.dispute)
+                self.assertIn(
+                    "Amount in dispute must be a valid amount with at most two decimal places and correctly grouped commas.",
+                    result.validation_errors,
+                )
+
+    def test_accepts_usd_amount_and_preserves_cents(self):
+        result = self.agent.register(
+            {**self.payload, "amount": "$1,234.50"}, []
+        )
+
+        self.assertEqual(result.validation_errors, ())
+        self.assertEqual(result.dispute["amount"], 1234.5)
 
     def test_rejects_invalid_iso_dates_before_duplicate_check(self):
         existing = {
@@ -139,6 +174,24 @@ class DisputeIntakeAgentTests(unittest.TestCase):
         self.assertIsNotNone(result.dispute)
         self.assertEqual(result.duplicates, ())
         self.assertEqual(result.dispute["currentStage"], "Dispute Intake")
+        self.assertEqual(result.duplicate_check_status, "INDETERMINATE")
+        self.assertTrue(result.duplicate_check_review_required)
+
+    def test_incomplete_existing_identity_keeps_valid_intake_for_manual_review(self):
+        existing = {
+            "id": "PD-PARTIAL",
+            "claimId": "CLM-123",
+            "provider": "Provider One",
+            "member": "Member One",
+            "serviceDate": "",
+        }
+
+        result = self.agent.register(self.payload, [existing])
+
+        self.assertIsNotNone(result.dispute)
+        self.assertEqual(result.duplicates, ())
+        self.assertEqual(result.duplicate_check_status, "INDETERMINATE")
+        self.assertTrue(result.duplicate_check_review_required)
 
     def test_rejects_generated_identifier_collision(self):
         existing = {"id": "pd-a1b2c3d4"}

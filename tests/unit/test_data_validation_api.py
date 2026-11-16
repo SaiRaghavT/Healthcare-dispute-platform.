@@ -89,6 +89,39 @@ class DataValidationAPITests(unittest.TestCase):
         self.assertEqual(data["status"], "CONFLICTS_DETECTED")
         self.assertFalse(data["is_valid"])
 
+    def test_api_serializes_decimal_findings_and_returns_stable_rule_ids(self):
+        payload = {
+            "dispute": {
+                **self.valid_payload["dispute"],
+                "billedAmount": 1500.125,
+            },
+            "document_result": self.valid_payload["document_result"],
+        }
+
+        response = self.client.post(
+            "/api/payer-preidr/validation/validate",
+            json=payload,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()["data"]
+        finding = next(
+            issue
+            for issue in data["issues_by_category"]["FORMAT"]
+            if issue["field"] == "billedAmount"
+        )
+        self.assertEqual(
+            finding["rule_id"],
+            "format.amount.billedAmount",
+        )
+        self.assertEqual(finding["dispute_value"], "1500.125")
+        rule_ids = [rule["rule_id"] for rule in data["rule_details"]]
+        self.assertEqual(len(rule_ids), len(set(rule_ids)))
+        self.assertIn(
+            "format.amount.billedAmount",
+            rule_ids,
+        )
+
     def test_checkpoint_3_end_to_end_reconciliation_and_validation(self):
         from backend.app.modules.payer_preidr.agents.claim_reconciliation_agent import (
             claim_reconciliation_agent,

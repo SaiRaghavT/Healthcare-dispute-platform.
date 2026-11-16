@@ -2,6 +2,7 @@
 import asyncio
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import JSONResponse
 
 from backend.app.core.authorization import (
     AuthenticatedActor,
@@ -19,6 +20,9 @@ from backend.app.modules.payer_preidr.services.document_extraction_service impor
 from backend.app.modules.payer_preidr.services.document_upload_service import (
     DocumentUploadError,
     validate_uploaded_document,
+)
+from backend.app.modules.payer_preidr.services.financial_amount_service import (
+    decimal_safe_json_value,
 )
 
 
@@ -60,11 +64,11 @@ async def analyze_document(
 
         result = await _analyze_document_isolated(file.filename, content)
 
-        return {
+        return JSONResponse(content=decimal_safe_json_value({
             "success": True,
             "message": "Document processed successfully.",
             "data": result,
-        }
+        }))
 
     except DocumentUploadError as exc:
         raise HTTPException(

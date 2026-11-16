@@ -1,10 +1,14 @@
-"""LangGraph orchestration for the four payer Pre-IDR agents."""
+"""LangGraph orchestration for the payer Pre-IDR agents."""
 
 import asyncio
+import base64
+import binascii
+import hashlib
 import inspect
 import logging
 import multiprocessing
 import time
+from collections.abc import Mapping
 from multiprocessing.connection import Connection
 from typing import Any, TypedDict
 
@@ -13,6 +17,9 @@ from psycopg2 import Error as PsycopgError
 
 from backend.app.modules.payer_preidr.agents.claim_reconciliation_agent import (
     claim_reconciliation_agent,
+)
+from backend.app.modules.payer_preidr.agents.communication_quality_agent import (
+    communication_quality_agent,
 )
 from backend.app.modules.payer_preidr.agents.data_validation_agent import (
     data_validation_agent,
@@ -23,6 +30,16 @@ from backend.app.modules.payer_preidr.agents.dispute_intake_agent import (
 from backend.app.modules.payer_preidr.agents.document_intelligence_agent import (
     document_intelligence_agent,
 )
+from backend.app.modules.payer_preidr.agents.evidence_readiness_agent import (
+    evidence_readiness_agent,
+)
+from backend.app.modules.payer_preidr.agents.similar_dispute_agent import (
+    similar_dispute_agent,
+)
+from backend.app.modules.payer_preidr.agent_registry import (
+    PAYER_PREIDR_AGENT_IDS,
+    PAYER_PREIDR_NODE_BY_AGENT,
+)
 from backend.app.modules.payer_preidr.graph.payment_validation_graph import (
     payment_validation_graph,
 )
@@ -32,7 +49,22 @@ from backend.app.modules.payer_preidr.services.document_extraction_service impor
     MAX_FILE_SIZE,
     DocumentExtractionError,
 )
-from backend.app.modules.payer_preidr.services.intake_service import validate_intake
+from backend.app.modules.payer_preidr.services.intake_service import (
+    get_duplicate_check_status,
+    validate_intake,
+)
+from backend.app.modules.payer_preidr.services.workflow_failure_service import (
+    BusinessRuleFailure,
+    ClassifiedWorkflowFailure,
+    classify_failure,
+)
+from backend.app.modules.payer_preidr.services.workflow_business_status import (
+    derive_business_status,
+)
+from backend.app.modules.payer_preidr.services.document_upload_service import (
+    MAX_TOTAL_UPLOAD_SIZE,
+    MAX_WORKFLOW_DOCUMENTS,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -41,39 +73,99 @@ logger = logging.getLogger(__name__)
 class PreIDRWorkflowState(TypedDict, total=False):
     workflow_id: str
     organization_id: str
+    audit_actor: str
     lease_token: str
     trace_id: str
     intake_payload: dict[str, Any]
     filename: str
     content: bytes
+    document_id: str
+    upload_sha256: str
+    duplicate_of: str
+    uploaded_documents: list[dict[str, Any]]
     dispute: dict[str, Any]
+    duplicate_check_status: str
+    duplicate_check_review_required: bool
     document_result: dict[str, Any]
+    document_results: list[dict[str, Any]]
     reconciliation_result: dict[str, Any]
     validation_result: dict[str, Any]
     payment_validation_result: dict[str, Any]
+    evidence_readiness_result: dict[str, Any]
+    communication_draft: str
+    generate_communication_draft: bool
+    communication_template: str
+    communication_quality_result: dict[str, Any]
+    similar_dispute_result: dict[str, Any]
     agent_status: dict[str, str]
     errors: list[dict[str, Any]]
     workflow_status: str
+    business_status: str
 
 
-_AGENTS = ("PY-01", "PY-02", "PY-03", "PY-04", "PY-06")
+_AGENTS = PAYER_PREIDR_AGENT_IDS
 DOCUMENT_TIMEOUT_SECONDS = 30
 _DOCUMENT_WORKER_LIMIT = asyncio.Semaphore(2)
 
 
 class IsolatedWorkerError(Exception):
-    pass
+    def __init__(self, error_type: str, category: str, retryable: bool):
+        super().__init__(error_type)
+        self.failure_category = category
+        self.retryable = retryable
 
 
-class DocumentWorkerError(RuntimeError):
-    pass
+DocumentWorkerError = ClassifiedWorkflowFailure
+
+
+def _failure_category(error: Exception) -> tuple[str, bool]:
+    return classify_failure(error)
+
+
+def _validate_agent_output(
+    agent: str,
+    result: Any,
+    *,
+    status_field: str,
+    valid_statuses: tuple[str, ...],
+    required_types: Mapping[str, type | tuple[type, ...]],
+) -> dict[str, Any]:
+    if not isinstance(result, Mapping):
+        raise ClassifiedWorkflowFailure(
+            f"{agent} returned no mapping result.",
+            "PERMANENT_PROCESSING",
+        )
+    if any(
+        field not in result or not isinstance(result[field], expected_type)
+        for field, expected_type in required_types.items()
+    ):
+        raise ClassifiedWorkflowFailure(
+            f"{agent} returned an incomplete result contract.",
+            "PERMANENT_PROCESSING",
+        )
+    if result.get(status_field) not in valid_statuses:
+        raise ClassifiedWorkflowFailure(
+            f"{agent} returned an unsupported result status.",
+            "PERMANENT_PROCESSING",
+        )
+    return dict(result)
 
 
 def _process_entry(connection: Connection, target, args: tuple[Any, ...]) -> None:
     try:
         connection.send((True, target(*args)))
     except Exception as exc:
-        connection.send((False, type(exc).__name__))
+        category, retryable = _failure_category(exc)
+        connection.send(
+            (
+                False,
+                {
+                    "type": type(exc).__name__,
+                    "category": category,
+                    "retryable": retryable,
+                },
+            )
+        )
     finally:
         connection.close()
 
@@ -113,15 +205,27 @@ async def _run_isolated_process(target, args: tuple[Any, ...], timeout: float):
                 try:
                     succeeded, value = receiver.recv()
                 except EOFError as exc:
-                    raise IsolatedWorkerError("Worker exited without a result.") from exc
+                    raise IsolatedWorkerError(
+                        "Worker exited without a result.",
+                        "TRANSIENT_INFRASTRUCTURE",
+                        True,
+                    ) from exc
                 await asyncio.to_thread(process.join, 1)
                 if process.is_alive():
                     _stop_process(process)
                 if not succeeded:
-                    raise IsolatedWorkerError(str(value))
+                    raise IsolatedWorkerError(
+                        value["type"],
+                        value["category"],
+                        value["retryable"],
+                    )
                 return value
             if not process.is_alive():
-                raise IsolatedWorkerError("Worker exited without a result.")
+                raise IsolatedWorkerError(
+                    "Worker exited without a result.",
+                    "TRANSIENT_INFRASTRUCTURE",
+                    True,
+                )
             await asyncio.sleep(0.05)
         _stop_process(process)
         raise asyncio.TimeoutError
@@ -145,11 +249,22 @@ async def _analyze_document_isolated(filename: str, content: bytes):
                 DOCUMENT_TIMEOUT_SECONDS,
             )
     except IsolatedWorkerError as exc:
-        if any(name in str(exc) for name in ("DocumentExtractionError", "ValueError", "TypeError")):
+        if exc.failure_category == "INVALID_INPUT":
             raise DocumentExtractionError("Document could not be analyzed.") from None
-        raise DocumentWorkerError("Document worker failed.") from None
-    except (OSError, multiprocessing.ProcessError, RuntimeError):
-        raise DocumentWorkerError("Document worker could not start.") from None
+        raise DocumentWorkerError(
+            "Document worker failed.",
+            exc.failure_category,
+        ) from None
+    except (OSError, multiprocessing.ProcessError):
+        raise DocumentWorkerError(
+            "Document worker could not start.",
+            "TRANSIENT_INFRASTRUCTURE",
+        ) from None
+    except RuntimeError as exc:
+        raise DocumentWorkerError(
+            "Document worker could not start.",
+            _failure_category(exc)[0],
+        ) from None
 
 
 def _find_existing_with_retry(payload: dict[str, Any], organization_id: str):
@@ -157,7 +272,9 @@ def _find_existing_with_retry(payload: dict[str, Any], organization_id: str):
     for attempt in range(2):
         try:
             return dispute_repository.find_existing_disputes(payload, organization_id)
-        except (PsycopgError, RuntimeError):
+        except (PsycopgError, RuntimeError) as exc:
+            if _failure_category(exc)[0] != "DATABASE_CONNECTION":
+                raise
             if attempt:
                 raise
             time.sleep(0.1)
@@ -169,6 +286,7 @@ def _failed(
     code: str,
     message: str,
     retryable: bool = False,
+    failure_category: str = "PERMANENT_PROCESSING",
 ):
     logger.warning(
         "Pre-IDR workflow %s agent %s failed with %s",
@@ -187,6 +305,7 @@ def _failed(
                 "code": code,
                 "message": message,
                 "retryable": retryable,
+                "failure_category": failure_category,
             },
         ],
     }
@@ -196,9 +315,17 @@ def _persistable_state(state: PreIDRWorkflowState, duration_ms: int) -> dict[str
     keys = (
         "dispute",
         "document_result",
+        "document_results",
+        "uploaded_documents",
         "reconciliation_result",
         "validation_result",
         "payment_validation_result",
+        "evidence_readiness_result",
+        "communication_draft",
+        "generate_communication_draft",
+        "communication_template",
+        "communication_quality_result",
+        "similar_dispute_result",
         "agent_status",
         "errors",
     )
@@ -275,6 +402,7 @@ def run_py01(state: PreIDRWorkflowState) -> dict[str, Any]:
             "PY-01",
             "INVALID_INTAKE",
             "Dispute intake validation failed.",
+            failure_category="INVALID_INPUT",
         ) | {"validation_errors": validation_errors}
 
     try:
@@ -285,17 +413,54 @@ def run_py01(state: PreIDRWorkflowState) -> dict[str, Any]:
                 state["organization_id"],
             )
         if existing_workflow_dispute:
+            if not isinstance(existing_workflow_dispute, Mapping):
+                raise ClassifiedWorkflowFailure(
+                    "PY-01 could not recover a valid dispute result.",
+                    "PERMANENT_PROCESSING",
+                )
             statuses = dict(state.get("agent_status", {}))
             statuses["PY-01"] = "COMPLETED"
-            return {"dispute": existing_workflow_dispute, "agent_status": statuses}
+            duplicate_status = get_duplicate_check_status(payload)
+            return {
+                "dispute": existing_workflow_dispute,
+                "duplicate_check_status": duplicate_status,
+                "duplicate_check_review_required": duplicate_status == "INDETERMINATE",
+                "agent_status": statuses,
+            }
         existing = _find_existing_with_retry(payload, state["organization_id"])
-        result = DisputeIntakeAgent().register(payload, existing)
+        result = DisputeIntakeAgent().register(
+            payload,
+            existing,
+            audit_actor=state.get("audit_actor"),
+        )
         if result.validation_errors:
-            return _failed(state, "PY-01", "INVALID_INTAKE", "Dispute intake validation failed.")
+            return _failed(
+                state,
+                "PY-01",
+                "INVALID_INTAKE",
+                "Dispute intake validation failed.",
+                failure_category="INVALID_INPUT",
+            )
         if result.duplicates:
-            return _failed(state, "PY-01", "DUPLICATE_DISPUTE", "A matching dispute already exists.")
+            return _failed(
+                state,
+                "PY-01",
+                "DUPLICATE_DISPUTE",
+                "A matching dispute already exists.",
+                failure_category="BUSINESS_RULE",
+            )
         if result.dispute is None:
-            return _failed(state, "PY-01", "INTAKE_FAILED", "Dispute intake did not produce a result.")
+            return _failed(
+                state,
+                "PY-01",
+                "INTAKE_FAILED",
+                "Dispute intake did not produce a result.",
+            )
+        if not isinstance(result.dispute, Mapping):
+            raise ClassifiedWorkflowFailure(
+                "PY-01 returned an invalid dispute result.",
+                "PERMANENT_PROCESSING",
+            )
         dispute_repository.save_dispute(
             result.dispute,
             organization_id=state["organization_id"],
@@ -305,36 +470,313 @@ def run_py01(state: PreIDRWorkflowState) -> dict[str, Any]:
         )
         statuses = dict(state.get("agent_status", {}))
         statuses["PY-01"] = "COMPLETED"
-        return {"dispute": result.dispute, "agent_status": statuses}
+        return {
+            "dispute": result.dispute,
+            "duplicate_check_status": result.duplicate_check_status,
+            "duplicate_check_review_required": result.duplicate_check_review_required,
+            "agent_status": statuses,
+        }
     except dispute_repository.DuplicateDisputeError:
-        return _failed(state, "PY-01", "DUPLICATE_DISPUTE", "A matching dispute already exists.")
-    except (PsycopgError, RuntimeError):
-        return _failed(state, "PY-01", "DATABASE_UNAVAILABLE", "Dispute registration is temporarily unavailable.", retryable=True)
+        return _failed(
+            state,
+            "PY-01",
+            "DUPLICATE_DISPUTE",
+            "A matching dispute already exists.",
+            failure_category="BUSINESS_RULE",
+        )
+    except (PsycopgError, RuntimeError) as exc:
+        category, retryable = _failure_category(exc)
+        if category == "DATABASE_CONNECTION":
+            return _failed(
+                state,
+                "PY-01",
+                "DATABASE_UNAVAILABLE",
+                "Dispute registration is temporarily unavailable.",
+                retryable=retryable,
+                failure_category=category,
+            )
+        return _failed(
+            state,
+            "PY-01",
+            "INTAKE_FAILED",
+            "Dispute intake could not be completed.",
+            retryable=retryable,
+            failure_category=category,
+        )
     except (ValueError, TypeError):
-        return _failed(state, "PY-01", "INVALID_INTAKE", "Dispute intake could not be validated.")
+        return _failed(
+            state,
+            "PY-01",
+            "INVALID_INTAKE",
+            "Dispute intake could not be validated.",
+            failure_category="INVALID_INPUT",
+        )
     except Exception:
         return _failed(state, "PY-01", "INTAKE_FAILED", "Dispute intake could not be completed.")
 
 
 async def run_py02(state: PreIDRWorkflowState) -> dict[str, Any]:
-    if len(state["content"]) > MAX_FILE_SIZE:
-        return _failed(state, "PY-02", "DOCUMENT_TOO_LARGE", "Document exceeds the 10 MB size limit.")
-    try:
-        result = await _analyze_document_isolated(
-            state["filename"],
-            state["content"],
+    if not state.get("uploaded_documents"):
+        if len(state["content"]) > MAX_FILE_SIZE:
+            return _failed(
+                state,
+                "PY-02",
+                "DOCUMENT_TOO_LARGE",
+                "Document exceeds the 10 MB size limit.",
+                failure_category="INVALID_INPUT",
+            )
+        try:
+            result = await _analyze_document_isolated(
+                state["filename"],
+                state["content"],
+            )
+            result = _validate_agent_output(
+                "PY-02",
+                result,
+                status_field="status",
+                valid_statuses=("FIELDS_EXTRACTED", "NEEDS_MANUAL_REVIEW"),
+                required_types={
+                    "filename": str,
+                    "extracted_fields": Mapping,
+                    "review_required": bool,
+                },
+            )
+            if result["filename"] != state["filename"].strip():
+                raise ClassifiedWorkflowFailure(
+                    "PY-02 returned a result for a different source document.",
+                    "PERMANENT_PROCESSING",
+                )
+        except asyncio.TimeoutError:
+            return _failed(
+                state,
+                "PY-02",
+                "DOCUMENT_TIMEOUT",
+                "Document analysis exceeded its time limit.",
+                retryable=True,
+                failure_category="TIMEOUT",
+            )
+        except DocumentWorkerError as exc:
+            category, retryable = _failure_category(exc)
+            return _failed(
+                state,
+                "PY-02",
+                "DOCUMENT_WORKER_FAILED",
+                "Document worker failed unexpectedly.",
+                retryable=retryable,
+                failure_category=category,
+            )
+        except (DocumentExtractionError, ValueError):
+            return _failed(
+                state,
+                "PY-02",
+                "DOCUMENT_ANALYSIS_FAILED",
+                "Document could not be analyzed.",
+                failure_category="INVALID_INPUT",
+            )
+        except Exception as exc:
+            category, retryable = _failure_category(exc)
+            return _failed(
+                state,
+                "PY-02",
+                "DOCUMENT_ANALYSIS_FAILED",
+                "Document analysis could not be completed.",
+                retryable=retryable,
+                failure_category=category,
+            )
+        if state.get("document_id") is not None:
+            result["document_id"] = state["document_id"]
+        if state.get("upload_sha256") is not None:
+            result["upload_sha256"] = state["upload_sha256"]
+        if state.get("duplicate_of"):
+            result["duplicate_of"] = state["duplicate_of"]
+        statuses = dict(state.get("agent_status", {}))
+        statuses["PY-02"] = "COMPLETED"
+        return {
+            "document_result": result,
+            "document_results": [result],
+            "uploaded_documents": [],
+            "agent_status": statuses,
+        }
+
+    uploads: list[dict[str, Any]] = [
+        {
+            "document_id": state.get("document_id", "document-1"),
+            "filename": state["filename"],
+            "content": state["content"],
+            "upload_sha256": state.get("upload_sha256"),
+            "duplicate_of": state.get("duplicate_of"),
+        }
+    ]
+    malformed_uploads: list[dict[str, Any]] = []
+    for index, stored in enumerate(state.get("uploaded_documents", []), start=2):
+        if not isinstance(stored, Mapping):
+            malformed_uploads.append(
+                {
+                    "document_index": index,
+                    "reason": "Stored upload metadata is malformed.",
+                }
+            )
+            continue
+        filename = stored.get("filename")
+        document_id = stored.get("document_id")
+        encoded_content = stored.get("content_base64")
+        if (
+            not isinstance(filename, str)
+            or not isinstance(document_id, str)
+            or not isinstance(encoded_content, str)
+        ):
+            malformed_uploads.append(
+                {
+                    "document_id": document_id,
+                    "filename": filename,
+                    "document_index": index,
+                    "reason": "Stored upload metadata is incomplete.",
+                }
+            )
+            continue
+        try:
+            content = base64.b64decode(encoded_content, validate=True)
+        except (binascii.Error, ValueError):
+            malformed_uploads.append(
+                {
+                    "document_id": document_id,
+                    "filename": filename,
+                    "document_index": index,
+                    "reason": "Stored upload content is invalid.",
+                }
+            )
+            continue
+        uploads.append(
+            {
+                "document_id": document_id,
+                "filename": filename,
+                "content": content,
+                "upload_sha256": stored.get(
+                    "upload_sha256",
+                    hashlib.sha256(content).hexdigest(),
+                ),
+                "duplicate_of": stored.get("duplicate_of"),
+            }
         )
-    except asyncio.TimeoutError:
-        return _failed(state, "PY-02", "DOCUMENT_TIMEOUT", "Document analysis exceeded its time limit.", retryable=True)
-    except DocumentWorkerError:
-        return _failed(state, "PY-02", "DOCUMENT_WORKER_FAILED", "Document worker failed unexpectedly.", retryable=True)
-    except (DocumentExtractionError, ValueError):
-        return _failed(state, "PY-02", "DOCUMENT_ANALYSIS_FAILED", "Document could not be analyzed.")
-    except Exception:
-        return _failed(state, "PY-02", "DOCUMENT_ANALYSIS_FAILED", "Document analysis could not be completed.")
+
+    if len(uploads) + len(malformed_uploads) > MAX_WORKFLOW_DOCUMENTS:
+        return _failed(
+            state,
+            "PY-02",
+            "TOO_MANY_DOCUMENTS",
+            "A workflow may contain at most 10 documents.",
+            failure_category="INVALID_INPUT",
+        )
+    if sum(len(upload["content"]) for upload in uploads) > MAX_TOTAL_UPLOAD_SIZE:
+        return _failed(
+            state,
+            "PY-02",
+            "DOCUMENT_TOO_LARGE",
+            "Combined documents exceed the 10 MB size limit.",
+            failure_category="INVALID_INPUT",
+        )
+
+    document_results: list[dict[str, Any]] = []
+    for upload in uploads:
+        document_id = str(upload["document_id"])
+        filename = str(upload["filename"])
+        try:
+            result = await _analyze_document_isolated(
+                filename,
+                upload["content"],
+            )
+            result = _validate_agent_output(
+                "PY-02",
+                result,
+                status_field="status",
+                valid_statuses=("FIELDS_EXTRACTED", "NEEDS_MANUAL_REVIEW"),
+                required_types={
+                    "filename": str,
+                    "extracted_fields": Mapping,
+                    "review_required": bool,
+                },
+            )
+            if result["filename"] != filename.strip():
+                raise ClassifiedWorkflowFailure(
+                    "PY-02 returned a result for a different source document.",
+                    "PERMANENT_PROCESSING",
+                )
+        except (asyncio.TimeoutError, DocumentWorkerError, DocumentExtractionError, ValueError) as exc:
+            category, _ = _failure_category(exc)
+            result = {
+                "filename": filename,
+                "document_type": "UNKNOWN",
+                "status": "NEEDS_MANUAL_REVIEW",
+                "review_required": True,
+                "review_reasons": [
+                    "Document analysis did not produce a usable result; manual review is required."
+                ],
+                "extracted_fields": {},
+                "field_evidence": {},
+                "field_candidates": {},
+                "field_conflicts": [],
+                "conflicts": [],
+                "validation_errors": [],
+                "recommended_actions": [
+                    "Review this document manually or upload a readable copy."
+                ],
+                "analysis_failure_category": category,
+            }
+        except Exception as exc:
+            category, _ = _failure_category(exc)
+            result = {
+                "filename": filename,
+                "document_type": "UNKNOWN",
+                "status": "NEEDS_MANUAL_REVIEW",
+                "review_required": True,
+                "review_reasons": [
+                    "Document analysis did not produce a usable result; manual review is required."
+                ],
+                "extracted_fields": {},
+                "field_evidence": {},
+                "field_candidates": {},
+                "field_conflicts": [],
+                "conflicts": [],
+                "validation_errors": [],
+                "recommended_actions": [
+                    "Review this document manually or upload a readable copy."
+                ],
+                "analysis_failure_category": category,
+            }
+        if upload.get("document_id") is not None:
+            result["document_id"] = document_id
+        if upload.get("upload_sha256") is not None:
+            result["upload_sha256"] = upload["upload_sha256"]
+        if upload.get("duplicate_of"):
+            result["duplicate_of"] = upload["duplicate_of"]
+        document_results.append(result)
+
+    for malformed in malformed_uploads:
+        document_results.append(
+            {
+                "document_id": malformed.get("document_id"),
+                "filename": malformed.get("filename"),
+                "document_type": "UNKNOWN",
+                "status": "NEEDS_MANUAL_REVIEW",
+                "review_required": True,
+                "review_reasons": [malformed["reason"]],
+                "extracted_fields": {},
+                "field_evidence": {},
+                "field_candidates": {},
+                "field_conflicts": [],
+                "conflicts": [],
+                "validation_errors": [],
+            }
+        )
+
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-02"] = "COMPLETED"
-    return {"document_result": result, "agent_status": statuses}
+    return {
+        "document_result": document_results[0],
+        "document_results": document_results,
+        "uploaded_documents": [],
+        "agent_status": statuses,
+    }
 
 
 def run_py03(state: PreIDRWorkflowState) -> dict[str, Any]:
@@ -343,10 +785,33 @@ def run_py03(state: PreIDRWorkflowState) -> dict[str, Any]:
             dispute=state["dispute"],
             document_result=state["document_result"],
         )
-    except (ValueError, TypeError):
-        return _failed(state, "PY-03", "RECONCILIATION_FAILED", "Claim reconciliation could not be completed.")
-    except Exception:
-        return _failed(state, "PY-03", "RECONCILIATION_FAILED", "Claim reconciliation could not be completed.")
+        result = _validate_agent_output(
+            "PY-03",
+            result,
+            status_field="status",
+            valid_statuses=(
+                "DOCUMENT_REVIEW_REQUIRED",
+                "INVALID_DATA",
+                "DISCREPANCIES_FOUND",
+                "INSUFFICIENT_DATA",
+                "RECONCILED",
+            ),
+            required_types={
+                "comparisons": Mapping,
+                "review_required": bool,
+                "summary": Mapping,
+            },
+        )
+    except Exception as exc:
+        category, retryable = _failure_category(exc)
+        return _failed(
+            state,
+            "PY-03",
+            "RECONCILIATION_FAILED",
+            "Claim reconciliation could not be completed.",
+            retryable=retryable,
+            failure_category=category,
+        )
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-03"] = "COMPLETED"
     return {"reconciliation_result": result, "agent_status": statuses}
@@ -359,10 +824,34 @@ def run_py04(state: PreIDRWorkflowState) -> dict[str, Any]:
             document_result=state["document_result"],
             reconciliation_result=state["reconciliation_result"],
         )
-    except (ValueError, TypeError):
-        return _failed(state, "PY-04", "VALIDATION_FAILED", "Dispute package validation could not be completed.")
-    except Exception:
-        return _failed(state, "PY-04", "VALIDATION_FAILED", "Dispute package validation could not be completed.")
+        result = _validate_agent_output(
+            "PY-04",
+            result,
+            status_field="status",
+            valid_statuses=(
+                "VALID",
+                "INVALID",
+                "INCOMPLETE",
+                "CONFLICTS_DETECTED",
+                "REVIEW_REQUIRED",
+            ),
+            required_types={
+                "is_valid": bool,
+                "review_required": bool,
+                "summary": Mapping,
+                "issues": (list, tuple),
+            },
+        )
+    except Exception as exc:
+        category, retryable = _failure_category(exc)
+        return _failed(
+            state,
+            "PY-04",
+            "VALIDATION_FAILED",
+            "Dispute package validation could not be completed.",
+            retryable=retryable,
+            failure_category=category,
+        )
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-04"] = "COMPLETED"
     return {"validation_result": result, "agent_status": statuses}
@@ -378,33 +867,179 @@ def run_py06(state: PreIDRWorkflowState) -> dict[str, Any]:
                 "validation_result": state["validation_result"],
             }
         )
-        if result.get("error") or not isinstance(
-            result.get("payment_validation_result"), dict
-        ):
-            raise ValueError("Payment validation graph returned no result.")
-    except (ValueError, TypeError):
-        return _failed(
-            state,
+        if result.get("error"):
+            raise ClassifiedWorkflowFailure(
+                "PY-06 returned an error result.",
+                "PERMANENT_PROCESSING",
+            )
+        payment_result = _validate_agent_output(
             "PY-06",
-            "PAYMENT_VALIDATION_FAILED",
-            "Payment validation could not be completed.",
+            result.get("payment_validation_result"),
+            status_field="status",
+            valid_statuses=("PASSED", "INCOMPLETE", "FAILED", "REVIEW_REQUIRED"),
+            required_types={
+                "review_required": bool,
+                "summary": Mapping,
+                "comparisons": Mapping,
+                "issues": (list, tuple),
+            },
         )
-    except Exception:
+    except Exception as exc:
+        category, retryable = _failure_category(exc)
         return _failed(
             state,
             "PY-06",
             "PAYMENT_VALIDATION_FAILED",
             "Payment validation could not be completed.",
+            retryable=retryable,
+            failure_category=category,
         )
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-06"] = "COMPLETED"
     return {
-        "payment_validation_result": result["payment_validation_result"],
+        "payment_validation_result": payment_result,
         "agent_status": statuses,
     }
 
 
-def finalize(state: PreIDRWorkflowState) -> dict[str, str]:
+def run_py09(state: PreIDRWorkflowState) -> dict[str, Any]:
+    try:
+        payload = {
+            "dispute": state["dispute"],
+            "document_result": state["document_result"],
+            "reconciliation_result": state["reconciliation_result"],
+            "validation_result": state["validation_result"],
+            "payment_validation_result": state["payment_validation_result"],
+        }
+        if "document_results" in state:
+            payload["document_results"] = state["document_results"]
+        result = evidence_readiness_agent.assess(payload)
+        result = _validate_agent_output(
+            "PY-09",
+            result,
+            status_field="readiness_status",
+            valid_statuses=("READY", "INCOMPLETE", "REVIEW_REQUIRED", "NOT_ASSESSED"),
+            required_types={
+                "review_required": bool,
+                "findings": (list, tuple),
+                "missing_evidence": (list, tuple),
+            },
+        )
+    except Exception as exc:
+        category, retryable = _failure_category(exc)
+        return _failed(
+            state,
+            "PY-09",
+            "EVIDENCE_READINESS_FAILED",
+            "Evidence readiness could not be assessed.",
+            retryable=retryable,
+            failure_category=category,
+        )
+    statuses = dict(state.get("agent_status", {}))
+    statuses["PY-09"] = "COMPLETED"
+    return {
+        "evidence_readiness_result": result,
+        "agent_status": statuses,
+    }
+
+
+def run_py10(state: PreIDRWorkflowState) -> dict[str, Any]:
+    try:
+        result = communication_quality_agent.evaluate(
+            {
+                "dispute": state["dispute"],
+                "reconciliation_result": state["reconciliation_result"],
+                "validation_result": state["validation_result"],
+                "payment_validation_result": state["payment_validation_result"],
+                "evidence_readiness_result": state["evidence_readiness_result"],
+                "communication_draft": state.get("communication_draft"),
+                "generate_communication_draft": state.get(
+                    "generate_communication_draft",
+                    False,
+                ),
+                "communication_template": state.get(
+                    "communication_template",
+                    "GENERAL_REVIEW",
+                ),
+            }
+        )
+        result = _validate_agent_output(
+            "PY-10",
+            result,
+            status_field="communication_status",
+            valid_statuses=("NO_DRAFT", "REVIEW_REQUIRED"),
+            required_types={
+                "human_review_required": bool,
+                "contradictions": (list, tuple),
+                "unsupported_statements": (list, tuple),
+                "ambiguous_statements": (list, tuple),
+                "missing_information": (list, tuple),
+            },
+        )
+    except Exception as exc:
+        category, retryable = _failure_category(exc)
+        return _failed(
+            state,
+            "PY-10",
+            "COMMUNICATION_QUALITY_FAILED",
+            "Communication quality assessment could not be completed.",
+            retryable=retryable,
+            failure_category=category,
+        )
+    statuses = dict(state.get("agent_status", {}))
+    statuses["PY-10"] = "COMPLETED"
+    return {
+        "communication_quality_result": result,
+        "agent_status": statuses,
+    }
+
+
+def run_py14(state: PreIDRWorkflowState) -> dict[str, Any]:
+    try:
+        result = similar_dispute_agent.analyze(
+            {
+                "dispute": state["dispute"],
+                "reconciliation_result": state["reconciliation_result"],
+                "validation_result": state.get("validation_result", {}),
+                "payment_validation_result": state["payment_validation_result"],
+                "evidence_readiness_result": state["evidence_readiness_result"],
+                "communication_quality_result": state.get(
+                    "communication_quality_result",
+                    {},
+                ),
+            },
+            organization_id=state["organization_id"],
+        )
+        result = _validate_agent_output(
+            "PY-14",
+            result,
+            status_field="status",
+            valid_statuses=("MATCHES_FOUND", "INSUFFICIENT_DATA"),
+            required_types={
+                "similar_disputes": (list, tuple),
+                "similarity_scores": (list, tuple),
+                "matching_attributes": (list, tuple),
+            },
+        )
+    except Exception as exc:
+        category, retryable = _failure_category(exc)
+        return _failed(
+            state,
+            "PY-14",
+            "SIMILAR_DISPUTE_FAILED",
+            "Historical dispute comparison could not be completed.",
+            retryable=retryable,
+            failure_category=category,
+        )
+    statuses = dict(state.get("agent_status", {}))
+    statuses["PY-14"] = "COMPLETED"
+    return {
+        "similar_dispute_result": result,
+        "agent_status": statuses,
+    }
+
+
+def finalize(state: PreIDRWorkflowState) -> dict[str, Any]:
     statuses = dict(state.get("agent_status", {}))
     for agent in _AGENTS:
         if statuses.get(agent) == "PENDING":
@@ -421,11 +1056,28 @@ def finalize(state: PreIDRWorkflowState) -> dict[str, str]:
         state.get("trace_id", state.get("workflow_id", "unknown")),
         status,
     )
-    return {"agent_status": statuses, "workflow_status": status}
+    completed_state = dict(state)
+    completed_state["agent_status"] = statuses
+    return {
+        "agent_status": statuses,
+        "workflow_status": status,
+        "business_status": derive_business_status(completed_state),
+    }
 
 
 def _next(state: PreIDRWorkflowState, agent: str, next_node: str) -> str:
     return next_node if state.get("agent_status", {}).get(agent) == "COMPLETED" else "finalize"
+
+
+def _next_pending(
+    state: PreIDRWorkflowState,
+    candidates: tuple[tuple[str, str], ...],
+) -> str:
+    statuses = state.get("agent_status", {})
+    return next(
+        (node for agent, node in candidates if statuses.get(agent) != "COMPLETED"),
+        "finalize",
+    )
 
 
 def build_preidr_workflow_graph():
@@ -435,19 +1087,16 @@ def build_preidr_workflow_graph():
     graph.add_node("py03_reconciliation", _checkpoint_node("PY-03", run_py03))
     graph.add_node("py04_validation", _checkpoint_node("PY-04", run_py04))
     graph.add_node("py06_payment_validation", _checkpoint_node("PY-06", run_py06))
+    graph.add_node("py09_evidence_readiness", _checkpoint_node("PY-09", run_py09))
+    graph.add_node("py10_communication_quality", _checkpoint_node("PY-10", run_py10))
+    graph.add_node("py14_similar_dispute", _checkpoint_node("PY-14", run_py14))
     graph.add_node("finalize", _checkpoint_node("FINALIZE", finalize))
     graph.add_conditional_edges(
         START,
         lambda state: next(
             (
                 node
-                for agent, node in (
-                    ("PY-01", "py01_intake"),
-                    ("PY-02", "py02_document"),
-                    ("PY-03", "py03_reconciliation"),
-                    ("PY-04", "py04_validation"),
-                    ("PY-06", "py06_payment_validation"),
-                )
+                for agent, node in PAYER_PREIDR_NODE_BY_AGENT.items()
                 if state.get("agent_status", {}).get(agent) != "COMPLETED"
             ),
             "finalize",
@@ -458,6 +1107,9 @@ def build_preidr_workflow_graph():
             "py03_reconciliation": "py03_reconciliation",
             "py04_validation": "py04_validation",
             "py06_payment_validation": "py06_payment_validation",
+            "py09_evidence_readiness": "py09_evidence_readiness",
+            "py10_communication_quality": "py10_communication_quality",
+            "py14_similar_dispute": "py14_similar_dispute",
             "finalize": "finalize",
         },
     )
@@ -485,7 +1137,59 @@ def build_preidr_workflow_graph():
             "finalize": "finalize",
         },
     )
-    graph.add_edge("py06_payment_validation", "finalize")
+    graph.add_conditional_edges(
+        "py06_payment_validation",
+        lambda state: _next(
+            state,
+            "PY-06",
+            _next_pending(
+                state,
+                (
+                    ("PY-09", "py09_evidence_readiness"),
+                    ("PY-10", "py10_communication_quality"),
+                    ("PY-14", "py14_similar_dispute"),
+                ),
+            ),
+        ),
+        {
+            "py09_evidence_readiness": "py09_evidence_readiness",
+            "py10_communication_quality": "py10_communication_quality",
+            "py14_similar_dispute": "py14_similar_dispute",
+            "finalize": "finalize",
+        },
+    )
+    graph.add_conditional_edges(
+        "py09_evidence_readiness",
+        lambda state: _next(
+            state,
+            "PY-09",
+            _next_pending(
+                state,
+                (
+                    ("PY-10", "py10_communication_quality"),
+                    ("PY-14", "py14_similar_dispute"),
+                ),
+            ),
+        ),
+        {
+            "py10_communication_quality": "py10_communication_quality",
+            "py14_similar_dispute": "py14_similar_dispute",
+            "finalize": "finalize",
+        },
+    )
+    graph.add_conditional_edges(
+        "py10_communication_quality",
+        # PY-14 is informational and does not depend on a PY-10 draft.
+        lambda state: _next_pending(
+            state,
+            (("PY-14", "py14_similar_dispute"),),
+        ),
+        {
+            "py14_similar_dispute": "py14_similar_dispute",
+            "finalize": "finalize",
+        },
+    )
+    graph.add_edge("py14_similar_dispute", "finalize")
     graph.add_edge("finalize", END)
     return graph.compile()
 

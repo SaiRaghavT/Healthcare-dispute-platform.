@@ -2,7 +2,8 @@
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from psycopg2 import Error as PsycopgError
 
 from backend.app.core.authorization import (
@@ -15,6 +16,10 @@ from backend.app.modules.payer_preidr.agents.dispute_intake_agent import (
 )
 from backend.app.modules.payer_preidr.repositories import dispute_repository
 from backend.app.modules.payer_preidr.services.intake_service import validate_intake
+from backend.app.modules.payer_preidr.services.financial_amount_service import (
+    decimal_safe_json_value,
+    parse_json_with_decimals,
+)
 
 
 router = APIRouter(
@@ -28,12 +33,14 @@ logger = logging.getLogger(__name__)
 
 @router.post("/intake", status_code=201)
 async def register_dispute(
+    request: Request,
     payload: dict[str, Any],
     actor: AuthenticatedActor = Depends(require_permission(Permission.DISPUTE_INTAKE)),
 ):
     """Register and persist a healthcare dispute through PY-01."""
 
     try:
+        payload = parse_json_with_decimals(await request.body())
         # Validate before querying PostgreSQL so malformed dates/numbers are
         # client errors instead of misleading database availability failures.
         validation_errors = validate_intake(payload)
@@ -54,6 +61,7 @@ async def register_dispute(
         result = dispute_intake_agent.register(
             payload=payload,
             existing_disputes=existing_disputes,
+            audit_actor=actor.subject,
         )
 
         if result.validation_errors:
@@ -85,23 +93,27 @@ async def register_dispute(
             organization_id=str(actor.organization_id),
         )
 
-        return {
-            "success": True,
-            "message": (
-                "Dispute intake created. Additional information is required."
-                if result.missing_fields
-                else "Dispute registered successfully."
-            ),
-            "data": {
-                "dispute": result.dispute,
-                "missing_fields": list(result.missing_fields),
-                "validation_errors": list(result.validation_errors),
-                "duplicate_check": {
-                    "status": "COMPLETED",
-                    "matching_records": len(existing_disputes),
+        return JSONResponse(
+            status_code=201,
+            content=decimal_safe_json_value({
+                "success": True,
+                "message": (
+                    "Dispute intake created. Additional information is required."
+                    if result.missing_fields
+                    else "Dispute registered successfully."
+                ),
+                "data": {
+                    "dispute": result.dispute,
+                    "missing_fields": list(result.missing_fields),
+                    "validation_errors": list(result.validation_errors),
+                    "duplicate_check": {
+                        "status": result.duplicate_check_status,
+                        "matching_records": len(existing_disputes),
+                        "review_required": result.duplicate_check_review_required,
+                    },
                 },
-            },
-        }
+            }),
+        )
 
     except HTTPException:
         raise

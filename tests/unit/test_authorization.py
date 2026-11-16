@@ -100,6 +100,43 @@ class AuthorizationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
         connect.assert_not_called()
 
+    def test_invalid_token_signature_is_rejected_before_membership_lookup(self):
+        other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        invalid_token = jwt.encode(
+            {
+                "iss": ISSUER,
+                "sub": "provider-user-123",
+                "aud": AUDIENCE,
+                "iat": int(time.time()),
+                "exp": int(time.time()) + 300,
+            },
+            other_key,
+            algorithm="RS256",
+            headers={"kid": "test"},
+        )
+        with patch.object(authorization, "get_db_connection") as connect:
+            response = self.client.get(
+                f"/api/payer-preidr/workflows/{TENANT_A}",
+                headers={"Authorization": f"Bearer {invalid_token}"},
+            )
+        self.assertEqual(response.status_code, 401)
+        connect.assert_not_called()
+
+    def test_invalid_issuer_or_audience_is_rejected_before_membership_lookup(self):
+        for overrides in (
+            {"iss": "https://other-identity.example"},
+            {"aud": "other-api"},
+        ):
+            with self.subTest(overrides=overrides):
+                token = self._token(**overrides)
+                with patch.object(authorization, "get_db_connection") as connect:
+                    response = self.client.get(
+                        f"/api/payer-preidr/workflows/{TENANT_A}",
+                        headers={"Authorization": f"Bearer {token}"},
+                    )
+                self.assertEqual(response.status_code, 401)
+                connect.assert_not_called()
+
     def test_identity_role_and_tenant_are_resolved_from_database(self):
         connection, cursor = self._membership_connection(
             [(TENANT_A, "REVIEWER")]
@@ -117,6 +154,36 @@ class AuthorizationTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as raised:
                 self._direct_actor({"X-Organization-ID": str(TENANT_B)})
         self.assertEqual(raised.exception.status_code, 403)
+
+    def test_missing_or_inactive_membership_is_forbidden(self):
+        connection, cursor = self._membership_connection([])
+        with patch.object(authorization, "get_db_connection", return_value=connection):
+            with self.assertRaises(HTTPException) as raised:
+                self._direct_actor({"X-Organization-ID": str(TENANT_A)})
+        self.assertEqual(raised.exception.status_code, 403)
+        self.assertIn("m.active = TRUE", cursor.execute.call_args.args[0])
+        self.assertIn("o.active = TRUE", cursor.execute.call_args.args[0])
+
+    def test_multiple_organizations_require_selection_of_an_active_membership(self):
+        connection, _ = self._membership_connection(
+            [(TENANT_A, "REVIEWER"), (TENANT_B, "DISPUTE_ANALYST")]
+        )
+        with patch.object(authorization, "get_db_connection", return_value=connection):
+            with self.assertRaises(HTTPException) as raised:
+                self._direct_actor({})
+        self.assertEqual(raised.exception.status_code, 400)
+
+        selected_connection, _ = self._membership_connection(
+            [(TENANT_B, "DISPUTE_ANALYST")]
+        )
+        with patch.object(
+            authorization,
+            "get_db_connection",
+            return_value=selected_connection,
+        ):
+            actor = self._direct_actor({"X-Organization-ID": str(TENANT_B)})
+        self.assertEqual(actor.organization_id, TENANT_B)
+        self.assertEqual(actor.role, Role.DISPUTE_ANALYST)
 
     def test_insufficient_role_is_denied(self):
         app.dependency_overrides[get_current_actor] = lambda: AuthenticatedActor(

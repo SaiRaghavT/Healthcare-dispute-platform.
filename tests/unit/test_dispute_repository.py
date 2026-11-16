@@ -1,6 +1,8 @@
 import unittest
 from datetime import date
+from decimal import Decimal
 from unittest.mock import MagicMock, patch
+from uuid import UUID
 
 from backend.app.modules.payer_preidr.repositories import dispute_repository as repo
 
@@ -45,8 +47,33 @@ class DisputeRepositoryTests(unittest.TestCase):
             repo.find_existing_disputes(self.dispute, TENANT_ID)
 
         query, params = cursor.execute.call_args.args
-        self.assertIn("AND organization_id = %s", query)
-        self.assertEqual(str(params[-1]), TENANT_ID)
+        self.assertIn("WHERE organization_id = %s", query)
+        self.assertIn("claim_id IS NULL", query)
+        self.assertIn("service_date IS NULL", query)
+        self.assertEqual(str(params[0]), TENANT_ID)
+        self.assertEqual(
+            params[1:5],
+            ("CLM-1", " Provider ", "Member", date(2026, 10, 15)),
+        )
+
+    def test_same_claim_lookup_uses_only_the_requested_tenant(self):
+        tenant_b = "00000000-0000-0000-0000-000000000002"
+        connections = [MagicMock(), MagicMock()]
+
+        with patch.object(repo, "get_db_connection", side_effect=connections):
+            for tenant_id, connection in zip((TENANT_ID, tenant_b), connections):
+                cursor = connection.cursor.return_value.__enter__.return_value
+                cursor.fetchall.return_value = []
+
+                matches = repo.find_existing_disputes(
+                    self.dispute,
+                    organization_id=tenant_id,
+                )
+
+                self.assertEqual(matches, [])
+                query, params = cursor.execute.call_args.args
+                self.assertIn("WHERE organization_id = %s", query)
+                self.assertEqual(params[0], UUID(tenant_id))
 
     def test_audit_failure_rolls_back_dispute_transaction(self):
         connection = MagicMock()
@@ -79,6 +106,72 @@ class DisputeRepositoryTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in raised.exception.matches], ["PD-A", "PD-B"])
         self.assertIn("pg_advisory_xact_lock", cursor.execute.call_args_list[0].args[0])
         connection.close.assert_called_once()
+
+    def test_financial_amount_write_and_recovery_read_keep_decimal(self):
+        self.dispute.update(
+            amount=Decimal("100.01"),
+            billedAmount=Decimal("999999999999.99"),
+            claim={"billedAmount": Decimal("999999999999.99")},
+        )
+        write_connection = MagicMock()
+        write_cursor = write_connection.cursor.return_value.__enter__.return_value
+        write_cursor.fetchall.return_value = []
+        with patch.object(repo, "get_db_connection", return_value=write_connection):
+            repo.save_dispute(self.dispute, organization_id=TENANT_ID)
+
+        insert_params = write_cursor.execute.call_args_list[2].args[1]
+        self.assertEqual(insert_params["amount"], Decimal("100.01"))
+        self.assertEqual(
+            insert_params["billed_amount"],
+            Decimal("999999999999.99"),
+        )
+        self.assertIn(
+            '"billedAmount": "999999999999.99"',
+            insert_params["claim"].getquoted().decode(),
+        )
+
+        read_connection = MagicMock()
+        read_cursor = read_connection.cursor.return_value.__enter__.return_value
+        read_cursor.fetchone.return_value = (
+            "PD-TEST",
+            "CLM-1",
+            "Provider",
+            "Member",
+            date(2026, 10, 15),
+            date(2026, 10, 16),
+            date(2026, 11, 1),
+            "Owner",
+            Decimal("100.01"),
+            Decimal("999999999999.99"),
+            None,
+            None,
+            None,
+            None,
+            "",
+            "Pre-IDR Review",
+            "Pending",
+            "",
+            "",
+            "",
+            False,
+            {"billedAmount": "999999999999.99"},
+        )
+        read_cursor.fetchall.return_value = []
+        with patch.object(repo, "get_db_connection", return_value=read_connection):
+            recovered = repo.find_dispute_by_workflow_execution_id(
+                "00000000-0000-0000-0000-000000000002",
+                TENANT_ID,
+            )
+
+        self.assertEqual(recovered["amount"], Decimal("100.01"))
+        self.assertEqual(
+            recovered["billedAmount"],
+            Decimal("999999999999.99"),
+        )
+        self.assertEqual(
+            recovered["claim"]["billedAmount"],
+            Decimal("999999999999.99"),
+        )
 
 
 if __name__ == "__main__":

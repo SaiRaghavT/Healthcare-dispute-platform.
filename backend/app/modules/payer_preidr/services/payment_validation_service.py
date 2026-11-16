@@ -1,9 +1,15 @@
 """Deterministic claim-level financial validation for PY-06."""
 
 from collections.abc import Mapping, Sequence
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from math import isfinite
 from typing import Any
+
+from .financial_amount_service import (
+    FinancialAmountError,
+    decimal_safe_json_value,
+    parse_financial_amount,
+)
 
 
 COMPARISON_TOLERANCE = Decimal("0.01")
@@ -38,6 +44,19 @@ _FIELD_ALIASES = {
     "memberresponsibility": "member_responsibility",
     "member_responsibility": "member_responsibility",
 }
+_POLICY_DEPENDENT_PY04_RULES = {
+    "conflict.dispute_amount_not_above_billed",
+    "conflict.allowed_amount_not_above_billed",
+    "conflict.paid_amount_not_above_billed",
+}
+_POLICY_BOUND_PY04_RULES = {
+    "PAYMENT_DISPUTED_NOT_GREATER_THAN_BILLED":
+        "conflict.dispute_amount_not_above_billed",
+    "PAYMENT_ALLOWED_NOT_GREATER_THAN_BILLED":
+        "conflict.allowed_amount_not_above_billed",
+    "PAYMENT_PAID_NOT_GREATER_THAN_BILLED":
+        "conflict.paid_amount_not_above_billed",
+}
 
 
 def _original_value(value: Any) -> Any:
@@ -54,14 +73,10 @@ def _parse_amount(value: Any) -> tuple[Decimal | None, str | None]:
     if value is None or (isinstance(value, str) and not value.strip()):
         return None, None
     try:
-        amount = Decimal(str(value).replace(",", "").strip())
-    except (InvalidOperation, ValueError):
-        return None, "INVALID_NUMBER"
-    if not amount.is_finite():
-        return None, "NON_FINITE"
-    if isinstance(value, float) and not isfinite(value):
-        return None, "NON_FINITE"
-    if amount < 0:
+        amount = parse_financial_amount(value, allow_negative=True)
+    except FinancialAmountError as exc:
+        return None, exc.code
+    if amount is not None and amount < 0:
         return amount, "NEGATIVE"
     return amount, None
 
@@ -75,65 +90,215 @@ def _canonical_field(value: Any) -> str | None:
     return _FIELD_ALIASES.get(field.replace(" ", "").casefold())
 
 
-def _upstream_findings(
-    field_name: str,
-    reconciliation_result: Mapping[str, Any],
-    validation_result: Mapping[str, Any],
-) -> list[dict[str, Any]]:
-    findings: list[dict[str, Any]] = []
-    comparisons = reconciliation_result.get("comparisons", {})
-    if isinstance(comparisons, Mapping):
-        reconciliation_item = comparisons.get(field_name)
-        if isinstance(reconciliation_item, Mapping) and reconciliation_item.get("status") in (
-            "MISMATCH",
-            "INVALID_VALUE",
-        ):
-            findings.append(
-                {
-                    "agent_id": "PY-03",
-                    "field": field_name,
-                    "status": reconciliation_item.get("status"),
-                    "message": "PY-03 reported a financial comparison finding.",
-                }
-            )
-
-    validation_issues: list[Any] = []
-    issues = validation_result.get("issues", [])
+def _validation_issues(result: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    candidates: list[Any] = []
+    issues = result.get("issues", [])
     if isinstance(issues, Sequence) and not isinstance(issues, (str, bytes)):
-        validation_issues.extend(issues)
-    categorized = validation_result.get("issues_by_category", {})
+        candidates.extend(issues)
+    categorized = result.get("issues_by_category", {})
     if isinstance(categorized, Mapping):
         for category_issues in categorized.values():
             if isinstance(category_issues, Sequence) and not isinstance(
                 category_issues, (str, bytes)
             ):
-                validation_issues.extend(category_issues)
+                candidates.extend(category_issues)
 
-    seen: set[tuple[str, str, str]] = set()
-    for issue in validation_issues:
+    unique: list[Mapping[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+    for issue in candidates:
         if not isinstance(issue, Mapping):
             continue
+        key = tuple(
+            str(issue.get(name) or "")
+            for name in ("rule_id", "field", "severity", "message")
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(issue)
+    return unique
+
+
+def _only_policy_dependent_validation_errors(result: Mapping[str, Any]) -> bool:
+    errors = [
+        issue
+        for issue in _validation_issues(result)
+        if str(issue.get("severity", "")).upper() == "ERROR"
+    ]
+    return bool(errors) and all(
+        issue.get("rule_id") in _POLICY_DEPENDENT_PY04_RULES
+        for issue in errors
+    )
+
+
+def _document_field_conflict(
+    field_name: str,
+    document_result: Mapping[str, Any],
+) -> Mapping[str, Any] | None:
+    field_conflicts = document_result.get("field_conflicts", [])
+    if not isinstance(field_conflicts, Sequence) or isinstance(
+        field_conflicts, (str, bytes)
+    ):
+        return None
+    for conflict in field_conflicts:
+        if not isinstance(conflict, Mapping):
+            continue
+        conflict_field = conflict.get("field_name", conflict.get("field"))
+        if _canonical_field(conflict_field) == field_name:
+            return conflict
+    return None
+
+
+def _has_conflicting_document_value(
+    field_name: str,
+    document_result: Mapping[str, Any],
+    reconciliation_result: Mapping[str, Any],
+) -> bool:
+    if _document_field_conflict(field_name, document_result) is not None:
+        return True
+    comparisons = reconciliation_result.get("comparisons", {})
+    if not isinstance(comparisons, Mapping):
+        return False
+    comparison = comparisons.get(field_name)
+    return (
+        isinstance(comparison, Mapping)
+        and comparison.get(
+            "reconciliation_status",
+            comparison.get("status"),
+        )
+        == "CONFLICTING_DOCUMENT_VALUES"
+    )
+
+
+def _reconciliation_field_status(
+    field_name: str,
+    reconciliation_result: Mapping[str, Any],
+) -> str | None:
+    comparisons = reconciliation_result.get("comparisons", {})
+    if not isinstance(comparisons, Mapping):
+        return None
+    comparison = comparisons.get(field_name)
+    if not isinstance(comparison, Mapping):
+        return None
+    return comparison.get("reconciliation_status") or comparison.get("status")
+
+
+def _upstream_findings(
+    field_name: str,
+    reconciliation_result: Mapping[str, Any],
+    validation_result: Mapping[str, Any],
+    document_result: Mapping[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    def add_finding(finding: dict[str, Any]) -> None:
+        key = (
+            str(finding.get("agent_id")),
+            str(finding.get("message")),
+            str(finding.get("status")),
+        )
+        if key not in seen:
+            seen.add(key)
+            findings.append(finding)
+
+    comparisons = reconciliation_result.get("comparisons", {})
+    if isinstance(comparisons, Mapping):
+        reconciliation_item = comparisons.get(field_name)
+        if isinstance(reconciliation_item, Mapping):
+            reconciliation_status = (
+                reconciliation_item.get("reconciliation_status")
+                or reconciliation_item.get("status")
+            )
+            status_by_reconciliation = {
+                "MISMATCH": ("REVIEW_REQUIRED", "WARNING"),
+                "INVALID_VALUE": ("ERROR", "ERROR"),
+                "CONFLICTING_DOCUMENT_VALUES": ("REVIEW_REQUIRED", "WARNING"),
+                "MISSING_IN_CLAIM": ("INCOMPLETE", "WARNING"),
+                "MISSING_IN_DOCUMENT": ("INCOMPLETE", "WARNING"),
+                "NOT_AVAILABLE": ("INCOMPLETE", "WARNING"),
+            }
+            status_info = status_by_reconciliation.get(reconciliation_status)
+            if status_info is not None:
+                status, severity = status_info
+                add_finding(
+                    {
+                        "agent_id": "PY-03",
+                        "field": field_name,
+                        "status": status,
+                        "severity": severity,
+                        "reconciliation_status": reconciliation_status,
+                        "message": reconciliation_item.get("explanation")
+                        or "PY-03 reported a financial comparison finding.",
+                        "details": decimal_safe_json_value(
+                            dict(reconciliation_item)
+                        ),
+                        "evidence": decimal_safe_json_value(
+                            reconciliation_item.get("evidence")
+                        ),
+                        "source_document": reconciliation_item.get("source_document"),
+                        "candidate_values": decimal_safe_json_value(
+                            reconciliation_item.get("document_candidates")
+                        ),
+                    }
+                )
+
+    if document_result is not None:
+        conflict = _document_field_conflict(field_name, document_result)
+        if conflict is not None:
+            add_finding(
+                {
+                    "agent_id": "PY-02",
+                    "field": field_name,
+                    "status": "REVIEW_REQUIRED",
+                    "severity": "WARNING",
+                    "message": "PY-02 reported conflicting document values.",
+                    "details": decimal_safe_json_value(dict(conflict)),
+                    "evidence": decimal_safe_json_value(conflict.get("evidence")),
+                    "source_document": conflict.get(
+                        "source_document",
+                        document_result.get("filename"),
+                    ),
+                    "candidate_values": decimal_safe_json_value(
+                        conflict.get("candidate_values")
+                    ),
+                }
+            )
+
+    for issue in _validation_issues(validation_result):
         issue_field = _canonical_field(issue.get("field"))
         if issue_field != field_name:
             continue
         message = str(issue.get("message") or "PY-04 reported a financial finding.")
-        severity = str(issue.get("severity") or "WARNING")
+        severity = str(issue.get("severity") or "WARNING").upper()
+        rule_id = issue.get("rule_id")
+        policy_dependent = (
+            severity == "ERROR"
+            and rule_id in _POLICY_DEPENDENT_PY04_RULES
+        )
         status = (
-            "INCOMPLETE"
+            "REVIEW_REQUIRED"
+            if policy_dependent
+            else "INCOMPLETE"
             if "missing" in message.casefold()
             else severity
         )
-        key = ("PY-04", message, severity)
-        if key in seen:
-            continue
-        seen.add(key)
-        findings.append(
+        add_finding(
             {
                 "agent_id": "PY-04",
                 "field": issue.get("field"),
                 "status": status,
-                "severity": severity,
+                "severity": "WARNING" if policy_dependent else severity,
+                "source_severity": severity,
+                "rule_id": rule_id,
+                "policy_dependent": policy_dependent,
                 "message": message,
+                "details": decimal_safe_json_value(dict(issue)),
+                "evidence": decimal_safe_json_value(
+                    issue.get("details", {}).get("evidence")
+                    if isinstance(issue.get("details"), Mapping)
+                    else None
+                ),
             }
         )
     return findings
@@ -161,6 +326,79 @@ def _issue(
     }
 
 
+def _upstream_status_outcome(
+    agent_id: str,
+    result: Mapping[str, Any],
+) -> tuple[str, dict[str, Any] | None]:
+    raw_status = result.get("status")
+    status = raw_status.strip().upper() if isinstance(raw_status, str) else ""
+    policy_dependent_invalid = False
+
+    if agent_id == "PY-03":
+        if status in {"INVALID_DATA", "FAILED"}:
+            outcome = "FAILED"
+        elif status == "INSUFFICIENT_DATA":
+            outcome = "INCOMPLETE"
+        elif status in {"DISCREPANCIES_FOUND", "DOCUMENT_REVIEW_REQUIRED"}:
+            outcome = "REVIEW_REQUIRED"
+        elif status == "RECONCILED" and result.get("review_required") is not True:
+            outcome = "PASSED"
+        else:
+            outcome = "REVIEW_REQUIRED"
+    else:
+        policy_dependent_invalid = (
+            status == "INVALID"
+            and _only_policy_dependent_validation_errors(result)
+        )
+        if status in {"INVALID", "FAILED"}:
+            outcome = "REVIEW_REQUIRED" if policy_dependent_invalid else "FAILED"
+        elif status == "INCOMPLETE":
+            outcome = "INCOMPLETE"
+        elif status in {"CONFLICTS_DETECTED", "REVIEW_REQUIRED"}:
+            outcome = "REVIEW_REQUIRED"
+        elif (
+            status == "VALID"
+            and result.get("is_valid") is not False
+            and result.get("review_required") is not True
+        ):
+            outcome = "PASSED"
+        else:
+            outcome = "REVIEW_REQUIRED"
+
+    if outcome == "PASSED":
+        return outcome, None
+
+    severity = "ERROR" if outcome == "FAILED" else "WARNING"
+    source_field = (
+        "reconciliation_result.status"
+        if agent_id == "PY-03"
+        else "validation_result.status"
+    )
+    return outcome, _issue(
+        rule_id=f"UPSTREAM_{agent_id}_STATUS",
+        field_name=f"{agent_id.lower()}_status",
+        source_fields=[source_field],
+        original_values={source_field: raw_status},
+        expected_condition=(
+            "Resolve the policy-dependent amount finding through review."
+            if agent_id == "PY-04" and policy_dependent_invalid
+            else "A successful upstream result with no review requirement."
+        ),
+        actual_result=status or "NOT_REPORTED",
+        severity=severity,
+        explanation=(
+            (
+                "PY-04 returned INVALID only for amount relationships without a "
+                "defined payer-specific policy; PY-06 preserves those findings "
+                "and routes them for review."
+                if agent_id == "PY-04" and policy_dependent_invalid
+                else f"{agent_id} returned {outcome}; payment validation cannot "
+                "pass until that upstream result is resolved."
+            )
+        ),
+    )
+
+
 def _requires_upstream_review(findings: Sequence[Mapping[str, Any]]) -> bool:
     return any(finding.get("status") != "INCOMPLETE" for finding in findings)
 
@@ -176,11 +414,10 @@ def validate_payment(
     Cross-source amounts are considered equal when their exact Decimal difference
     is at most one cent. Source values are retained unchanged in the result.
 
-    FAILED means a supplied value violates a non-negative or amount-bound rule.
-    REVIEW_REQUIRED means a mismatch or upstream finding needs review. INCOMPLETE
-    means missing values prevent one or more checks and no stronger finding exists.
-    PASSED means all applicable checks passed. Workflow execution may still complete
-    successfully when this financial result is FAILED; the result describes the data.
+    FAILED means a supplied value is malformed/negative or an upstream hard error
+    remains. REVIEW_REQUIRED covers mismatches and relationships without a defined
+    payer-specific policy. INCOMPLETE means missing values prevent checks and no
+    stronger finding exists. PASSED means all applicable checks passed.
     """
     for name, value in (
         ("dispute", dispute),
@@ -211,13 +448,52 @@ def validate_payment(
     parsed_values: dict[str, dict[str, Decimal | None]] = {}
     issues: list[dict[str, Any]] = []
     rules_evaluated: list[dict[str, str]] = []
+    upstream_status_review = False
+    upstream_status_incomplete = False
+
+    for agent_id, result in (
+        ("PY-03", reconciliation_result),
+        ("PY-04", validation_result),
+    ):
+        outcome, finding = _upstream_status_outcome(agent_id, result)
+        rules_evaluated.append(
+            {"rule_id": f"UPSTREAM_{agent_id}_STATUS", "result": outcome}
+        )
+        if finding is not None:
+            issues.append(finding)
+            upstream_status_review = upstream_status_review or outcome == "REVIEW_REQUIRED"
+            upstream_status_incomplete = (
+                upstream_status_incomplete or outcome == "INCOMPLETE"
+            )
 
     for field_name, field_sources in sources.items():
         validated_amounts[field_name] = {}
         parsed_values[field_name] = {}
         for source_name, (raw_value, source_field) in field_sources.items():
             amount, error = _parse_amount(raw_value)
-            parsed_values[field_name][source_name] = amount if error is None else None
+            reconciliation_status = (
+                _reconciliation_field_status(field_name, reconciliation_result)
+                if field_name in _COMPARABLE_FIELDS
+                else None
+            )
+            unresolved_source = (
+                source_name == "document"
+                and field_name in _COMPARABLE_FIELDS
+                and _has_conflicting_document_value(
+                    field_name,
+                    document_result,
+                    reconciliation_result,
+                )
+            ) or (
+                source_name == "dispute"
+                and reconciliation_status == "MISSING_IN_CLAIM"
+            ) or (
+                source_name == "document"
+                and reconciliation_status == "MISSING_IN_DOCUMENT"
+            ) or reconciliation_status == "INVALID_VALUE"
+            parsed_values[field_name][source_name] = (
+                amount if error is None and not unresolved_source else None
+            )
             available = raw_value is not None and not (
                 isinstance(raw_value, str) and not raw_value.strip()
             )
@@ -228,6 +504,10 @@ def validate_payment(
                 "valid": error is None if available else None,
                 "availability": "AVAILABLE" if available else "UNAVAILABLE",
             }
+            if unresolved_source:
+                validated_amounts[field_name][source_name][
+                    "confirmation_status"
+                ] = "UNRESOLVED"
             if error is not None:
                 rules_evaluated.append(
                     {"rule_id": "PAYMENT_AMOUNT_FINITE_NONNEGATIVE", "result": error}
@@ -270,6 +550,7 @@ def validate_payment(
             field_name,
             reconciliation_result,
             validation_result,
+            document_result,
         )
         comparison: dict[str, Any] = {
             "field_name": field_name,
@@ -280,7 +561,7 @@ def validate_payment(
             ],
             "original_values": {
                 entry["source_field"]: entry["original_value"]
-                for source, entry in (("dispute", dispute_entry), ("document", document_entry))
+                for _, entry in (("dispute", dispute_entry), ("document", document_entry))
                 if entry
             },
             "tolerance": str(COMPARISON_TOLERANCE),
@@ -289,9 +570,52 @@ def validate_payment(
             "reported_upstream": upstream,
         }
         reviewable_upstream = _requires_upstream_review(upstream)
-        if dispute_amount is not None and document_amount is not None:
+        unresolved_document_conflict = _has_conflicting_document_value(
+            field_name,
+            document_result,
+            reconciliation_result,
+        )
+        field_reconciliation_status = _reconciliation_field_status(
+            field_name,
+            reconciliation_result,
+        )
+        if unresolved_document_conflict:
+            comparison["status"] = "CONFLICTING_DOCUMENT_VALUES"
+            rules_evaluated.append(
+                {
+                    "rule_id": f"CROSS_SOURCE_{field_name.upper()}_MATCH",
+                    "result": comparison["status"],
+                }
+            )
+            upstream_review = True
+        elif field_reconciliation_status == "INVALID_VALUE":
+            comparison["status"] = "INVALID_VALUE_REPORTED_UPSTREAM"
+            rules_evaluated.append(
+                {
+                    "rule_id": f"CROSS_SOURCE_{field_name.upper()}_MATCH",
+                    "result": comparison["status"],
+                }
+            )
+            upstream_error = True
+        elif field_reconciliation_status in (
+            "MISSING_IN_CLAIM",
+            "MISSING_IN_DOCUMENT",
+            "NOT_AVAILABLE",
+        ):
+            comparison["status"] = "INCOMPLETE_REPORTED_UPSTREAM"
+            rules_evaluated.append(
+                {
+                    "rule_id": f"CROSS_SOURCE_{field_name.upper()}_MATCH",
+                    "result": comparison["status"],
+                }
+            )
+            incomplete_checks += 1
+        elif dispute_amount is not None and document_amount is not None:
             difference = abs(dispute_amount - document_amount)
-            mismatch = difference > COMPARISON_TOLERANCE
+            mismatch = (
+                difference > COMPARISON_TOLERANCE
+                or field_reconciliation_status == "MISMATCH"
+            )
             comparison["difference"] = str(difference)
             comparison["status"] = (
                 "MISMATCH_REPORTED_UPSTREAM"
@@ -372,30 +696,134 @@ def validate_payment(
             upstream_review = upstream_review or reviewable_upstream
         comparisons[field_name] = comparison
 
+    def calculate_difference(minuend_field: str, subtrahend_field: str) -> dict[str, Any]:
+        evaluations: list[dict[str, Any]] = []
+        for source_name in ("dispute", "document"):
+            minuend = parsed_values[minuend_field].get(source_name)
+            subtrahend = parsed_values[subtrahend_field].get(source_name)
+            if minuend is None or subtrahend is None:
+                continue
+            minuend_entry = validated_amounts[minuend_field][source_name]
+            subtrahend_entry = validated_amounts[subtrahend_field][source_name]
+            evaluations.append(
+                {
+                    "source": source_name,
+                    "source_fields": [
+                        minuend_entry["source_field"],
+                        subtrahend_entry["source_field"],
+                    ],
+                    "minuend": str(minuend),
+                    "subtrahend": str(subtrahend),
+                    "difference": str(minuend - subtrahend),
+                }
+            )
+        status = (
+            "CALCULATED"
+            if len(evaluations) == 2
+            else "PARTIAL"
+            if evaluations
+            else "INCOMPLETE"
+        )
+        return {"status": status, "evaluations": evaluations}
+
+    calculated_differences = {
+        "billed_minus_allowed": calculate_difference(
+            "billed_amount",
+            "allowed_amount",
+        ),
+        "allowed_minus_paid": calculate_difference(
+            "allowed_amount",
+            "paid_amount",
+        ),
+    }
+
+    allowed_paid_evaluations = calculated_differences["allowed_minus_paid"][
+        "evaluations"
+    ]
+    paid_exceeds_allowed = [
+        evaluation
+        for evaluation in allowed_paid_evaluations
+        if Decimal(evaluation["difference"]) < 0
+    ]
+    paid_allowed_status = (
+        "REVIEW_REQUIRED"
+        if paid_exceeds_allowed
+        else "PASSED"
+        if len(allowed_paid_evaluations) == 2
+        else "INCOMPLETE"
+    )
+    policy_dependent_checks = {
+        "paid_amount_vs_allowed": {
+            "status": paid_allowed_status,
+            "policy_defined": False,
+            "evaluations": allowed_paid_evaluations,
+        }
+    }
+    rules_evaluated.append(
+        {
+            "rule_id": "PAYMENT_PAID_NOT_GREATER_THAN_ALLOWED",
+            "result": paid_allowed_status,
+        }
+    )
+    if paid_exceeds_allowed:
+        issue_source_fields = list(
+            dict.fromkeys(
+                source_field
+                for evaluation in paid_exceeds_allowed
+                for source_field in evaluation["source_fields"]
+            )
+        )
+        issues.append(
+            _issue(
+                rule_id="PAYMENT_PAID_NOT_GREATER_THAN_ALLOWED",
+                field_name="paid_amount_vs_allowed",
+                source_fields=issue_source_fields,
+                original_values={
+                    source_field: validated_amounts[field_name][source_name][
+                        "original_value"
+                    ]
+                    for evaluation in paid_exceeds_allowed
+                    for source_name in (evaluation["source"],)
+                    for field_name in ("allowed_amount", "paid_amount")
+                    for source_field in (
+                        validated_amounts[field_name][source_name]["source_field"],
+                    )
+                },
+                expected_condition=(
+                    "No payer-specific rule for paid versus allowed amounts is "
+                    "defined; review the relationship."
+                ),
+                actual_result="PAID_AMOUNT_EXCEEDS_ALLOWED_AMOUNT",
+                severity="WARNING",
+                explanation=(
+                    "Paid amount exceeds allowed amount. This is a policy-dependent "
+                    "relationship, and the project defines no payer-specific rule; "
+                    "it is routed for review rather than classified as an error."
+                ),
+            )
+        )
+
     bounds = (
         (
             "disputed_amount_vs_billed",
             "disputed_amount",
             "billed_amount",
             "PAYMENT_DISPUTED_NOT_GREATER_THAN_BILLED",
-            "Disputed amount must not exceed the available billed amount.",
         ),
         (
             "allowed_amount_vs_billed",
             "allowed_amount",
             "billed_amount",
             "PAYMENT_ALLOWED_NOT_GREATER_THAN_BILLED",
-            "Allowed amount must not exceed billed amount.",
         ),
         (
             "paid_amount_vs_billed",
             "paid_amount",
             "billed_amount",
             "PAYMENT_PAID_NOT_GREATER_THAN_BILLED",
-            "Paid amount must not exceed billed amount.",
         ),
     )
-    for comparison_name, amount_field, billed_field, rule_id, condition in bounds:
+    for comparison_name, amount_field, billed_field, rule_id in bounds:
         pairs = (
             [("dispute", "dispute")]
             if comparison_name == "disputed_amount_vs_billed"
@@ -410,6 +838,7 @@ def validate_payment(
             amount_field,
             reconciliation_result,
             validation_result,
+            document_result,
         )
         for amount_source, billed_source in pairs:
             amount_entry = validated_amounts[amount_field].get(amount_source, {})
@@ -444,26 +873,37 @@ def validate_payment(
             for source, billed_source in pairs
         )
         if violations:
+            expected_upstream_rule = _POLICY_BOUND_PY04_RULES.get(rule_id)
             matching_upstream_bound = any(
                 finding["agent_id"] == "PY-04"
-                and "exceeds" in finding["message"].casefold()
-                and "billed amount" in finding["message"].casefold()
+                and finding.get("rule_id") == expected_upstream_rule
+                and expected_upstream_rule is not None
+                and finding.get("policy_dependent") is True
                 for finding in upstream
             )
-            outcome = "FAILED_REPORTED_UPSTREAM" if matching_upstream_bound else "FAILED"
             if matching_upstream_bound:
-                upstream_error = True
+                outcome = "REVIEW_REQUIRED_REPORTED_UPSTREAM"
+                upstream_review = True
             else:
+                outcome = "REVIEW_REQUIRED"
+                upstream_review = True
                 issues.append(
                     _issue(
                         rule_id=rule_id,
                         field_name=comparison_name,
                         source_fields=source_fields,
                         original_values=original_values,
-                        expected_condition=condition,
+                        expected_condition=(
+                            "No payer-specific policy for this amount relationship "
+                            "is defined; review the finding."
+                        ),
                         actual_result="; ".join(violations),
-                        severity="ERROR",
-                        explanation="Available valid financial values violate the supported claim-level amount bound.",
+                        severity="WARNING",
+                        explanation=(
+                            "This policy-dependent amount relationship needs review. "
+                            "The project does not define a payer-specific rule that "
+                            "would make it an automatic failure."
+                        ),
                     )
                 )
         elif applicable:
@@ -500,6 +940,7 @@ def validate_payment(
             field_name,
             reconciliation_result,
             validation_result,
+            document_result,
         )
         if upstream:
             validated_amounts[field_name]["reported_upstream"] = upstream
@@ -536,9 +977,9 @@ def validate_payment(
     warning_count = sum(issue["severity"] == "WARNING" for issue in issues)
     if error_count or upstream_error:
         status = "FAILED"
-    elif mismatch_count or upstream_review:
+    elif mismatch_count or upstream_review or upstream_status_review:
         status = "REVIEW_REQUIRED"
-    elif incomplete_checks:
+    elif incomplete_checks or upstream_status_incomplete:
         status = "INCOMPLETE"
     elif warning_count:
         status = "REVIEW_REQUIRED"
@@ -546,7 +987,11 @@ def validate_payment(
         status = "PASSED"
 
     recommended_actions = list(dict.fromkeys(
-        "Review the affected amount against its source document and resolve any discrepancy."
+        (
+            "Review the reported PY-03/PY-04 result and resolve its status before proceeding."
+            if issue["rule_id"].startswith("UPSTREAM_")
+            else "Review the affected amount against its source document and resolve any discrepancy."
+        )
         for issue in issues
         if issue["severity"] in ("ERROR", "WARNING")
     ))
@@ -585,10 +1030,16 @@ def validate_payment(
             + sum(
                 len(validated_amounts[field_name].get("reported_upstream", []))
                 for field_name in ("adjustments", "member_responsibility")
+            )
+            + sum(
+                issue["rule_id"].startswith("UPSTREAM_")
+                for issue in issues
             ),
         },
         "validated_amounts": validated_amounts,
         "comparisons": comparisons,
+        "calculated_differences": calculated_differences,
+        "policy_dependent_checks": policy_dependent_checks,
         "issues": [issue for issue in issues if issue["severity"] == "ERROR"],
         "warnings": [issue for issue in issues if issue["severity"] == "WARNING"],
         "rules_evaluated": rules_evaluated,

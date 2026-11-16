@@ -43,7 +43,7 @@ class DocumentIntelligenceAPITests(unittest.TestCase):
         self.assertEqual(data["status"], "FIELDS_EXTRACTED")
         self.assertFalse(data["review_required"])
         self.assertEqual(data["extracted_fields"]["claim_id"], "CLM-3001")
-        self.assertEqual(data["extracted_fields"]["billed_amount"], 1500.00)
+        self.assertEqual(data["extracted_fields"]["billed_amount"], "1500.00")
 
         # Verify ML/NLP metadata present
         self.assertIn("field_confidences", data)
@@ -72,6 +72,32 @@ class DocumentIntelligenceAPITests(unittest.TestCase):
         self.assertEqual(recon_result["status"], "RECONCILED")
         self.assertFalse(recon_result["review_required"])
         self.assertEqual(recon_result["summary"]["matched_fields"], 6)
+
+    def test_standalone_reconciliation_serializes_financial_values_as_strings(self):
+        response = self.client.post(
+            "/api/payer-preidr/reconciliation/run",
+            json={
+                "dispute": {
+                    "claimId": "CLM-3010",
+                    "serviceDate": "2026-10-15",
+                    "billedAmount": 1500,
+                },
+                "document_result": {
+                    "status": "FIELDS_EXTRACTED",
+                    "review_required": False,
+                    "extracted_fields": {
+                        "claim_id": "CLM-3010",
+                        "service_date": "2026-10-15",
+                        "billed_amount": 1500,
+                    },
+                },
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        comparison = response.json()["data"]["comparisons"]["billed_amount"]
+        self.assertEqual(comparison["dispute_value"], "1500.00")
+        self.assertEqual(comparison["document_value"], "1500.00")
 
     def test_analyze_unknown_document_routes_to_manual_review(self):
         unknown_content = b"Unrelated corporate facilities memo regarding kitchen refrigerators."

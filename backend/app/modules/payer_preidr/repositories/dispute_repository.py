@@ -1,12 +1,17 @@
-﻿from collections.abc import Mapping
+from collections.abc import Mapping
 from datetime import date
-from decimal import Decimal, InvalidOperation
 import json
 from uuid import UUID
 
 from psycopg2.extras import Json
 
 from backend.app.core.database import get_db_connection
+from backend.app.modules.payer_preidr.services.financial_amount_service import (
+    FinancialAmountError,
+    json_dumps_with_decimals,
+    parse_financial_amount,
+    restore_financial_json_values,
+)
 
 
 class DuplicateDisputeError(Exception):
@@ -28,7 +33,7 @@ def find_existing_disputes(
     payload: Mapping[str, object],
     organization_id: str,
 ) -> list[dict[str, object]]:
-    """Find existing disputes matching all four duplicate-check fields."""
+    """Find exact matches and compatible partial identities for manual review."""
 
     claim_id = _value(payload.get("claimId"))
     provider = _value(payload.get("provider"))
@@ -46,13 +51,42 @@ def find_existing_disputes(
                 """
                 SELECT id, claim_id, provider, member, service_date
                 FROM disputes
-                WHERE LOWER(BTRIM(claim_id)) = LOWER(BTRIM(%s))
-                  AND LOWER(BTRIM(provider)) = LOWER(BTRIM(%s))
-                  AND LOWER(BTRIM(member)) = LOWER(BTRIM(%s))
-                  AND service_date = %s::date
-                  AND organization_id = %s
+                WHERE organization_id = %s
+                  AND (
+                    (
+                      LOWER(BTRIM(claim_id)) = LOWER(BTRIM(%s))
+                      AND LOWER(BTRIM(provider)) = LOWER(BTRIM(%s))
+                      AND LOWER(BTRIM(member)) = LOWER(BTRIM(%s))
+                      AND service_date = %s::date
+                    )
+                    OR (
+                      (claim_id IS NULL OR BTRIM(claim_id) = ''
+                       OR LOWER(BTRIM(claim_id)) = LOWER(BTRIM(%s)))
+                      AND (provider IS NULL OR BTRIM(provider) = ''
+                       OR LOWER(BTRIM(provider)) = LOWER(BTRIM(%s)))
+                      AND (member IS NULL OR BTRIM(member) = ''
+                       OR LOWER(BTRIM(member)) = LOWER(BTRIM(%s)))
+                      AND (service_date IS NULL OR service_date = %s::date)
+                      AND (
+                        claim_id IS NULL OR BTRIM(claim_id) = ''
+                        OR provider IS NULL OR BTRIM(provider) = ''
+                        OR member IS NULL OR BTRIM(member) = ''
+                        OR service_date IS NULL
+                      )
+                    )
+                  )
                 """,
-                (claim_id, provider, member, service_date, UUID(organization_id)),
+                (
+                    UUID(organization_id),
+                    claim_id,
+                    provider,
+                    member,
+                    service_date,
+                    claim_id,
+                    provider,
+                    member,
+                    service_date,
+                ),
             )
 
             rows = cursor.fetchall()
@@ -64,6 +98,60 @@ def find_existing_disputes(
                 "provider": row[2],
                 "member": row[3],
                 "serviceDate": row[4].isoformat() if row[4] else "",
+            }
+            for row in rows
+        ]
+    finally:
+        connection.close()
+
+
+def find_historical_disputes(
+    dispute_id: str,
+    organization_id: str,
+    limit: int = 500,
+) -> list[dict[str, object]]:
+    """Load bounded, tenant-scoped non-member historical fields for similarity."""
+    if not isinstance(dispute_id, str) or not dispute_id.strip():
+        raise ValueError("A dispute ID is required for historical lookup.")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+        raise ValueError("Historical dispute limit must be between 1 and 500.")
+
+    connection = get_db_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id, claim_id, provider, service_date, billed_amount,
+                       allowed_amount, paid_amount, reason, current_stage,
+                       status, claim_type, place_of_service,
+                       claim -> 'diagnosisCodes',
+                       claim -> 'procedureCodes'
+                FROM disputes
+                WHERE organization_id = %s AND id <> %s
+                ORDER BY created_at DESC, id
+                LIMIT %s
+                """,
+                (UUID(organization_id), dispute_id, limit),
+            )
+            rows = cursor.fetchall()
+        return [
+            {
+                "id": row[0],
+                "claim_id": row[1],
+                "provider": row[2],
+                "service_date": row[3].isoformat() if row[3] else None,
+                "billed_amount": row[4],
+                "allowed_amount": row[5],
+                "paid_amount": row[6],
+                "reason": row[7],
+                "current_stage": row[8],
+                "status": row[9],
+                "claim_type": row[10],
+                "place_of_service": row[11],
+                "claim": {
+                    "diagnosisCodes": row[12] or [],
+                    "procedureCodes": row[13] or [],
+                },
             }
             for row in rows
         ]
@@ -134,15 +222,13 @@ def save_dispute(
     try:
         amounts = {
             field: (
-                Decimal(str(dispute[field]))
+                parse_financial_amount(dispute[field])
                 if _value(dispute.get(field)) is not None
                 else None
             )
             for field in amount_fields
         }
-        if any(value is not None and not value.is_finite() for value in amounts.values()):
-            raise ValueError("Amounts must be finite decimals.")
-    except (InvalidOperation, ValueError) as exc:
+    except FinancialAmountError as exc:
         raise ValueError("Dispute contains an invalid amount.") from exc
 
     tenant_id = UUID(organization_id)
@@ -218,7 +304,10 @@ def save_dispute(
                         "claim_review_complete": bool(
                             dispute.get("claimReviewComplete", False)
                         ),
-                        "claim": Json(dispute.get("claim") or {}),
+                        "claim": Json(
+                            dispute.get("claim") or {},
+                            dumps=json_dumps_with_decimals,
+                        ),
                         "workflow_execution_id": (
                             UUID(workflow_execution_id)
                             if workflow_execution_id
@@ -282,7 +371,7 @@ def find_dispute_by_workflow_execution_id(
                 (row[0],),
             )
             audit_rows = cursor.fetchall()
-        money = lambda value: float(value) if value is not None else ""
+        money = lambda value: value if value is not None else ""
         return {
             "id": row[0],
             "claimId": row[1] or "",
@@ -305,7 +394,7 @@ def find_dispute_by_workflow_execution_id(
             "claimType": row[18] or "",
             "pos": row[19] or "",
             "claimReviewComplete": row[20],
-            "claim": row[21] or {},
+            "claim": restore_financial_json_values(row[21] or {}),
             "auditHistory": [
                 {
                     "date": event[0].isoformat(),

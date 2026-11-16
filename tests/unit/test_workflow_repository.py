@@ -1,5 +1,6 @@
 import unittest
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
@@ -19,7 +20,7 @@ class WorkflowRepositoryTests(unittest.TestCase):
         self.cursor.fetchone.return_value = (self.execution_id, "hash")
         with (
             patch.object(repo, "get_db_connection", return_value=self.connection),
-            patch.object(repo, "_seal_json", return_value=b"encrypted-json"),
+            patch.object(repo, "_seal_json", return_value=b"encrypted-json") as seal_json,
             patch.object(repo, "encrypt_workflow_value", return_value=b"encrypted-content"),
         ):
             result = repo.create_or_get_execution(
@@ -30,17 +31,30 @@ class WorkflowRepositoryTests(unittest.TestCase):
                 ".txt",
                 b"content",
                 organization_id=self.organization_id,
+                audit_actor="authenticated-subject",
+                communication_template="EVIDENCE_CLARIFICATION",
             )
 
         self.assertTrue(result["created"])
         self.assertEqual(result["id"], self.execution_id)
         self.assertEqual(self.cursor.execute.call_count, 3)
+        self.assertEqual(
+            seal_json.call_args_list[1].args[0]["audit_actor"],
+            "authenticated-subject",
+        )
+        self.assertEqual(
+            seal_json.call_args_list[1].args[0]["communication_template"],
+            "EVIDENCE_CLARIFICATION",
+        )
         self.assertIn(
             "ON CONFLICT (organization_id, idempotency_key) DO NOTHING",
             self.cursor.execute.call_args_list[0].args[0],
         )
         initial_status = self.cursor.execute.call_args_list[0].args[1][9].adapted
         self.assertEqual(initial_status["PY-06"], "PENDING")
+        self.assertEqual(initial_status["PY-09"], "PENDING")
+        self.assertEqual(initial_status["PY-10"], "PENDING")
+        self.assertEqual(initial_status["PY-14"], "PENDING")
 
     def test_idempotency_key_cannot_be_reused_with_different_request(self):
         self.cursor.fetchone.return_value = (self.execution_id, "original")
@@ -125,7 +139,7 @@ class WorkflowRepositoryTests(unittest.TestCase):
             "PARTIAL",
             None,
             repo.MAX_RECOVERY_RETRIES,
-            [{"retryable": True}],
+            [{"retryable": True, "failure_category": "TIMEOUT"}],
             {"PY-01": "COMPLETED", "PY-02": "FAILED"},
             {},
         )
@@ -135,6 +149,39 @@ class WorkflowRepositoryTests(unittest.TestCase):
         self.assertEqual(claim, {"state": "BLOCKED"})
         self.assertEqual(self.cursor.execute.call_count, 3)
         self.assertIn("recovery_status = 'BLOCKED'", self.cursor.execute.call_args_list[1].args[0])
+
+    def test_transient_failure_category_allows_recovery(self):
+        self.cursor.fetchone.return_value = (
+            "PARTIAL",
+            None,
+            0,
+            [{
+                "retryable": False,
+                "failure_category": "TRANSIENT_INFRASTRUCTURE",
+            }],
+            {"PY-03": "FAILED"},
+            {},
+        )
+        with patch.object(repo, "get_db_connection", return_value=self.connection):
+            claim = repo.claim_execution(self.execution_id, self.organization_id)
+
+        self.assertEqual(claim["state"], "CLAIMED")
+        self.assertEqual(self.cursor.execute.call_count, 3)
+
+    def test_invalid_input_failure_category_blocks_recovery(self):
+        self.cursor.fetchone.return_value = (
+            "FAILED",
+            None,
+            0,
+            [{"failure_category": "INVALID_INPUT", "retryable": False}],
+            {"PY-06": "FAILED"},
+            {},
+        )
+        with patch.object(repo, "get_db_connection", return_value=self.connection):
+            claim = repo.claim_execution(self.execution_id, self.organization_id)
+
+        self.assertEqual(claim["state"], "BLOCKED")
+        self.assertEqual(self.cursor.execute.call_count, 3)
 
     def test_checkpoint_persists_agent_and_duration_and_requires_lease(self):
         self.cursor.rowcount = 1
@@ -175,7 +222,12 @@ class WorkflowRepositoryTests(unittest.TestCase):
                 self.lease_token,
                 "PY-02",
                 {"PY-01": "COMPLETED", "PY-02": "FAILED"},
-                [{"agent": "PY-02", "code": "DOCUMENT_TIMEOUT", "retryable": True}],
+                [{
+                    "agent": "PY-02",
+                    "code": "DOCUMENT_TIMEOUT",
+                    "retryable": True,
+                    "failure_category": "TIMEOUT",
+                }],
                 {"last_duration_ms": 30_000},
                 overall_status="PARTIAL",
                 dispute_id="PD-1",
@@ -183,6 +235,72 @@ class WorkflowRepositoryTests(unittest.TestCase):
 
         update_params = self.cursor.execute.call_args_list[0].args[1]
         self.assertTrue(update_params[8])
+
+    def test_checkpoint_round_trips_decimal_as_canonical_json_string(self):
+        state = {
+            "dispute": {
+                "amount": Decimal("100.01"),
+                "billedAmount": Decimal("999999999999.99"),
+            }
+        }
+        with (
+            patch.object(repo, "encrypt_workflow_value", side_effect=lambda value: value),
+            patch.object(repo, "decrypt_workflow_value", side_effect=lambda value: value),
+        ):
+            encoded = repo._seal_json(state)
+            restored = repo._open_json(encoded)
+
+        self.assertIn(b'"amount":"100.01"', encoded)
+        self.assertIn(b'"billedAmount":"999999999999.99"', encoded)
+        self.assertEqual(restored["dispute"]["amount"], Decimal("100.01"))
+        self.assertEqual(
+            restored["dispute"]["billedAmount"],
+            Decimal("999999999999.99"),
+        )
+
+    def test_checkpoint_round_trips_all_new_agent_results_and_communication_draft(self):
+        state = {
+            "evidence_readiness_result": {
+                "agent_id": "PY-09",
+                "readiness_status": "NOT_ASSESSED",
+                "evidence_score": None,
+            },
+            "communication_draft": "Original correspondence.",
+            "generate_communication_draft": True,
+            "communication_quality_result": {
+                "agent_id": "PY-10",
+                "original_draft": "Original correspondence.",
+                "generated_draft": "Generated for human review.",
+                "human_review_required": True,
+            },
+            "similar_dispute_result": {
+                "agent_id": "PY-14",
+                "status": "INSUFFICIENT_DATA",
+                "similar_disputes": [],
+                "confidence": None,
+            },
+        }
+        with (
+            patch.object(repo, "encrypt_workflow_value", side_effect=lambda value: value),
+            patch.object(repo, "decrypt_workflow_value", side_effect=lambda value: value),
+        ):
+            restored = repo._open_json(repo._seal_json(state))
+
+        self.assertEqual(restored, state)
+
+    def test_boolean_retry_flag_without_transient_category_does_not_retry(self):
+        self.cursor.fetchone.return_value = (
+            "FAILED",
+            None,
+            0,
+            [{"retryable": True}],
+            {"PY-02": "FAILED"},
+            {},
+        )
+        with patch.object(repo, "get_db_connection", return_value=self.connection):
+            claim = repo.claim_execution(self.execution_id, self.organization_id)
+
+        self.assertEqual(claim["state"], "BLOCKED")
 
 
 if __name__ == "__main__":

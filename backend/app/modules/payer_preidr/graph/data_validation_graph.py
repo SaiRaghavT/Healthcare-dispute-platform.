@@ -41,24 +41,50 @@ def validate_package_node(state: DataValidationState) -> dict[str, Any]:
         reconciliation_result=state.get("reconciliation_result"),
     )
 
+    rule_outcomes = {
+        detail["rule_id"]: detail["outcome"]
+        for detail in result.rule_details
+    }
+    issues = [
+        {
+            "category": issue.category,
+            "rule_id": issue.rule_id,
+            "field": issue.field,
+            "severity": issue.severity,
+            "outcome": rule_outcomes.get(issue.rule_id),
+            "message": issue.message,
+            "explanation": issue.message,
+            "dispute_value": issue.dispute_value,
+            "document_value": issue.document_value,
+            "recommended_action": issue.recommended_action,
+            "details": issue.details,
+        }
+        for issue in result.issues
+    ]
     validation_dict = {
         "status": result.status,
         "is_valid": result.is_valid,
         "review_required": result.review_required,
         "summary": result.summary,
-        "issues": [
-            {
-                "category": issue.category,
-                "field": issue.field,
-                "severity": issue.severity,
-                "message": issue.message,
-                "dispute_value": issue.dispute_value,
-                "document_value": issue.document_value,
-                "recommended_action": issue.recommended_action,
-            }
-            for issue in result.issues
-        ],
+        "rule_results": list(result.rule_results),
+        "rule_details": list(result.rule_details),
+        "issues": issues,
         "issues_by_category": result.issues_by_category,
+        "missing_fields": list(dict.fromkeys(
+            issue["field"]
+            for issue in issues
+            if issue["category"] == "COMPLETENESS"
+        )),
+        "invalid_fields": list(dict.fromkeys(
+            issue["field"]
+            for issue in issues
+            if issue["category"] == "FORMAT" and issue["severity"] == "ERROR"
+        )),
+        "reconciliation_issues": [
+            issue
+            for issue in issues
+            if issue["rule_id"].startswith("conflict.reconciliation")
+        ],
         "recommended_actions": list(result.recommended_actions),
     }
 

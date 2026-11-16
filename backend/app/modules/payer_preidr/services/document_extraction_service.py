@@ -19,10 +19,11 @@ class ExtractionResult:
     page_count: int | None
     character_count: int
     status: str
+    page_texts: tuple[str, ...] | None = None
 
 
 class DocumentExtractionError(Exception):
-    pass
+    failure_category = "INVALID_INPUT"
 
 
 def extract_document_text(
@@ -42,6 +43,7 @@ def extract_document_text(
         )
 
     extension = Path(filename).suffix.lower()
+    page_texts = None
 
     if extension not in SUPPORTED_EXTENSIONS:
         raise DocumentExtractionError(
@@ -62,6 +64,7 @@ def extract_document_text(
                 for page in reader.pages
             ]
 
+            page_texts = tuple(pages)
             text = "\n".join(pages)
             page_count = len(reader.pages)
 
@@ -107,4 +110,5 @@ def extract_document_text(
         page_count=page_count,
         character_count=len(text),
         status="EXTRACTED",
+        page_texts=page_texts,
     )

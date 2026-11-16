@@ -4,6 +4,9 @@ import zipfile
 
 from .document_extraction_service import MAX_FILE_SIZE, SUPPORTED_EXTENSIONS
 
+MAX_WORKFLOW_DOCUMENTS = 10
+MAX_TOTAL_UPLOAD_SIZE = MAX_FILE_SIZE
+
 
 class DocumentUploadError(ValueError):
     def __init__(self, message: str, status_code: int = 400):

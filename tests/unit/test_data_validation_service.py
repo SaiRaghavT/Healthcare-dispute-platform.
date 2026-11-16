@@ -1,4 +1,5 @@
 from datetime import date
+from collections import Counter
 import unittest
 
 from backend.app.modules.payer_preidr.services.data_validation_service import (
@@ -72,6 +73,19 @@ class DataValidationServiceTests(unittest.TestCase):
         self.assertEqual(result.summary["failed_rules"], 0)
         self.assertEqual(result.summary["warning_rules"], 0)
         self.assertEqual(len(result.issues), 0)
+        outcomes = Counter(result.rule_results)
+        self.assertEqual(outcomes["PASSED"], result.summary["passed_rules"])
+        self.assertEqual(outcomes["SKIPPED"], result.summary["skipped_rules"])
+        self.assertEqual(
+            result.summary["total_rules_including_skipped"],
+            len(result.rule_results),
+        )
+        self.assertEqual(
+            {detail["outcome"] for detail in result.rule_details},
+            {"PASSED", "SKIPPED"},
+        )
+        rule_ids = [detail["rule_id"] for detail in result.rule_details]
+        self.assertEqual(len(rule_ids), len(set(rule_ids)))
 
     def test_missing_mandatory_fields_marked_incomplete(self):
         self.dispute["claimId"] = ""
@@ -102,6 +116,25 @@ class DataValidationServiceTests(unittest.TestCase):
         self.assertTrue(result.review_required)
         self.assertEqual(result.summary["warning_rules"], 1)
 
+    def test_invalid_reconciliation_status_remains_invalid(self):
+        self.reconciliation_result["status"] = "INVALID_DATA"
+
+        result = validate_dispute_package(
+            dispute=self.dispute,
+            document_result=self.document_result,
+            reconciliation_result=self.reconciliation_result,
+            clock=date(2026, 11, 1),
+        )
+
+        self.assertEqual(result.status, STATUS_INVALID)
+        self.assertFalse(result.is_valid)
+        self.assertTrue(result.review_required)
+        issue = next(
+            issue for issue in result.issues
+            if issue.rule_id == "conflict.reconciliation_acceptable"
+        )
+        self.assertEqual(issue.severity, "ERROR")
+
     def test_invalid_date_format_detected(self):
         self.dispute["serviceDate"] = "not-a-date"
 
@@ -115,6 +148,69 @@ class DataValidationServiceTests(unittest.TestCase):
         format_issues = result.issues_by_category["FORMAT"]
         self.assertTrue(any(i["field"] == "serviceDate" for i in format_issues))
 
+    def test_rejects_non_text_dispute_identifiers(self):
+        for field, value in (
+            ("claimId", 123),
+            ("provider", {"name": "Apex"}),
+            ("member", 42),
+        ):
+            with self.subTest(field=field):
+                result = validate_dispute_package(
+                    {**self.dispute, field: value},
+                    self.document_result,
+                    clock=date(2026, 11, 1),
+                )
+                self.assertEqual(result.status, STATUS_INVALID)
+                self.assertTrue(
+                    any(
+                        issue.rule_id == f"format.text.{field}"
+                        for issue in result.issues
+                    )
+                )
+
+    def test_rejects_invalid_document_financial_and_date_values(self):
+        cases = (
+            ("billed_amount", "-1.00", "format.document.amount.billed_amount"),
+            ("billed_amount", "500.001", "format.document.amount.billed_amount"),
+            ("service_date", "2026-02-30", "format.document.date.service_date"),
+        )
+        for field, value, rule_id in cases:
+            with self.subTest(field=field, value=value):
+                document_result = {
+                    **self.document_result,
+                    "extracted_fields": {
+                        **self.document_result["extracted_fields"],
+                        field: value,
+                    },
+                }
+                result = validate_dispute_package(
+                    self.dispute,
+                    document_result,
+                    clock=date(2026, 11, 1),
+                )
+                self.assertEqual(result.status, STATUS_INVALID)
+                self.assertTrue(any(issue.rule_id == rule_id for issue in result.issues))
+
+    def test_accepts_valid_u07_1_diagnosis_code(self):
+        dispute = {
+            **self.dispute,
+            "claim": {"diagnosisCodes": ["U07.1"], "procedureCodes": ["99213"]},
+        }
+
+        result = validate_dispute_package(
+            dispute,
+            self.document_result,
+            clock=date(2026, 11, 1),
+        )
+
+        self.assertEqual(result.status, STATUS_VALID)
+        self.assertFalse(
+            any(
+                issue.rule_id.startswith("format.diagnosis_code.")
+                for issue in result.issues
+            )
+        )
+
     def test_negative_financial_amount_detected(self):
         self.dispute["billedAmount"] = -500.0
 
@@ -127,6 +223,91 @@ class DataValidationServiceTests(unittest.TestCase):
         self.assertFalse(result.is_valid)
         format_issues = result.issues_by_category["FORMAT"]
         self.assertTrue(any(i["field"] == "billedAmount" for i in format_issues))
+
+    def test_financial_amount_format_and_rule_counters(self):
+        for value in ("1,2.00", "500.001", "€500.00"):
+            self.dispute["billedAmount"] = value
+            result = validate_dispute_package(
+                dispute=self.dispute,
+                document_result=self.document_result,
+                clock=date(2026, 11, 1),
+            )
+            self.assertTrue(
+                any(
+                    issue.field == "billedAmount"
+                    and issue.category == "FORMAT"
+                    for issue in result.issues
+                )
+            )
+
+        self.dispute["billedAmount"] = "1500.001"
+        self.document_result["review_required"] = True
+        result = validate_dispute_package(
+            dispute=self.dispute,
+            document_result=self.document_result,
+            clock=date(2026, 11, 1),
+        )
+        counts = result.summary
+        self.assertEqual(
+            counts["evaluated_rules"],
+            counts["passed_rules"] + counts["failed_rules"] + counts["warning_rules"],
+        )
+        self.assertEqual(
+            counts["total_rules_checked"],
+            counts["evaluated_rules"],
+        )
+        self.assertGreater(counts["skipped_rules"], 0)
+        self.assertEqual(
+            counts["total_rules_including_skipped"],
+            len(result.rule_results),
+        )
+        for outcome in ("PASSED", "FAILED", "WARNING", "SKIPPED"):
+            self.assertEqual(counts[f"{outcome.lower()}_rules"], result.rule_results.count(outcome))
+        self.assertEqual(
+            {detail["outcome"] for detail in result.rule_details},
+            {"PASSED", "FAILED", "WARNING", "SKIPPED"},
+        )
+        self.assertEqual(counts["evaluated_rules"], len(result.rule_results) - counts["skipped_rules"])
+
+    def test_rule_identifiers_are_stable_across_outcomes(self):
+        baseline = validate_dispute_package(
+            dispute=self.dispute,
+            document_result=self.document_result,
+            clock=date(2026, 11, 1),
+        )
+        invalid_dispute = {**self.dispute, "claimId": ""}
+        changed = validate_dispute_package(
+            dispute=invalid_dispute,
+            document_result=self.document_result,
+            clock=date(2026, 11, 1),
+        )
+
+        baseline_rules = {item["rule_id"]: item["outcome"] for item in baseline.rule_details}
+        changed_rules = {item["rule_id"]: item["outcome"] for item in changed.rule_details}
+        self.assertEqual(
+            baseline_rules["completeness.dispute.claimId"],
+            "PASSED",
+        )
+        self.assertEqual(
+            changed_rules["completeness.dispute.claimId"],
+            "FAILED",
+        )
+
+    def test_missing_and_optional_fields_count_as_failed_and_skipped(self):
+        self.dispute["amount"] = None
+        self.dispute["adjustments"] = None
+        result = validate_dispute_package(
+            dispute=self.dispute,
+            document_result=self.document_result,
+            clock=date(2026, 11, 1),
+        )
+
+        self.assertGreaterEqual(result.summary["failed_rules"], 1)
+        self.assertGreater(result.summary["skipped_rules"], 0)
+        self.assertNotEqual(
+            result.summary["total_rules_checked"],
+            result.summary["total_rules_including_skipped"],
+        )
 
     def test_chronological_inconsistency_received_before_service(self):
         self.dispute["serviceDate"] = "2026-10-25"
@@ -216,6 +397,197 @@ class DataValidationServiceTests(unittest.TestCase):
         self.assertFalse(result.is_valid)
         conflict_issues = result.issues_by_category["CONFLICT"]
         self.assertTrue(any(i["field"] == "reconciliation" for i in conflict_issues))
+
+    def test_unknown_reconciliation_status_requires_review(self):
+        result = validate_dispute_package(
+            self.dispute,
+            self.document_result,
+            {"status": "UNRECOGNIZED_STATUS"},
+            clock=date(2026, 11, 1),
+        )
+
+        self.assertEqual(result.status, STATUS_REVIEW_REQUIRED)
+        self.assertTrue(result.review_required)
+        self.assertTrue(
+            any(
+                issue.rule_id == "conflict.reconciliation_acceptable"
+                for issue in result.issues
+            )
+        )
+
+    def test_reconciled_review_flag_is_not_cleared(self):
+        result = validate_dispute_package(
+            self.dispute,
+            self.document_result,
+            {"status": "RECONCILED", "review_required": True},
+            clock=date(2026, 11, 1),
+        )
+
+        self.assertEqual(result.status, STATUS_REVIEW_REQUIRED)
+        self.assertTrue(result.is_valid)
+        self.assertTrue(result.review_required)
+        issue = next(
+            issue for issue in result.issues
+            if issue.rule_id == "conflict.reconciliation_acceptable"
+        )
+        self.assertEqual(issue.severity, "WARNING")
+
+    def test_detailed_reconciliation_outcomes_are_preserved(self):
+        cases = (
+            ("MATCH", "PASSED", False),
+            ("MISMATCH", "FAILED", True),
+            ("MISSING_IN_CLAIM", "WARNING", True),
+            ("MISSING_IN_DOCUMENT", "WARNING", True),
+            ("CONFLICTING_DOCUMENT_VALUES", "WARNING", True),
+            ("INVALID_VALUE", "FAILED", True),
+            ("NOT_COMPARABLE", "SKIPPED", False),
+        )
+        for outcome, rule_outcome, expect_issue in cases:
+            with self.subTest(outcome=outcome):
+                comparison = {
+                    "status": outcome,
+                    "reconciliation_status": outcome,
+                    "claim_value": "900.00",
+                    "document_value": None,
+                    "explanation": f"PY-03 explanation for {outcome}.",
+                    "evidence": [{"snippet": "Paid Amount: $900.00", "page": 2}],
+                    "source_document": "synthetic-eob.pdf",
+                    "document_candidates": ["$900.00", "$1,000.00"],
+                }
+                result = validate_dispute_package(
+                    self.dispute,
+                    self.document_result,
+                    {
+                        "status": "RECONCILED",
+                        "review_required": False,
+                        "comparisons": {"paid_amount": comparison},
+                    },
+                    clock=date(2026, 11, 1),
+                )
+
+                details = {
+                    item["rule_id"]: item["outcome"]
+                    for item in result.rule_details
+                }
+                self.assertEqual(
+                    details["conflict.reconciliation.field.paid_amount"],
+                    rule_outcome,
+                )
+                self.assertEqual(result.review_required, expect_issue)
+                field_issues = [
+                    issue for issue in result.issues
+                    if issue.rule_id == "conflict.reconciliation.field.paid_amount"
+                ]
+                self.assertEqual(bool(field_issues), expect_issue)
+                if field_issues:
+                    self.assertEqual(field_issues[0].details, comparison)
+                    self.assertEqual(
+                        field_issues[0].document_value,
+                        comparison["document_value"],
+                    )
+
+    def test_conflicted_document_scalar_is_not_recorded_as_a_match(self):
+        reconciliation = {
+            "status": "DOCUMENT_REVIEW_REQUIRED",
+            "review_required": True,
+            "comparisons": {
+                "billed_amount": {
+                    "status": "NOT_AVAILABLE",
+                    "reconciliation_status": "CONFLICTING_DOCUMENT_VALUES",
+                    "claim_value": "1500.00",
+                    "document_value": None,
+                    "document_candidates": ["$1,500.00", "$1,600.00"],
+                },
+            },
+        }
+
+        result = validate_dispute_package(
+            self.dispute,
+            self.document_result,
+            reconciliation,
+            clock=date(2026, 11, 1),
+        )
+
+        outcomes = {
+            item["rule_id"]: item["outcome"]
+            for item in result.rule_details
+        }
+        self.assertEqual(
+            outcomes["conflict.billed_amount_matches_document"],
+            "SKIPPED",
+        )
+        self.assertFalse(
+            any(
+                issue.rule_id == "conflict.billed_amount_matches_document"
+                for issue in result.issues
+            )
+        )
+        finding = next(
+            issue for issue in result.issues
+            if issue.rule_id == "conflict.reconciliation.field.billed_amount"
+        )
+        self.assertEqual(
+            finding.details["document_candidates"],
+            ["$1,500.00", "$1,600.00"],
+        )
+
+    def test_malformed_nested_claim_and_code_values_are_invalid(self):
+        cases = (
+            (
+                {"claim": "not-an-object"},
+                "format.claim.mapping",
+            ),
+            (
+                {"claim": {"diagnosisCodes": "E11.9"}},
+                "format.diagnosis_codes.entries",
+            ),
+            (
+                {"claim": {"procedureCodes": 99213}},
+                "format.procedure_codes.entries",
+            ),
+        )
+        for update, rule_id in cases:
+            with self.subTest(rule_id=rule_id):
+                dispute = {**self.dispute, **update}
+                result = validate_dispute_package(
+                    dispute,
+                    self.document_result,
+                    clock=date(2026, 11, 1),
+                )
+
+                self.assertEqual(result.status, STATUS_INVALID)
+                self.assertTrue(any(issue.rule_id == rule_id for issue in result.issues))
+
+    def test_document_code_formats_are_validated_when_present(self):
+        document_result = {
+            **self.document_result,
+            "extracted_fields": {
+                **self.document_result["extracted_fields"],
+                "diagnosis_codes": ["not-a-code"],
+                "procedure_codes": ["not-a-code"],
+            },
+        }
+
+        result = validate_dispute_package(
+            self.dispute,
+            document_result,
+            clock=date(2026, 11, 1),
+        )
+
+        self.assertEqual(result.status, STATUS_INVALID)
+        self.assertTrue(
+            any(
+                issue.rule_id == "format.document.diagnosis_code.0"
+                for issue in result.issues
+            )
+        )
+        self.assertTrue(
+            any(
+                issue.rule_id == "format.document.procedure_code.0"
+                and issue.severity == "WARNING"
+                for issue in result.issues
+            )
+        )
 
     def test_rejects_non_mapping_dispute(self):
         with self.assertRaises(TypeError):
