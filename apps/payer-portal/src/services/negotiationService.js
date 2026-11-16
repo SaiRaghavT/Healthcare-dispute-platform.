@@ -41,7 +41,7 @@ export async function acceptOffer(dispute) {
     status: 'Payment Pending',
     currentStage: 'Payment & Closure',
     settlementAmount,
-    settlementDocument: dispute.settlementDocument || 'mock-settlement-confirmation.pdf',
+    settlementDocument: dispute.settlementDocument || '',
     negotiation: {
       ...dispute.negotiation,
       status: 'Agreement reached',
@@ -58,9 +58,6 @@ export async function acceptOffer(dispute) {
       determination: 'Not required',
       paymentStatus: 'Pending',
     },
-    documents: dispute.documents.some((document) => document.name === (dispute.settlementDocument || 'mock-settlement-confirmation.pdf'))
-      ? dispute.documents
-      : [...dispute.documents, { name: dispute.settlementDocument || 'mock-settlement-confirmation.pdf', type: 'Settlement', caseId: dispute.id, uploadedDate: submittedAt.slice(0, 10), uploadedBy: 'Brendan Pierce', status: 'Ready' }],
     auditHistory: [createAuditEntry(`Provider offer accepted; settlement pending: $${settlementAmount.toFixed(2)}`, 'Brendan Pierce', submittedAt), ...(dispute.auditHistory ?? [])],
   }
 }

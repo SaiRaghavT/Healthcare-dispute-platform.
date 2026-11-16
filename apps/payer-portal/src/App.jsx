@@ -2,12 +2,12 @@ import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useNavigate, 
 import { useEffect, useMemo, useState } from 'react'
 import './App.css'
 import { navItems } from './config/navigation'
-import { createMockIntakeDispute, exportDisputesCsv, getDisputes, resetDisputes, saveDisputes } from './services/disputeService'
-import { getTasks, resetTasks, saveTasks } from './services/taskService'
+import { createIntakeDispute, exportDisputesCsv, getDisputes, saveDisputes } from './services/disputeService'
+import { getTasks, saveTasks } from './services/taskService'
 import { acceptOffer, rejectOffer, submitOffer } from './services/negotiationService'
-import { markProviderCounterofferReviewed, simulateMockProviderCounteroffer } from './services/providerNegotiationService'
+import { markProviderCounterofferReviewed } from './services/providerNegotiationService'
 import { closeDispute, prepareIdrSubmission, recordIdrDetermination, recordPayment, submitIdr } from './services/idrService'
-import { getDocuments, resetDocuments, saveDocuments } from './services/documentService'
+import { getDocuments, saveDocuments } from './services/documentService'
 import { createAuditEntry, DISPUTE_STAGES, findDuplicateDisputes, getAmountInDispute, getDaysRemaining, getDisputeNextAction, getIdrReadiness, getMissingClaimReviewFields, getMissingIntakeFields } from './services/workflowService'
 
 const currency = new Intl.NumberFormat('en-US', {
@@ -152,7 +152,7 @@ function App() {
         setIsLoaded(true)
       } catch (error) {
         if (!active) return
-        setLoadError(error instanceof Error ? error.message : 'Unable to load demo data.')
+        setLoadError(error instanceof Error ? error.message : 'Unable to load payer data.')
       }
     }
 
@@ -196,23 +196,6 @@ function App() {
     setTasks((current) => [newTask, ...current])
   }
 
-  const resetDemoData = async () => {
-    if (!window.confirm('Reset all demo changes to the original sample data?')) return
-    try {
-      const [refreshed, refreshedTasks, refreshedDocuments] = await Promise.all([
-        resetDisputes(),
-        resetTasks(),
-        resetDocuments(),
-      ])
-      setDisputes(refreshed)
-      setTasks(refreshedTasks)
-      setDocuments(refreshedDocuments)
-      setToast('Demo data reset to default mock dataset.')
-    } catch (error) {
-      setToast(`Unable to reset demo data: ${error.message}`)
-    }
-  }
-
   return (
     <BrowserRouter>
       <ScrollToTop />
@@ -241,7 +224,7 @@ function App() {
         </aside>
 
         <div className="main-pane">
-          <AppHeader disputes={disputes} resetDemoData={resetDemoData} />
+          <AppHeader disputes={disputes} />
           <main className="content-area">
             {!isLoaded && !loadError ? <section className="panel empty-state"><h2>Loading payer workspace...</h2></section> : null}
             {loadError ? <section className="panel empty-state"><h2>Unable to load workspace</h2><p>{loadError}</p><button type="button" className="secondary-button" onClick={() => window.location.reload()}>Reload workspace</button></section> : null}
@@ -284,7 +267,7 @@ function ScrollToTop() {
   return null
 }
 
-function AppHeader({ disputes, resetDemoData }) {
+function AppHeader({ disputes }) {
   const location = useLocation()
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
@@ -344,9 +327,6 @@ function AppHeader({ disputes, resetDemoData }) {
         </div>
         <button className="ghost-button" type="button" onClick={() => navigate('/disputes')}>
           🔔 {disputes.filter((item) => item.status === 'Pending').length}
-        </button>
-        <button className="ghost-button danger" type="button" onClick={resetDemoData}>
-          Reset Demo Data
         </button>
         <div className="profile-menu-wrap">
           <button className="profile-pill" type="button" onClick={() => setProfileOpen((open) => !open)} aria-expanded={profileOpen}>
@@ -566,7 +546,7 @@ function DisputeQueuePage({ disputes, setDisputes }) {
       setIntakeMessage('All supplied claim amounts must be valid non-negative numbers.')
       return
     }
-    const result = createMockIntakeDispute(intakeDraft, disputes)
+    const result = createIntakeDispute(intakeDraft, disputes)
     if (result.duplicates.length) {
       setIntakeMessage(`Possible duplicate: ${result.duplicates.map((item) => `${item.id} (${item.claimId})`).join(', ')}. Review the existing dispute before creating another.`)
       return
@@ -617,7 +597,7 @@ function DisputeQueuePage({ disputes, setDisputes }) {
         <div className="panel-header">
           <div>
             <h2>Dispute queue</h2>
-            <p className="helper-text">Search, filter, assign, and review mock disputes from intake through closure.</p>
+        <p className="helper-text">Search, filter, assign, and review payer disputes from intake through closure.</p>
           </div>
         </div>
         <section className="intake-summary">
@@ -1078,7 +1058,7 @@ function DisputeDetailsPage({ disputes, updateDispute, addTaskToState }) {
         return (
           <div className="detail-card">
             <h3>Eligibility review</h3>
-            <p className="synthetic-note">Illustrative synthetic values for demonstration only. Not a legal or regulatory determination.</p>
+            <p className="synthetic-note">Record source information and supporting evidence. This workspace does not make legal or regulatory determinations.</p>
             <h4>Eligibility criteria and evidence</h4>
             <ul className="checklist">
               {(dispute.eligibility.checklist ?? []).map((item) => {
@@ -1089,7 +1069,7 @@ function DisputeDetailsPage({ disputes, updateDispute, addTaskToState }) {
                     <label>Result<select value={result} onChange={(event) => updateEligibilityItem(item.label, { result: event.target.value, done: event.target.value === 'Pass' })}>
                       {['Pass', 'Fail', 'Needs review', 'Missing information'].map((status) => <option key={status}>{status}</option>)}
                     </select></label>
-                    <label>Supporting evidence / reason<input value={item.evidence ?? (item.done ? 'Reviewed against the mock claim and coverage record.' : 'Required evidence is not yet documented.')} onChange={(event) => updateEligibilityItem(item.label, { evidence: event.target.value })} /></label>
+                    <label>Supporting evidence / reason<input value={item.evidence ?? ''} onChange={(event) => updateEligibilityItem(item.label, { evidence: event.target.value })} /></label>
                   </li>
                 )
               })}
@@ -1117,7 +1097,7 @@ function DisputeDetailsPage({ disputes, updateDispute, addTaskToState }) {
       case 'IDR':
         return <div className="detail-card"><h3>IDR details</h3><p><strong>Status:</strong> {getIdrStatusLabel(dispute)}</p><p><strong>Submission status:</strong> {dispute.idr.submissionStatus}</p><p><strong>Payment status:</strong> {dispute.idr.paymentStatus}</p><p><strong>Selected entity:</strong> {dispute.idr.selectedEntity}</p><p><strong>Determination:</strong> {dispute.idr.determination}</p></div>
       case 'Documents':
-        return <div className="detail-card"><h3>Supporting documents</h3><p>Required for IDR submission: {(dispute.idr.requiredDocuments ?? []).join(', ') || 'No document checklist configured.'}</p><ul>{(dispute.documents ?? []).map((document) => <li key={document.name}>{document.name} — {document.type} · {document.status}</li>)}</ul>{!dispute.documents?.length ? <p>No supporting documents have been added to this mock dispute.</p> : null}</div>
+        return <div className="detail-card"><h3>Supporting documents</h3><p>Required for IDR submission: {(dispute.idr.requiredDocuments ?? []).join(', ') || 'No document checklist configured.'}</p><ul>{(dispute.documents ?? []).map((document) => <li key={document.name}>{document.name} — {document.type} · {document.status}</li>)}</ul>{!dispute.documents?.length ? <p>No supporting documents have been added to this dispute.</p> : null}</div>
       case 'CRM Activity':
         return <div className="detail-card"><h3>CRM activity</h3><h4>Tasks</h4>{dispute.tasks.map((task) => <p key={task.id}>{task.title} — {task.status} · {task.assignee}</p>)}<h4>Communications</h4>{dispute.communications.map((item) => <p key={item.subject}><strong>{item.subject}</strong> {item.summary}</p>)}<h4>Audit history</h4>{dispute.auditHistory.map((entry, index) => <p key={`${entry.date}-${index}`}>{entry.date}: {entry.action} ({entry.user})</p>)}</div>
       case 'Audit History':
@@ -1226,15 +1206,6 @@ function NegotiationPage({ disputes, updateDispute }) {
       updateDispute(disputeId, () => result, 'Payer offer submitted.')
     } catch (error) {
       window.alert(error instanceof Error ? error.message : 'Unable to submit payer offer.')
-    }
-  }
-
-  const simulateProviderSubmission = async (dispute) => {
-    try {
-      const updated = await simulateMockProviderCounteroffer(dispute)
-      updateDispute(dispute.id, () => updated, 'Mock provider counteroffer received.')
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Unable to receive mock provider counteroffer.')
     }
   }
 
@@ -1355,11 +1326,6 @@ function NegotiationPage({ disputes, updateDispute }) {
                   .sort((left, right) => String(left.submittedAt ?? left.date).localeCompare(String(right.submittedAt ?? right.date)))
                   .map((offer, index) => <p key={offer.id ?? `${offer.submittedAt ?? offer.date}-${offer.by}-${index}`}>{offer.submittedAt ? formatDateTime(offer.submittedAt) : `${offer.date} · time unavailable`} · {offer.by}: {formatMoney(offer.amount)}{offer.status ? ` · ${offer.status}` : ''}</p>)}
               </div>
-              <details className="mock-provider-event">
-                <summary>Demo: simulate a provider-side counteroffer</summary>
-                <p>This emits a preset mock provider event; no provider amount can be edited in the payer workspace.</p>
-                <button type="button" className="secondary-button" onClick={() => simulateProviderSubmission(dispute)}>Simulate provider submission</button>
-              </details>
               <label>Negotiation note<textarea rows="2" value={notes[dispute.id] ?? ''} onChange={(event) => setNotes((current) => ({ ...current, [dispute.id]: event.target.value }))} /></label>
               <button type="button" className="small-button" onClick={() => addNegotiationNote(dispute)}>Add note</button>
               {dispute.negotiation.notes.map((note, index) => <p key={`${note}-${index}`} className="helper-text">{note}</p>)}
@@ -1398,12 +1364,13 @@ function IdrPage({ disputes, updateDispute }) {
       window.alert('Complete the submission checklist and prepare the IDR packet before submitting.')
       return
     }
-    if (!window.confirm(`Simulate submission for ${dispute.id}? No external IDR service will be contacted.`)) return
+    const submissionReference = window.prompt('Enter the external IDR submission reference:')
+    if (!submissionReference?.trim()) return
     try {
-      const updated = await submitIdr(dispute)
-      updateDispute(disputeId, () => updated, 'IDR submission sent.')
+      const updated = await submitIdr(dispute, submissionReference.trim())
+      updateDispute(disputeId, () => updated, 'External IDR submission recorded.')
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Unable to submit the mock IDR packet.')
+      window.alert(error instanceof Error ? error.message : 'Unable to record the IDR submission.')
     }
   }
 
@@ -1453,7 +1420,7 @@ function IdrPage({ disputes, updateDispute }) {
         <div className="panel-header">
           <h2>IDR management</h2>
         </div>
-        <p className="synthetic-note">All IDR entities, events, determinations, and payment values are synthetic. No external IDR portal is contacted.</p>
+        <p className="synthetic-note">Record externally confirmed submissions and determinations using their source references. This workspace does not contact an IDR portal.</p>
         <div className="case-list">
           {cases.map((dispute) => (
             <article key={dispute.id} className="case-card">
@@ -1492,14 +1459,14 @@ function IdrPage({ disputes, updateDispute }) {
               {(dispute.idr.submissionHistory ?? []).map((entry, index) => <p key={`${entry.date}-${index}`} className="helper-text">{entry.date} · {entry.event}</p>)}
               <div className="inline-actions">
                 <button type="button" className="primary-button" onClick={() => handlePreparation(dispute.id)} disabled={['Ready', 'Submitted'].includes(dispute.idr.submissionStatus) || !getIdrReadiness(dispute).ready}>Prepare IDR</button>
-                <button type="button" className="secondary-button" onClick={() => handleSubmit(dispute.id)} disabled={dispute.idr.submissionStatus !== 'Ready'}>Submit mock packet</button>
+                <button type="button" className="secondary-button" onClick={() => handleSubmit(dispute.id)} disabled={dispute.idr.submissionStatus !== 'Ready'}>Record external submission</button>
               </div>
               {dispute.idr.submissionStatus === 'Submitted' && dispute.idr.determination !== 'Determination recorded' ? (
                 <div className="determination-form">
                   <h4>Record determination</h4>
                   <label>Determined amount<input type="number" min="0" step="0.01" value={determinationForms[dispute.id]?.amount ?? ''} onChange={(event) => updateDeterminationField(dispute.id, 'amount', event.target.value)} /></label>
                   <label>Decision details<textarea rows="2" value={determinationForms[dispute.id]?.details ?? ''} onChange={(event) => updateDeterminationField(dispute.id, 'details', event.target.value)} /></label>
-                  <label>Supporting document name<input value={determinationForms[dispute.id]?.documentName ?? ''} onChange={(event) => updateDeterminationField(dispute.id, 'documentName', event.target.value)} placeholder="mock-idr-determination.pdf" /></label>
+                  <label>Supporting document name<input value={determinationForms[dispute.id]?.documentName ?? ''} onChange={(event) => updateDeterminationField(dispute.id, 'documentName', event.target.value)} /></label>
                   <label>Payment due date<input type="date" value={determinationForms[dispute.id]?.paymentDueDate ?? ''} onChange={(event) => updateDeterminationField(dispute.id, 'paymentDueDate', event.target.value)} /></label>
                   <button type="button" className="primary-button" onClick={() => handleDetermination(dispute.id)}>Record determination</button>
                 </div>
@@ -1981,7 +1948,7 @@ function SettingsPage() {
   const [savedMessage, setSavedMessage] = useState('')
 
   const saveSettings = () => {
-    setSavedMessage('Mock settings applied for this session.')
+    setSavedMessage('Settings applied for this session.')
   }
 
   return (
@@ -2017,10 +1984,7 @@ function SettingsPage() {
           <table className="data-table">
             <thead><tr><th>User</th><th>Role</th><th>Workspace</th></tr></thead>
             <tbody>
-              <tr><td>Brendan Pierce</td><td>Payer Operations Lead</td><td>Active demo user</td></tr>
-              <tr><td>R. Patel</td><td>Pre-IDR Reviewer</td><td>Mock user</td></tr>
-              <tr><td>K. White</td><td>Negotiation Specialist</td><td>Mock user</td></tr>
-              <tr><td>M. Cruz</td><td>IDR Coordinator</td><td>Mock user</td></tr>
+              <tr><td colSpan="3">User directory is not configured.</td></tr>
             </tbody>
           </table>
         </div>

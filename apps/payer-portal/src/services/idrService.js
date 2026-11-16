@@ -22,12 +22,15 @@ export async function prepareIdrSubmission(dispute) {
   }
 }
 
-export async function submitIdr(dispute) {
+export async function submitIdr(dispute, submissionReference) {
   if (dispute.currentStage !== 'IDR Management') {
     throw new Error('Submit an IDR packet only from IDR management.')
   }
   if (dispute.idr?.submissionStatus !== 'Ready') {
     throw new Error('Prepare the IDR submission packet before submitting it.')
+  }
+  if (typeof submissionReference !== 'string' || !submissionReference.trim()) {
+    throw new Error('Enter the external IDR submission reference.')
   }
   const readiness = getIdrReadiness(dispute)
   if (!readiness.ready) {
@@ -42,9 +45,10 @@ export async function submitIdr(dispute) {
       ...dispute.idr,
       status: 'Submitted',
       submissionStatus: 'Submitted',
+      submissionReference: submissionReference.trim(),
       determination: 'Awaiting external determination',
       paymentStatus: 'Not started',
-      submissionHistory: [...(dispute.idr.submissionHistory ?? []), { date: timestamp, event: 'Mock submission recorded locally' }],
+      submissionHistory: [...(dispute.idr.submissionHistory ?? []), { date: timestamp, event: 'External submission recorded by user' }],
     },
     auditHistory: [createAuditEntry('IDR submission recorded', 'Brendan Pierce', timestamp), ...(dispute.auditHistory ?? [])],
   }
@@ -61,7 +65,7 @@ export async function recordIdrDetermination(dispute, { amount, details, documen
     throw new Error('Enter a valid payment due date.')
   }
   if (dispute.currentStage !== 'IDR Management' || dispute.idr?.submissionStatus !== 'Submitted') {
-    throw new Error('Record a determination only after the mock packet has been submitted.')
+    throw new Error('Record a determination only after an external submission has been recorded.')
   }
   if (dispute.idr?.determination === 'Determination recorded') {
     throw new Error('A determination has already been recorded for this IDR.')
@@ -84,7 +88,7 @@ export async function recordIdrDetermination(dispute, { amount, details, documen
       paymentDueDate: paymentDueDate || '',
       finalAmount,
       paymentStatus: 'Pending',
-      submissionHistory: [...(dispute.idr.submissionHistory ?? []), { date: timestamp, event: 'Synthetic determination recorded; payment pending' }],
+      submissionHistory: [...(dispute.idr.submissionHistory ?? []), { date: timestamp, event: 'User-recorded determination; payment pending' }],
     },
     documents: [...(dispute.documents ?? []).filter((item) => item.name !== name), document],
     auditHistory: [createAuditEntry(`IDR determination recorded: $${finalAmount.toFixed(2)}`, 'Brendan Pierce', timestamp), ...(dispute.auditHistory ?? [])],

@@ -9,3 +9,4 @@ pydantic-settings==2.8.1
 python-dotenv==1.1.1
 python-jose[cryptography]==3.4.0
 langgraph==1.2.20
+PyMuPDF==1.26.7
