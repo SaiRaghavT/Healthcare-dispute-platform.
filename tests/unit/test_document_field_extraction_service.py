@@ -527,6 +527,64 @@ class DocumentFieldExtractionTests(unittest.TestCase):
             for candidate in conflict["candidates"]
         ))
 
+    def test_extracts_u_prefixed_icd10_diagnosis_codes(self):
+        text = """
+        Claim ID: CLM-UCODE-01
+        Date of Service: 2026-10-15
+        Diagnosis Codes: U07.1, U09.9, J06.9
+        Billed Amount: $1,500.00
+        Allowed Amount: $1,200.00
+        Paid Amount: $900.00
+        """
+        result = extract_document_fields(text, document_type="EOB")
+
+        self.assertIn("U07.1", result.diagnosis_codes)
+        self.assertIn("U09.9", result.diagnosis_codes)
+        self.assertIn("J06.9", result.diagnosis_codes)
+        self.assertEqual(result.field_confidences["diagnosis_codes"], 0.90)
+
+    def test_internal_provider_id_on_eob_does_not_fail_validation(self):
+        text = """
+        Claim ID: CLM-INT-01
+        Date of Service: 2026-10-15
+        Provider ID: DEMO-PROVIDER-INTERNAL
+        Billed Amount: $1,500.00
+        Allowed Amount: $1,200.00
+        Paid Amount: $900.00
+        """
+        result = extract_document_fields(text, document_type="EOB")
+
+        self.assertEqual(result.provider_id, "DEMO-PROVIDER-INTERNAL")
+        self.assertFalse(any("NPI" in err for err in result.validation_errors))
+        self.assertFalse(any("NPI" in r for r in result.review_reasons))
+        self.assertGreaterEqual(result.field_confidences["provider_id"], 0.80)
+
+    def test_invalid_npi_on_claim_form_still_fails_validation(self):
+        text = """
+        Claim ID: CLM-CF-01
+        Member ID: MEM-01
+        Date of Service: 2026-10-15
+        Provider ID: 12345
+        Billed Amount: $1,500.00
+        """
+        result = extract_document_fields(text, document_type="CLAIM_FORM")
+
+        self.assertEqual(result.provider_id, "12345")
+        self.assertTrue(any("10-digit NPI" in err for err in result.validation_errors))
+
+    def test_explicit_invalid_npi_still_fails_validation(self):
+        text = """
+        Claim ID: CLM-NPI-01
+        Date of Service: 2026-10-15
+        Provider NPI: 12345
+        Billed Amount: $1,500.00
+        Allowed Amount: $1,200.00
+        Paid Amount: $900.00
+        """
+        result = extract_document_fields(text, document_type="EOB")
+
+        self.assertTrue(any("10-digit NPI" in err for err in result.validation_errors))
+
 
 if __name__ == "__main__":
     unittest.main()

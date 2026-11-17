@@ -24,6 +24,16 @@ _CLAIM_IDENTIFIER_PATTERN = re.compile(
     r"([A-Z0-9][A-Z0-9-]{1,}\d[A-Z0-9-]*)\b",
     re.IGNORECASE,
 )
+_REASON_CODE_PATTERNS = {
+    "CARC": re.compile(
+        r"\bCARC(?:\s+codes?)?\s*(?:is\s*)?(?:[:#]\s*)?(\d{1,3})\b",
+        re.IGNORECASE,
+    ),
+    "RARC": re.compile(
+        r"\bRARC(?:\s+codes?)?\s*(?:is\s*)?(?:[:#]\s*)?([A-Z]{1,2}\d{1,3})\b",
+        re.IGNORECASE,
+    ),
+}
 _SENTENCE_PATTERN = re.compile(r"(?<=[.!?])\s+")
 _WORD_PATTERN = re.compile(r"[a-z0-9]+")
 _SPELLING_SUGGESTIONS = {
@@ -599,6 +609,100 @@ def _financial_category_verified(
         return _present(_verified_financial_value(request, field_name))
 
 
+def _reason_code_source(
+    request: CommunicationQualityInput,
+    code_system: str,
+) -> tuple[set[str], dict[str, str], list[dict[str, Any]]]:
+    reason_codes = request.payment_validation_result.get("reason_codes", {})
+    record = reason_codes.get(code_system, {}) if isinstance(reason_codes, Mapping) else {}
+    codes = record.get("codes", []) if isinstance(record, Mapping) else []
+    source_codes = {
+        str(code).strip().upper()
+        for code in codes
+        if isinstance(code, (str, int)) and str(code).strip()
+    } if isinstance(codes, (list, tuple, set)) else set()
+
+    reference_data = request.validation_result.get("code_reference_status", {})
+    reference_record = (
+        reference_data.get(code_system, {})
+        if isinstance(reference_data, Mapping)
+        else {}
+    )
+    reference_codes = (
+        reference_record.get("codes", [])
+        if isinstance(reference_record, Mapping)
+        else []
+    )
+    reference_status = {
+        str(item.get("code", "")).strip().upper(): str(item.get("status", ""))
+        for item in reference_codes
+        if isinstance(item, Mapping) and item.get("code") is not None
+    } if isinstance(reference_codes, (list, tuple)) else {}
+
+    references = record.get("source_references", []) if isinstance(record, Mapping) else []
+    return (
+        source_codes,
+        reference_status,
+        [
+            dict(reference)
+            for reference in references
+            if isinstance(reference, Mapping)
+        ]
+        if isinstance(references, (list, tuple))
+        else [],
+    )
+
+
+def _communication_source_references(
+    request: CommunicationQualityInput,
+) -> list[dict[str, Any]]:
+    references: list[dict[str, Any]] = []
+    evidence_references = request.evidence_readiness_result.get(
+        "source_references",
+        [],
+    )
+    if isinstance(evidence_references, (list, tuple)):
+        references.extend(
+            dict(reference)
+            for reference in evidence_references
+            if isinstance(reference, Mapping)
+        )
+
+    comparisons = request.reconciliation_result.get("comparisons", {})
+    if isinstance(comparisons, Mapping):
+        for field_name, comparison in comparisons.items():
+            if not isinstance(comparison, Mapping):
+                continue
+            comparison_evidence = comparison.get("evidence", [])
+            if not isinstance(comparison_evidence, (list, tuple)):
+                continue
+            for evidence in comparison_evidence:
+                if isinstance(evidence, Mapping):
+                    references.append(
+                        {
+                            "source_agent": "PY-03",
+                            "field_name": str(field_name),
+                            **dict(evidence),
+                        }
+                    )
+
+    for code_system in ("CARC", "RARC"):
+        _, _, code_references = _reason_code_source(request, code_system)
+        references.extend(
+            {"source_agent": "PY-06", **reference}
+            for reference in code_references
+        )
+
+    unique: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for reference in references:
+        key = json.dumps(reference, sort_keys=True, default=str)
+        if key not in seen:
+            seen.add(key)
+            unique.append(reference)
+    return unique
+
+
 def _display_verified_value(value: Any) -> str:
         return str(value) if _present(value) else "[requires human review]"
 
@@ -1052,6 +1156,7 @@ def evaluate_communication_quality(
     effective_draft = draft or ""
     draft_folded = effective_draft.casefold()
     upstream_findings = _upstream_findings(request)
+    source_references = _communication_source_references(request)
     source_numbers, categorized_source_numbers = _source_numbers(
         {
             "dispute": request.dispute,
@@ -1075,6 +1180,37 @@ def evaluate_communication_quality(
         source_claim_identifiers.clear()
     unsupported_statements: list[dict[str, Any]] = []
     contradictions: list[dict[str, Any]] = []
+    for code_system, pattern in _REASON_CODE_PATTERNS.items():
+        source_codes, reference_status, code_references = _reason_code_source(
+            request,
+            code_system,
+        )
+        for match in pattern.finditer(effective_draft):
+            code = match.group(1).upper()
+            if code not in source_codes:
+                unsupported_statements.append(
+                    {
+                        "kind": "UNSUPPORTED_REASON_CODE",
+                        "code_system": code_system,
+                        "value": code,
+                        "explanation": (
+                            f"The {code_system} code is not present in the supplied workflow context."
+                        ),
+                        "source_references": code_references,
+                    }
+                )
+            elif reference_status.get(code) != "REFERENCE_MATCH":
+                unsupported_statements.append(
+                    {
+                        "kind": "UNVERIFIED_REASON_CODE",
+                        "code_system": code_system,
+                        "value": code,
+                        "explanation": (
+                            f"The {code_system} code has no matching configured reference verification."
+                        ),
+                        "source_references": code_references,
+                    }
+                )
     for match in claim_identifier_matches:
         value = match.group(1)
         normalized = re.sub(r"[^a-z0-9]", "", value.casefold())
@@ -1301,6 +1437,8 @@ def evaluate_communication_quality(
                 "billedamount": ("billed", "charge"),
                 "allowedamount": ("allowed", "eligible amount"),
                 "paidamount": ("paid", "payment", "remittance"),
+                "carccodes": ("carc",),
+                "rarccodes": ("rarc",),
             }.get(field_text, (field_name.replace("_", " "),))
             if not any(alias in draft_folded for alias in aliases):
                 continue
@@ -1748,6 +1886,7 @@ def evaluate_communication_quality(
         terminology_findings=terminology_findings,
         grammar_findings=grammar_findings,
         upstream_findings=upstream_findings,
+        source_references=source_references,
         suggested_improvements=list(dict.fromkeys(suggested_improvements)),
         suggested_corrections=suggested_corrections,
         template_used=request.communication_template if generated_draft else None,

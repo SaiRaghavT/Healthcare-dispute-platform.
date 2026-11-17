@@ -7,6 +7,7 @@ from pypdf import PdfReader
 
 
 SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt"}
+SUPPORTED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
 
@@ -24,6 +25,10 @@ class ExtractionResult:
 
 class DocumentExtractionError(Exception):
     failure_category = "INVALID_INPUT"
+
+    def __init__(self, message: str, *, scanned_document: bool = False):
+        super().__init__(message)
+        self.scanned_document = scanned_document
 
 
 def extract_document_text(
@@ -71,10 +76,21 @@ def extract_document_text(
         elif extension == ".docx":
             document = Document(BytesIO(content))
 
-            text = "\n".join(
+            parts = [
                 paragraph.text
                 for paragraph in document.paragraphs
-            )
+            ]
+            for table in document.tables:
+                for row in table.rows:
+                    row_cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+                    filtered_cells: list[str] = []
+                    for c in row_cells:
+                        if not filtered_cells or filtered_cells[-1] != c:
+                            filtered_cells.append(c)
+                    if filtered_cells:
+                        parts.append("\t".join(filtered_cells))
+
+            text = "\n".join(parts)
 
             page_count = None
 
@@ -100,7 +116,8 @@ def extract_document_text(
 
     if not text:
         raise DocumentExtractionError(
-            "No readable text found. The document may be scanned."
+            "No readable text found. The document may be scanned.",
+            scanned_document=extension == ".pdf",
         )
 
     return ExtractionResult(

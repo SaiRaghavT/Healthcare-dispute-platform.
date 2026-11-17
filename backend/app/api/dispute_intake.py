@@ -1,8 +1,10 @@
-﻿from typing import Any
-
+﻿import hashlib
+import json
 import logging
+import re
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from psycopg2 import Error as PsycopgError
 
@@ -27,6 +29,7 @@ router = APIRouter(
     tags=["PY-01 Dispute Intake"],
 )
 
+_SAFE_KEY = re.compile(r"^[A-Za-z0-9_\-:.]{1,256}$")
 dispute_intake_agent = DisputeIntakeAgent()
 logger = logging.getLogger(__name__)
 
@@ -36,11 +39,59 @@ async def register_dispute(
     request: Request,
     payload: dict[str, Any],
     actor: AuthenticatedActor = Depends(require_permission(Permission.DISPUTE_INTAKE)),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     """Register and persist a healthcare dispute through PY-01."""
 
     try:
-        payload = parse_json_with_decimals(await request.body())
+        body_bytes = await request.body()
+        payload = parse_json_with_decimals(body_bytes)
+
+        if idempotency_key is not None:
+            if not _SAFE_KEY.fullmatch(idempotency_key):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Idempotency-Key has an invalid format.",
+                )
+
+        canonical_body = json.dumps(
+            payload,
+            default=decimal_safe_json_value,
+            sort_keys=True,
+        ).encode("utf-8")
+        request_hash = hashlib.sha256(canonical_body).hexdigest()
+
+        if idempotency_key is not None:
+            existing_record = dispute_repository.find_dispute_by_idempotency_key(
+                idempotency_key=idempotency_key,
+                organization_id=str(actor.organization_id),
+            )
+            if existing_record:
+                if existing_record.get("request_hash") != request_hash:
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "message": "The idempotency key has already been used for a different request.",
+                        },
+                    )
+                return JSONResponse(
+                    status_code=201,
+                    content=decimal_safe_json_value({
+                        "success": True,
+                        "message": "Dispute registered successfully.",
+                        "data": {
+                            "dispute": existing_record["dispute"],
+                            "missing_fields": [],
+                            "validation_errors": [],
+                            "duplicate_check": {
+                                "status": "COMPLETED",
+                                "matching_records": 0,
+                                "review_required": False,
+                            },
+                        },
+                    }),
+                )
+
         # Validate before querying PostgreSQL so malformed dates/numbers are
         # client errors instead of misleading database availability failures.
         validation_errors = validate_intake(payload)
@@ -91,6 +142,8 @@ async def register_dispute(
         dispute_repository.save_dispute(
             result.dispute,
             organization_id=str(actor.organization_id),
+            idempotency_key=idempotency_key,
+            request_hash=request_hash,
         )
 
         return JSONResponse(
@@ -124,6 +177,14 @@ async def register_dispute(
             detail={
                 "message": "A duplicate dispute was detected.",
                 "duplicates": exc.matches,
+            },
+        )
+
+    except dispute_repository.IdempotencyConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": str(exc),
             },
         )
 

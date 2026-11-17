@@ -15,6 +15,10 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from psycopg2 import Error as PsycopgError
 
+from backend.app.core.llm import get_shared_llm_service
+from backend.app.modules.payer_preidr.services.reviewer_lifecycle_service import (
+    initialize_review_lifecycle,
+)
 from backend.app.modules.payer_preidr.agents.claim_reconciliation_agent import (
     claim_reconciliation_agent,
 )
@@ -97,6 +101,7 @@ class PreIDRWorkflowState(TypedDict, total=False):
     communication_template: str
     communication_quality_result: dict[str, Any]
     similar_dispute_result: dict[str, Any]
+    review_lifecycle: dict[str, Any]
     agent_status: dict[str, str]
     errors: list[dict[str, Any]]
     workflow_status: str
@@ -328,6 +333,7 @@ def _persistable_state(state: PreIDRWorkflowState, duration_ms: int) -> dict[str
         "communication_template",
         "communication_quality_result",
         "similar_dispute_result",
+        "review_lifecycle",
         "agent_status",
         "errors",
     )
@@ -587,6 +593,8 @@ async def run_py02(state: PreIDRWorkflowState) -> dict[str, Any]:
             )
         if state.get("document_id") is not None:
             result["document_id"] = state["document_id"]
+            if isinstance(result.get("ocr_result"), dict):
+                result["ocr_result"]["document_id"] = state["document_id"]
         if state.get("upload_sha256") is not None:
             result["upload_sha256"] = state["upload_sha256"]
         if state.get("duplicate_of"):
@@ -703,6 +711,9 @@ async def run_py02(state: PreIDRWorkflowState) -> dict[str, Any]:
                     "PY-02 returned a result for a different source document.",
                     "PERMANENT_PROCESSING",
                 )
+            result["document_id"] = document_id
+            if isinstance(result.get("ocr_result"), dict):
+                result["ocr_result"]["document_id"] = document_id
         except (asyncio.TimeoutError, DocumentWorkerError, DocumentExtractionError, ValueError) as exc:
             category, _ = _failure_category(exc)
             result = {
@@ -773,6 +784,22 @@ async def run_py02(state: PreIDRWorkflowState) -> dict[str, Any]:
 
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-02"] = "COMPLETED"
+
+    llm_service = get_shared_llm_service()
+    if llm_service.is_enabled and document_results:
+        try:
+            doc_text = ""
+            if isinstance(document_results[0].get("ocr_result"), Mapping):
+                doc_text = document_results[0]["ocr_result"].get("extracted_text", "")
+            narrative = await llm_service.analyze_document_narrative(
+                filename=state["filename"],
+                document_text=doc_text,
+                extracted_fields=document_results[0].get("extracted_fields", {}),
+            )
+            document_results[0]["narrative_analysis"] = narrative.model_dump(mode="python")
+        except Exception as exc:
+            logger.warning("Optional LLM narrative analysis skipped: %s", exc)
+
     return {
         "document_result": document_results[0],
         "document_results": document_results,
@@ -786,6 +813,7 @@ def run_py03(state: PreIDRWorkflowState) -> dict[str, Any]:
         result = claim_reconciliation_agent.run(
             dispute=state["dispute"],
             document_result=state["document_result"],
+            document_results=state.get("document_results"),
         )
         result = _validate_agent_output(
             "PY-03",
@@ -804,6 +832,28 @@ def run_py03(state: PreIDRWorkflowState) -> dict[str, Any]:
                 "summary": Mapping,
             },
         )
+        llm_service = get_shared_llm_service()
+        if llm_service.is_enabled and result.get("status") in (
+            "DISCREPANCIES_FOUND",
+            "DOCUMENT_REVIEW_REQUIRED",
+        ):
+            discrepancies = [
+                {"field": f, **c}
+                for f, c in result.get("comparisons", {}).items()
+                if isinstance(c, Mapping) and c.get("status") not in ("MATCH", "AVAILABLE")
+            ]
+            if discrepancies:
+                try:
+                    explanation = llm_service.explain_reconciliation_discrepancies_sync(
+                        dispute_data=state.get("dispute", {}),
+                        document_fields=state.get("document_result", {}).get(
+                            "extracted_fields", {}
+                        ),
+                        discrepancies=discrepancies,
+                    )
+                    result["discrepancy_explanation"] = explanation.model_dump(mode="python")
+                except Exception as exc:
+                    logger.warning("Optional LLM reconciliation explanation skipped: %s", exc)
     except Exception as exc:
         category, retryable = _failure_category(exc)
         return _failed(
@@ -821,9 +871,17 @@ def run_py03(state: PreIDRWorkflowState) -> dict[str, Any]:
 
 def run_py04(state: PreIDRWorkflowState) -> dict[str, Any]:
     try:
+        reconciled_document = state["reconciliation_result"].get(
+            "aggregated_document_result"
+        )
+        document_result = (
+            reconciled_document
+            if isinstance(reconciled_document, Mapping)
+            else state["document_result"]
+        )
         result = data_validation_agent.validate(
             dispute=state["dispute"],
-            document_result=state["document_result"],
+            document_result=document_result,
             reconciliation_result=state["reconciliation_result"],
         )
         result = _validate_agent_output(
@@ -861,10 +919,18 @@ def run_py04(state: PreIDRWorkflowState) -> dict[str, Any]:
 
 def run_py06(state: PreIDRWorkflowState) -> dict[str, Any]:
     try:
+        reconciled_document = state["reconciliation_result"].get(
+            "aggregated_document_result"
+        )
+        document_result = (
+            reconciled_document
+            if isinstance(reconciled_document, Mapping)
+            else state["document_result"]
+        )
         result = payment_validation_graph.invoke(
             {
                 "dispute": state["dispute"],
-                "document_result": state["document_result"],
+                "document_result": document_result,
                 "reconciliation_result": state["reconciliation_result"],
                 "validation_result": state["validation_result"],
             }
@@ -927,6 +993,18 @@ def run_py09(state: PreIDRWorkflowState) -> dict[str, Any]:
                 "missing_evidence": (list, tuple),
             },
         )
+        llm_service = get_shared_llm_service()
+        if llm_service.is_enabled:
+            try:
+                interp = llm_service.interpret_narrative_evidence_sync(
+                    dispute_data=state.get("dispute", {}),
+                    available_evidence=result.get("available_evidence", []),
+                    missing_evidence=result.get("missing_evidence", []),
+                    findings=result.get("findings", []),
+                )
+                result["narrative_interpretation"] = interp.model_dump(mode="python")
+            except Exception as exc:
+                logger.warning("Optional LLM evidence interpretation skipped: %s", exc)
     except Exception as exc:
         category, retryable = _failure_category(exc)
         return _failed(
@@ -978,6 +1056,23 @@ def run_py10(state: PreIDRWorkflowState) -> dict[str, Any]:
                 "missing_information": (list, tuple),
             },
         )
+        llm_service = get_shared_llm_service()
+        if llm_service.is_enabled and state.get("communication_draft"):
+            try:
+                comm_imp = llm_service.improve_communication_draft_sync(
+                    draft_text=state["communication_draft"],
+                    tone_findings=result.get("tone_findings", []),
+                    grammar_findings=result.get("grammar_findings", []),
+                    evidence_references=result.get("source_references", []),
+                )
+                if comm_imp.tone_improvements:
+                    current_improvements = list(result.get("suggested_improvements", []))
+                    result["suggested_improvements"] = list(
+                        dict.fromkeys(current_improvements + comm_imp.tone_improvements)
+                    )
+                result["suggested_draft_improvement"] = comm_imp.model_dump(mode="python")
+            except Exception as exc:
+                logger.warning("Optional LLM communication improvement skipped: %s", exc)
     except Exception as exc:
         category, retryable = _failure_category(exc)
         return _failed(
@@ -1023,6 +1118,19 @@ def run_py14(state: PreIDRWorkflowState) -> dict[str, Any]:
                 "matching_attributes": (list, tuple),
             },
         )
+        llm_service = get_shared_llm_service()
+        if llm_service.is_enabled and result.get("similar_disputes"):
+            try:
+                explanation = llm_service.explain_dispute_similarity_sync(
+                    current_dispute=state.get("dispute", {}),
+                    similar_matches=result.get("similar_disputes", []),
+                    matching_attributes=result.get("matching_attributes", []),
+                )
+                result["similarity_explanation"] = explanation.model_dump(mode="python")
+                if not result.get("historical_resolution_summary"):
+                    result["historical_resolution_summary"] = explanation.similarity_rationale
+            except Exception as exc:
+                logger.warning("Optional LLM similarity explanation skipped: %s", exc)
     except Exception as exc:
         category, retryable = _failure_category(exc)
         return _failed(
@@ -1060,10 +1168,17 @@ def finalize(state: PreIDRWorkflowState) -> dict[str, Any]:
     )
     completed_state = dict(state)
     completed_state["agent_status"] = statuses
+
+    lifecycle_dict = state.get("review_lifecycle")
+    if not lifecycle_dict and status in ("COMPLETED", "PARTIAL"):
+        lifecycle = initialize_review_lifecycle(completed_state)
+        lifecycle_dict = lifecycle.model_dump(mode="python")
+
     return {
         "agent_status": statuses,
         "workflow_status": status,
         "business_status": derive_business_status(completed_state),
+        **({"review_lifecycle": lifecycle_dict} if lifecycle_dict else {}),
     }
 
 

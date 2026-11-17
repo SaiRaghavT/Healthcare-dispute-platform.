@@ -3,6 +3,7 @@ from collections import Counter
 import unittest
 
 from backend.app.modules.payer_preidr.services.data_validation_service import (
+    load_code_reference_data,
     validate_dispute_package,
     STATUS_VALID,
     STATUS_INVALID,
@@ -588,6 +589,113 @@ class DataValidationServiceTests(unittest.TestCase):
                 for issue in result.issues
             )
         )
+
+    def test_carc_rarc_are_format_checked_without_invented_descriptions(self):
+        document_result = {
+            **self.document_result,
+            "extracted_fields": {
+                **self.document_result["extracted_fields"],
+                "carc_codes": ["45"],
+                "rarc_codes": ["N1"],
+            },
+        }
+
+        result = validate_dispute_package(
+            self.dispute,
+            document_result,
+            clock=date(2026, 11, 1),
+            code_reference_data={},
+        )
+
+        self.assertEqual(result.status, STATUS_VALID)
+        self.assertEqual(
+            result.code_reference_status["CARC"]["codes"],
+            [{"code": "45", "status": "NOT_CONFIGURED"}],
+        )
+        self.assertEqual(
+            result.code_reference_status["RARC"]["codes"],
+            [{"code": "N1", "status": "NOT_CONFIGURED"}],
+        )
+        self.assertFalse(
+            any("description" in issue.message.casefold() for issue in result.issues)
+        )
+
+    def test_configured_carc_rarc_references_are_checked_but_not_authoritative(self):
+        document_result = {
+            **self.document_result,
+            "extracted_fields": {
+                **self.document_result["extracted_fields"],
+                "carc_codes": ["45", "97"],
+                "rarc_codes": ["N1"],
+            },
+        }
+
+        result = validate_dispute_package(
+            self.dispute,
+            document_result,
+            clock=date(2026, 11, 1),
+            code_reference_data={
+                "CARC": frozenset({"45"}),
+                "RARC": frozenset({"N1"}),
+            },
+        )
+
+        self.assertEqual(result.status, STATUS_REVIEW_REQUIRED)
+        self.assertEqual(
+            result.code_reference_status["CARC"]["codes"],
+            [
+                {"code": "45", "status": "REFERENCE_MATCH"},
+                {"code": "97", "status": "NOT_IN_CONFIGURED_REFERENCE"},
+            ],
+        )
+        self.assertTrue(
+            any(
+                issue.rule_id == "format.document.carc.1"
+                and issue.severity == "WARNING"
+                for issue in result.issues
+            )
+        )
+
+    def test_carc_rarc_malformed_values_are_rejected(self):
+        document_result = {
+            **self.document_result,
+            "extracted_fields": {
+                **self.document_result["extracted_fields"],
+                "carc_codes": ["45A"],
+                "rarc_codes": ["!"],
+            },
+        }
+
+        result = validate_dispute_package(
+            self.dispute,
+            document_result,
+            clock=date(2026, 11, 1),
+            code_reference_data={},
+        )
+
+        self.assertEqual(result.status, STATUS_INVALID)
+        self.assertEqual(
+            result.code_reference_status["CARC"]["codes"][0]["status"],
+            "INVALID_FORMAT",
+        )
+        self.assertEqual(
+            result.code_reference_status["RARC"]["codes"][0]["status"],
+            "INVALID_FORMAT",
+        )
+
+    def test_code_reference_configuration_is_validated(self):
+        self.assertEqual(
+            load_code_reference_data('{"CARC":["45"],"RARC":["N1"]}'),
+            {"CARC": frozenset({"45"}), "RARC": frozenset({"N1"})},
+        )
+        for raw in (
+            "{not-json",
+            '{"CARC":"45"}',
+            '{"UNSUPPORTED":["45"]}',
+        ):
+            with self.subTest(raw=raw):
+                with self.assertRaises(ValueError):
+                    load_code_reference_data(raw)
 
     def test_rejects_non_mapping_dispute(self):
         with self.assertRaises(TypeError):

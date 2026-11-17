@@ -174,6 +174,20 @@ def build_intake_dispute(
     member = _clean_text(payload.get("member"))
     service_date = _clean_text(payload.get("serviceDate"))
 
+    raw_diag = payload.get("diagnosisCodes")
+    if raw_diag is None and isinstance(payload.get("claim"), Mapping):
+        raw_diag = payload["claim"].get("diagnosisCodes")
+
+    diagnosis_codes: list[str] = []
+    if isinstance(raw_diag, (list, tuple, set)):
+        for code in raw_diag:
+            if isinstance(code, str) and code.strip():
+                code_clean = code.strip()
+                if code_clean not in diagnosis_codes:
+                    diagnosis_codes.append(code_clean)
+    elif isinstance(raw_diag, str) and raw_diag.strip():
+        diagnosis_codes.append(raw_diag.strip())
+
     return {
         "id": dispute_id,
         "claimId": claim_id,
@@ -205,7 +219,7 @@ def build_intake_dispute(
             "paidAmount": amounts["paidAmount"],
             "adjustments": amounts["adjustments"],
             "memberResponsibility": amounts["memberResponsibility"],
-            "diagnosisCodes": [],
+            "diagnosisCodes": diagnosis_codes,
         },
         "auditHistory": [
             {

@@ -1,27 +1,48 @@
-from typing import TypedDict, Optional, Any
+from pathlib import Path
+from typing import Any, Optional, TypedDict
 
 from langgraph.graph import StateGraph, START, END
 
-from backend.app.modules.payer_preidr.services.document_extraction_service import (
-    extract_document_text,
-)
+from backend.app.modules.payer_preidr.schemas.document_ocr import OCRResult
 from backend.app.modules.payer_preidr.services.document_classification_service import (
     classify_document,
 )
 from backend.app.modules.payer_preidr.services.document_field_extraction_service import (
     extract_document_fields,
 )
+from backend.app.modules.payer_preidr.services.document_extraction_service import (
+    MAX_FILE_SIZE,
+    SUPPORTED_IMAGE_EXTENSIONS,
+    DocumentExtractionError,
+    extract_document_text,
+)
+from backend.app.modules.payer_preidr.services.mock_ocr_adapter import (
+    MockOCRFixtureNotFound,
+    mock_ocr_adapter,
+)
+from backend.app.modules.payer_preidr.services.real_ocr_adapter import (
+    ModularOCRAdapter,
+    RealOCREngineUnavailableError,
+)
+
+ocr_adapter = ModularOCRAdapter(mock_fallback_adapter=mock_ocr_adapter)
 
 
 class DocumentIntelligenceState(TypedDict, total=False):
     filename: str
     content: bytes
+    document_id: str
 
     extracted_text: str
     file_type: str
     page_count: Optional[int]
     page_texts: list[str] | None
     character_count: int
+    ocr_result: dict[str, Any] | None
+    extraction_provider: str
+    extraction_mode: str
+    extraction_status: str
+    source_references: list[dict[str, Any]]
 
     document_type: str
     classification_confidence: float
@@ -49,27 +70,117 @@ class DocumentIntelligenceState(TypedDict, total=False):
     error: str
 
 
+def _mock_ocr_extraction_state(
+    filename: str,
+    extension: str,
+    document_id: str,
+    ocr_result: OCRResult,
+) -> dict[str, Any]:
+    return {
+        "filename": filename,
+        "document_id": document_id,
+        "file_type": extension.lstrip("."),
+        "extracted_text": ocr_result.extracted_text,
+        "page_count": ocr_result.page_count,
+        "page_texts": ocr_result.page_texts,
+        "character_count": len(ocr_result.extracted_text),
+        "ocr_result": ocr_result.model_dump(mode="json"),
+        "extraction_provider": ocr_result.extraction_provider,
+        "extraction_mode": ocr_result.extraction_mode,
+        "extraction_status": ocr_result.extraction_status,
+        "status": "TEXT_EXTRACTED",
+    }
+
+
 def extract_document_node(state: DocumentIntelligenceState):
     """Extract readable text and metadata from the uploaded document."""
 
-    result = extract_document_text(
-        filename=state["filename"],
-        content=state["content"],
-    )
+    filename = state["filename"]
+    content = state["content"]
+    extension = Path(filename).suffix.lower()
+    document_id = state.get("document_id", filename)
+    if len(content) > MAX_FILE_SIZE:
+        raise DocumentExtractionError("Document exceeds the 10 MB size limit.")
+
+    if extension in SUPPORTED_IMAGE_EXTENSIONS:
+        try:
+            ocr_result = ocr_adapter.extract(
+                filename,
+                content,
+                document_id=document_id,
+            )
+        except (MockOCRFixtureNotFound, RealOCREngineUnavailableError) as exc:
+            raise DocumentExtractionError(str(exc)) from None
+        return _mock_ocr_extraction_state(
+            filename,
+            extension,
+            document_id,
+            ocr_result,
+        )
+
+    try:
+        result = extract_document_text(filename=filename, content=content)
+    except DocumentExtractionError as exc:
+        if not exc.scanned_document:
+            raise
+        try:
+            ocr_result = ocr_adapter.extract(
+                filename,
+                content,
+                document_id=document_id,
+            )
+        except (MockOCRFixtureNotFound, RealOCREngineUnavailableError):
+            raise exc
+        return _mock_ocr_extraction_state(
+            filename,
+            extension,
+            document_id,
+            ocr_result,
+        )
 
     return {
         "filename": result.filename,
+        "document_id": document_id,
         "extracted_text": result.extracted_text,
         "file_type": result.file_type,
         "page_count": result.page_count,
         "page_texts": list(result.page_texts) if result.page_texts is not None else None,
         "character_count": result.character_count,
+        "ocr_result": None,
+        "extraction_provider": "PY02_NATIVE",
+        "extraction_mode": "DIGITAL_TEXT",
+        "extraction_status": "EXTRACTED",
         "status": "TEXT_EXTRACTED",
     }
 
 
 def classify_document_node(state: DocumentIntelligenceState):
     """Identify the document category using ML model with keyword fallback."""
+
+    ocr_result = state.get("ocr_result")
+    if isinstance(ocr_result, dict):
+        result = OCRResult.model_validate(ocr_result)
+        confidence = (
+            0.0 if result.extraction_status == "UNREADABLE" else 1.0
+        )
+        return {
+            "document_type": result.document_type,
+            "classification_confidence": confidence,
+            "matched_keywords": [],
+            "classification_method": "MOCK_OCR",
+            "class_probabilities": (
+                {result.document_type: confidence}
+                if confidence
+                else {}
+            ),
+            "classification_review_required": confidence < 0.55,
+            "review_reasons": (
+                ["Mock OCR fixture is unreadable; manual review is required."]
+                if confidence == 0.0
+                else []
+            ),
+            "status": "NEEDS_REVIEW" if confidence == 0.0 else "CLASSIFIED",
+        }
 
     result = classify_document(state["extracted_text"])
 
@@ -87,6 +198,10 @@ def classify_document_node(state: DocumentIntelligenceState):
 
 def extract_fields_node(state: DocumentIntelligenceState):
     """Extract claim-related fields using contextual NLP with regex fallback."""
+
+    ocr_result_data = state.get("ocr_result")
+    if isinstance(ocr_result_data, dict):
+        return _extract_mock_ocr_fields(OCRResult.model_validate(ocr_result_data))
 
     result = extract_document_fields(
         state["extracted_text"],
@@ -124,7 +239,146 @@ def extract_fields_node(state: DocumentIntelligenceState):
         "conflicts": list(result.conflicts),
         "extraction_method": result.method,
         "field_extraction_review_required": result.review_required,
+        "source_references": [
+            {
+                "document_id": state.get("document_id", state["filename"]),
+                "field_name": field_name,
+                "page_number": candidate.get("location", {}).get("page", 1),
+                "source_snippet": candidate.get("source_snippet", ""),
+                "value": candidate.get("raw_value"),
+                "source_type": "DIGITAL_TEXT",
+            }
+            for field_name, candidates in result.field_candidates.items()
+            for candidate in candidates
+            if isinstance(candidate, dict)
+        ],
         "status": result.status,
+    }
+
+
+def _extract_mock_ocr_fields(
+    result: OCRResult,
+) -> dict[str, Any]:
+    extracted_fields = {
+        "claim_id": result.claim_id,
+        "member_id": result.member_id,
+        "provider_id": None,
+        "provider_name": result.provider_name,
+        "service_date": (
+            result.service_date.isoformat() if result.service_date else None
+        ),
+        "billed_amount": result.billed_amount,
+        "allowed_amount": result.allowed_amount,
+        "paid_amount": result.paid_amount,
+        "adjustment_amount": result.adjustment_amount,
+        "diagnosis_codes": result.diagnosis_codes,
+        "procedure_codes": result.procedure_codes,
+        "carc_codes": result.carc_codes,
+        "rarc_codes": result.rarc_codes,
+        "code_descriptions": [
+            item.model_dump(mode="json") for item in result.code_descriptions
+        ],
+    }
+    field_candidates: dict[str, list[dict[str, Any]]] = {}
+    field_evidence: dict[str, str] = {}
+    source_references = [
+        item.model_dump(mode="json") for item in result.source_references
+    ]
+    for reference in source_references:
+        field_name = reference["field_name"]
+        candidate = {
+            "raw_value": reference.get("value"),
+            "source_snippet": reference["source_snippet"],
+            "location": {"page": reference["page_number"]},
+        }
+        field_candidates.setdefault(field_name, []).append(candidate)
+        field_evidence.setdefault(field_name, reference["source_snippet"])
+
+    field_conflicts = [
+        {
+            "field_name": conflict.field_name,
+            "candidate_values": [
+                candidate.value for candidate in conflict.candidates
+            ],
+            "candidates": [
+                {
+                    "raw_value": candidate.value,
+                    "source_snippet": candidate.source_snippet,
+                    "location": {"page": candidate.page_number},
+                }
+                for candidate in conflict.candidates
+            ],
+        }
+        for conflict in result.conflicting_fields
+    ]
+    conflict_names = {
+        conflict.field_name for conflict in result.conflicting_fields
+    }
+    for field_name in conflict_names:
+        field_candidates[field_name] = next(
+            item["candidates"]
+            for item in field_conflicts
+            if item["field_name"] == field_name
+        )
+
+    reasons = [
+        f"Required field {field_name.replace('_', ' ')} was not extracted."
+        for field_name in result.missing_fields
+    ]
+    reasons.extend(
+        f"Conflicting values were found for {field_name.replace('_', ' ')}."
+        for field_name in conflict_names
+    )
+    low_confidence_fields = [
+        field_name
+        for field_name, confidence in result.field_confidence.items()
+        if confidence < 0.60 and field_name not in result.missing_fields
+    ]
+    reasons.extend(
+        f"Low-confidence OCR value requires review: {field_name.replace('_', ' ')}."
+        for field_name in low_confidence_fields
+    )
+    if result.extraction_status == "UNREADABLE":
+        reasons.append("Mock OCR fixture is unreadable; no fields were extracted.")
+
+    confidence_values = [
+        value
+        for field_name, value in result.field_confidence.items()
+        if field_name not in result.missing_fields
+    ]
+    overall_quality = (
+        sum(confidence_values) / len(confidence_values)
+        if confidence_values
+        else 0.0
+    )
+    review_required = bool(reasons) or result.extraction_status != "SUCCESS"
+    return {
+        "extracted_fields": extracted_fields,
+        "field_confidences": result.field_confidence,
+        "overall_quality": overall_quality,
+        "field_evidence": field_evidence,
+        "field_candidates": field_candidates,
+        "field_conflicts": field_conflicts,
+        "normalized_values": {
+            field_name: value
+            for field_name, value in extracted_fields.items()
+            if value is not None
+        },
+        "validation_errors": [],
+        "review_reasons": reasons,
+        "recommended_actions": (
+            ["Manually verify the missing, conflicting, or low-confidence fields."]
+            if review_required
+            else []
+        ),
+        "conflicts": [
+            f"Conflicting values for {field_name}."
+            for field_name in sorted(conflict_names)
+        ],
+        "extraction_method": "MOCK_OCR",
+        "field_extraction_review_required": review_required,
+        "source_references": source_references,
+        "status": "NEEDS_MANUAL_REVIEW" if review_required else "FIELDS_EXTRACTED",
     }
 
 

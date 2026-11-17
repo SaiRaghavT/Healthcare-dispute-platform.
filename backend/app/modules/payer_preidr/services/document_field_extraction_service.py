@@ -379,9 +379,19 @@ def extract_document_fields(
     if provider_id:
         field_evidence["provider_id"] = provider_ev or provider_id
         is_npi_valid = bool(re.match(r"^\d{10}$", provider_id))
-        field_confidences["provider_id"] = 0.98 if is_npi_valid else 0.40
-        normalized_values["provider_id"] = provider_id
-        if not is_npi_valid:
+        is_explicit_npi = bool(
+            provider_ev and re.search(r"\b(?:npi|national\s*provider\s*identifier)\b", provider_ev, re.IGNORECASE)
+        )
+        is_npi_required = bool(
+            document_type and "provider_id" in DOCUMENT_REQUIRED_FIELDS.get(document_type, ())
+        )
+
+        if is_npi_valid:
+            field_confidences["provider_id"] = 0.98
+            normalized_values["provider_id"] = provider_id
+        elif is_explicit_npi or is_npi_required:
+            field_confidences["provider_id"] = 0.40
+            normalized_values["provider_id"] = provider_id
             validation_errors.append(
                 f"Provider ID '{provider_id}' is not a valid 10-digit NPI."
             )
@@ -391,6 +401,10 @@ def extract_document_fields(
             recommended_actions.append(
                 "Verify National Provider Identifier (NPI) in provider registry."
             )
+        else:
+            # Internal or non-NPI provider identifier on an EOB / document where NPI is optional
+            field_confidences["provider_id"] = 0.85
+            normalized_values["provider_id"] = provider_id
     else:
         field_confidences["provider_id"] = 0.0
 
@@ -595,7 +609,7 @@ def extract_document_fields(
     for code in raw_dx_matches:
         code_upper = code.upper()
         # ICD-10 valid structure: single letter followed by 2 digits, then optional decimal
-        if re.match(r"^[A-TV-Z]\d{2}(?:\.[A-Z0-9]{1,4})?$", code_upper):
+        if re.match(r"^[A-Z]\d{2}(?:\.[A-Z0-9]{1,4})?$", code_upper):
             diagnosis_codes_set.add(code_upper)
 
     diagnosis_codes = tuple(sorted(diagnosis_codes_set))

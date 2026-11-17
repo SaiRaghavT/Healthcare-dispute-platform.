@@ -2,6 +2,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from decimal import Decimal
+import json
+import os
 import re
 from typing import Any, Optional
 
@@ -48,6 +50,7 @@ class ValidationPackageResult:
     recommended_actions: tuple[str, ...]
     rule_results: tuple[str, ...]
     rule_details: tuple[dict[str, str], ...]
+    code_reference_status: dict[str, Any]
 
 
 @dataclass
@@ -141,6 +144,38 @@ def _parse_iso_date(value: Any) -> Optional[date]:
         except ValueError:
             continue
     return None
+
+
+def load_code_reference_data(
+    raw_references: str | None = None,
+) -> dict[str, frozenset[str]]:
+    """Load optional controlled code lists; no official descriptions are inferred."""
+    raw = raw_references
+    if raw is None:
+        raw = os.getenv("PREIDR_CODE_REFERENCE_JSON", "{}")
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("PREIDR_CODE_REFERENCE_JSON must be valid JSON.") from exc
+    if not isinstance(parsed, Mapping):
+        raise ValueError(
+            "PREIDR_CODE_REFERENCE_JSON must map CARC/RARC to code lists."
+        )
+    references: dict[str, frozenset[str]] = {}
+    for code_system, codes in parsed.items():
+        normalized_system = str(code_system).strip().upper()
+        if normalized_system not in {"CARC", "RARC"} or not isinstance(codes, list):
+            raise ValueError(
+                "PREIDR_CODE_REFERENCE_JSON must map CARC/RARC to code lists."
+            )
+        if any(not isinstance(code, str) or not code.strip() for code in codes):
+            raise ValueError(
+                "PREIDR_CODE_REFERENCE_JSON code lists must contain non-empty strings."
+            )
+        references[normalized_system] = frozenset(
+            code.strip().upper() for code in codes
+        )
+    return references
 
 
 def validate_completeness(
@@ -243,6 +278,8 @@ def validate_formats(
     dispute: Mapping[str, Any],
     document_result: Optional[Mapping[str, Any]] = None,
     rule_counters: RuleCounters | None = None,
+    code_reference_data: Mapping[str, frozenset[str]] | None = None,
+    code_reference_status: dict[str, Any] | None = None,
 ) -> list[ValidationIssue]:
     """Validate format and data types for identifiers, dates, amounts, and codes."""
     issues: list[ValidationIssue] = []
@@ -364,6 +401,127 @@ def validate_formats(
                     )
                 else:
                     _record_rule(rule_counters, "PASSED", rule_id)
+
+            references = code_reference_data or {}
+            for code_system, field_name in (
+                ("CARC", "carc_codes"),
+                ("RARC", "rarc_codes"),
+            ):
+                codes = extracted.get(field_name)
+                base_rule_id = f"format.document.{field_name}.entries"
+                if codes is None:
+                    _record_rule(rule_counters, "SKIPPED", base_rule_id)
+                    if code_reference_status is not None:
+                        code_reference_status[code_system] = {
+                            "status": "NO_CODES_SUPPLIED",
+                            "verification": (
+                                "CONFIGURED_REFERENCE"
+                                if code_system in references
+                                else "NOT_CONFIGURED"
+                            ),
+                            "codes": [],
+                        }
+                    continue
+                if not isinstance(codes, (list, tuple, set)):
+                    _record_rule(rule_counters, "FAILED", base_rule_id)
+                    issues.append(
+                        ValidationIssue(
+                            category=CATEGORY_FORMAT,
+                            rule_id=base_rule_id,
+                            field=f"document.{field_name}",
+                            severity=SEVERITY_ERROR,
+                            message=f"Document {code_system} codes must be a list of text values.",
+                            document_value=codes,
+                            recommended_action=f"Verify {code_system} values in the source document.",
+                        )
+                    )
+                    if code_reference_status is not None:
+                        code_reference_status[code_system] = {
+                            "status": "INVALID_CONTAINER",
+                            "verification": (
+                                "CONFIGURED_REFERENCE"
+                                if code_system in references
+                                else "NOT_CONFIGURED"
+                            ),
+                            "codes": [],
+                        }
+                    continue
+
+                code_statuses: list[dict[str, str]] = []
+                for index, code in enumerate(codes):
+                    rule_id = f"format.document.{code_system.lower()}.{index}"
+                    normalized = code.strip().upper() if isinstance(code, str) else ""
+                    format_valid = bool(
+                        normalized
+                        and (
+                            re.fullmatch(r"\d{1,3}", normalized)
+                            if code_system == "CARC"
+                            else re.fullmatch(r"[A-Z0-9]{2,5}", normalized)
+                        )
+                    )
+                    if not format_valid:
+                        _record_rule(rule_counters, "FAILED", rule_id)
+                        issues.append(
+                            ValidationIssue(
+                                category=CATEGORY_FORMAT,
+                                rule_id=rule_id,
+                                field=f"document.{field_name}",
+                                severity=SEVERITY_ERROR,
+                                message=f"Document {code_system} code has an unsupported structure.",
+                                document_value=code,
+                                recommended_action=f"Verify the {code_system} value in its source document.",
+                            )
+                        )
+                        code_statuses.append(
+                            {"code": str(code), "status": "INVALID_FORMAT"}
+                        )
+                    elif code_system not in references:
+                        _record_rule(rule_counters, "SKIPPED", rule_id)
+                        code_statuses.append(
+                            {"code": normalized, "status": "NOT_CONFIGURED"}
+                        )
+                    elif normalized not in references[code_system]:
+                        _record_rule(rule_counters, "WARNING", rule_id)
+                        issues.append(
+                            ValidationIssue(
+                                category=CATEGORY_FORMAT,
+                                rule_id=rule_id,
+                                field=f"document.{field_name}",
+                                severity=SEVERITY_WARNING,
+                                message=(
+                                    f"Document {code_system} code is not present in the configured reference set."
+                                ),
+                                document_value=normalized,
+                                recommended_action=(
+                                    f"Confirm the {code_system} value against an approved payer reference source."
+                                ),
+                            )
+                        )
+                        code_statuses.append(
+                            {
+                                "code": normalized,
+                                "status": "NOT_IN_CONFIGURED_REFERENCE",
+                            }
+                        )
+                    else:
+                        _record_rule(rule_counters, "PASSED", rule_id)
+                        code_statuses.append(
+                            {"code": normalized, "status": "REFERENCE_MATCH"}
+                        )
+                if code_reference_status is not None:
+                    code_reference_status[code_system] = {
+                        "status": (
+                            "CHECKED"
+                            if code_system in references
+                            else "FORMAT_ONLY"
+                        ),
+                        "verification": (
+                            "CONFIGURED_REFERENCE"
+                            if code_system in references
+                            else "NOT_CONFIGURED"
+                        ),
+                        "codes": code_statuses,
+                    }
 
             document_date = extracted.get("service_date")
             date_rule_id = "format.document.date.service_date"
@@ -1129,6 +1287,7 @@ def validate_dispute_package(
     document_result: Optional[Mapping[str, Any]] = None,
     reconciliation_result: Optional[Mapping[str, Any]] = None,
     clock: Optional[date] = None,
+    code_reference_data: Mapping[str, frozenset[str]] | None = None,
 ) -> ValidationPackageResult:
     """
     Execute full data validation across the dispute package.
@@ -1139,6 +1298,12 @@ def validate_dispute_package(
 
     all_issues: list[ValidationIssue] = []
     rule_counters = RuleCounters()
+    references = (
+        load_code_reference_data()
+        if code_reference_data is None
+        else code_reference_data
+    )
+    code_reference_status: dict[str, Any] = {}
 
     # Run the 4 pillars of validation
     all_issues.extend(
@@ -1150,7 +1315,13 @@ def validate_dispute_package(
         )
     )
     all_issues.extend(
-        validate_formats(dispute, document_result, rule_counters)
+        validate_formats(
+            dispute,
+            document_result,
+            rule_counters,
+            references,
+            code_reference_status,
+        )
     )
     all_issues.extend(
         validate_consistency(
@@ -1254,4 +1425,5 @@ def validate_dispute_package(
         recommended_actions=tuple(recommended_actions_set),
         rule_results=tuple(rule_counters.outcomes),
         rule_details=tuple(rule_counters.details),
+        code_reference_status=code_reference_status,
     )

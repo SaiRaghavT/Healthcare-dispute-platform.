@@ -12,12 +12,23 @@ from backend.app.modules.payer_preidr.services.document_classification_service i
     DOCUMENT_KEYWORDS,
 )
 
+DEMO_EVIDENCE_RULES = {
+    "professional": ["EOB"],
+    "institutional": ["EOB", "CLAIM_FORM"],
+    "*": ["EOB"],
+}
+
 
 def load_evidence_rules(raw_rules: str | None = None) -> dict[str, list[str]]:
-    """Load optional per-claim-type document requirements; no policy is assumed."""
+    """Load configured requirements or clearly synthetic demonstration defaults."""
     raw = raw_rules
     if raw is None:
-        raw = os.getenv("PREIDR_EVIDENCE_RULES_JSON", "{}")
+        raw = os.getenv("PREIDR_EVIDENCE_RULES_JSON")
+        if raw is None:
+            return {
+                claim_type: list(document_types)
+                for claim_type, document_types in DEMO_EVIDENCE_RULES.items()
+            }
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -35,6 +46,15 @@ def load_evidence_rules(raw_rules: str | None = None) -> dict[str, list[str]]:
         key.strip().casefold(): list(dict.fromkeys(item.strip().upper() for item in value))
         for key, value in parsed.items()
     }
+
+
+def evidence_rule_source(
+    rules: Mapping[str, list[str]],
+    source: str | None = None,
+) -> str:
+    if source in {"CONFIGURED", "SYNTHETIC_DEMO", "NOT_CONFIGURED"}:
+        return source
+    return "CONFIGURED" if rules else "NOT_CONFIGURED"
 
 
 def _is_present(value: Any) -> bool:
@@ -693,6 +713,10 @@ def _evaluate_document_collection(
         claim_type,
         normalized_rules.get("*", []),
     )
+    rule_source = evidence_rule_source(
+        request.evidence_rules,
+        request.evidence_rule_source,
+    )
     missing_evidence = [
         item
         for item in required_documents
@@ -703,6 +727,16 @@ def _evaluate_document_collection(
             {
                 "code": "EVIDENCE_RULES_NOT_CONFIGURED",
                 "message": "Required evidence completeness was not assessed because no rule applies to this claim type.",
+            }
+        )
+    elif rule_source == "SYNTHETIC_DEMO":
+        findings.append(
+            {
+                "code": "SYNTHETIC_DEMO_EVIDENCE_RULES",
+                "message": (
+                    "Readiness uses illustrative demonstration requirements; "
+                    "they are not payer policy or regulatory criteria."
+                ),
             }
         )
     if missing_evidence:
@@ -764,6 +798,7 @@ def _evaluate_document_collection(
 
     return EvidenceReadinessResult(
         readiness_status=readiness_status,
+        evidence_rule_source=rule_source,
         evidence_score=None,
         available_evidence=available_evidence,
         missing_evidence=missing_evidence,
@@ -953,6 +988,10 @@ def evaluate_evidence_readiness(
         claim_type,
         normalized_rules.get("*", []),
     )
+    rule_source = evidence_rule_source(
+        request.evidence_rules,
+        request.evidence_rule_source,
+    )
     known_document_types = {
         str(document_type).strip().upper()
     } if _is_present(document_type) else set()
@@ -1049,6 +1088,16 @@ def evaluate_evidence_readiness(
                 "message": "Required evidence completeness was not assessed because no rule applies to this claim type.",
             }
         )
+    elif rule_source == "SYNTHETIC_DEMO":
+        findings.append(
+            {
+                "code": "SYNTHETIC_DEMO_EVIDENCE_RULES",
+                "message": (
+                    "Readiness uses illustrative demonstration requirements; "
+                    "they are not payer policy or regulatory criteria."
+                ),
+            }
+        )
     if missing_evidence:
         findings.extend(
             {
@@ -1137,6 +1186,7 @@ def evaluate_evidence_readiness(
 
     return EvidenceReadinessResult(
         readiness_status=readiness_status,
+        evidence_rule_source=rule_source,
         evidence_score=None,
         available_evidence=available_evidence,
         missing_evidence=missing_evidence,

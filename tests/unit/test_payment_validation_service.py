@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from backend.app.modules.payer_preidr.services.payment_validation_service import (
     COMPARISON_TOLERANCE,
+    load_payment_validation_config,
     validate_payment,
 )
 
@@ -595,6 +596,117 @@ class PaymentValidationServiceTests(unittest.TestCase):
                 for issue in result["issues"]
             )
         )
+
+    def test_comparison_tolerance_is_configurable_without_float_rounding(self):
+        self.dispute["billedAmount"] = "500.01"
+        self.document["extracted_fields"]["billed_amount"] = "500.00"
+
+        result = validate_payment(
+            self.dispute,
+            self.document,
+            self.reconciliation,
+            self.validation,
+            config={"comparison_tolerance": "0.02"},
+        )
+
+        self.assertEqual(result["comparisons"]["billed_amount"]["status"], "MATCH")
+        self.assertEqual(result["comparisons"]["billed_amount"]["tolerance"], "0.02")
+
+    def test_configured_payer_policy_resolves_paid_greater_than_allowed(self):
+        self.dispute["paidAmount"] = "450.00"
+        self.document["extracted_fields"]["paid_amount"] = "450.00"
+        self.reconciliation["comparisons"]["paid_amount"]["status"] = "MATCH"
+
+        review_result = self.validate()
+        self.assertEqual(review_result["status"], "REVIEW_REQUIRED")
+        self.assertFalse(
+            review_result["policy_dependent_checks"]["paid_amount_vs_allowed"][
+                "policy_defined"
+            ]
+        )
+
+        prohibited_result = validate_payment(
+            self.dispute,
+            self.document,
+            self.reconciliation,
+            self.validation,
+            config={"paid_must_not_exceed_allowed": True},
+        )
+        self.assertEqual(prohibited_result["status"], "FAILED")
+        self.assertEqual(
+            prohibited_result["policy_dependent_checks"]["paid_amount_vs_allowed"][
+                "status"
+            ],
+            "FAILED",
+        )
+
+        allowed_result = validate_payment(
+            self.dispute,
+            self.document,
+            self.reconciliation,
+            self.validation,
+            config={"paid_must_not_exceed_allowed": False},
+        )
+        self.assertEqual(allowed_result["status"], "PASSED")
+        self.assertEqual(
+            allowed_result["policy_dependent_checks"]["paid_amount_vs_allowed"][
+                "status"
+            ],
+            "PASSED",
+        )
+
+    def test_document_adjustment_amount_is_compared_only_when_both_exist(self):
+        self.document["extracted_fields"]["adjustment_amount"] = "20.00"
+
+        matching = self.validate()
+        self.assertEqual(matching["adjustment_comparison"]["status"], "MATCH")
+
+        self.document["extracted_fields"]["adjustment_amount"] = "25.00"
+        mismatching = self.validate()
+        self.assertEqual(mismatching["adjustment_comparison"]["status"], "MISMATCH")
+        self.assertEqual(mismatching["adjustment_comparison"]["difference"], "5.00")
+        self.assertIn(
+            "CROSS_SOURCE_ADJUSTMENTS_MATCH",
+            {rule["rule_id"] for rule in mismatching["rules_evaluated"]},
+        )
+
+    def test_carc_rarc_values_and_provenance_are_preserved_without_interpretation(self):
+        self.document["extracted_fields"].update(
+            {"carc_codes": ["45"], "rarc_codes": ["N1"]}
+        )
+        self.document["source_references"] = [
+            {"field_name": "carc_codes", "document_id": "doc-1", "page_number": 2},
+            {"field_name": "rarc_codes", "document_id": "doc-1", "page_number": 2},
+        ]
+
+        result = self.validate()
+
+        self.assertEqual(result["reason_codes"]["CARC"]["codes"], ["45"])
+        self.assertEqual(result["reason_codes"]["RARC"]["codes"], ["N1"])
+        self.assertEqual(
+            result["reason_codes"]["CARC"]["source_references"][0]["page_number"],
+            2,
+        )
+        self.assertEqual(
+            result["reason_codes"]["CARC"]["interpretation"],
+            "NOT_PERFORMED",
+        )
+
+    def test_payment_rule_configuration_is_validated(self):
+        self.assertEqual(
+            load_payment_validation_config('{"comparison_tolerance":"0.02"}')[
+                "comparison_tolerance"
+            ],
+            Decimal("0.02"),
+        )
+        for raw in (
+            "{not-json",
+            '{"comparison_tolerance":"-0.01"}',
+            '{"unexpected":true}',
+        ):
+            with self.subTest(raw=raw):
+                with self.assertRaises(ValueError):
+                    load_payment_validation_config(raw)
 
 
 if __name__ == "__main__":

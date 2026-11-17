@@ -3,6 +3,9 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import Decimal
+import json
+import math
+import os
 from typing import Any
 from uuid import UUID
 
@@ -89,6 +92,68 @@ _FEATURE_FIELD_NAMES = {
     "diagnosis_codes": {"diagnosiscodes", "diagnosis_codes"},
     "procedure_codes": {"procedurecodes", "procedure_codes"},
 }
+_SUPPORTED_FEATURES = frozenset(_FEATURE_WEIGHTS)
+
+
+def load_similarity_config(
+    raw_config: str | None = None,
+) -> dict[str, Any]:
+    raw = raw_config
+    if raw is None:
+        raw = os.getenv("PY14_SIMILARITY_CONFIG_JSON")
+    if raw is None:
+        return {
+            "minimum_score": _MIN_SIMILARITY_SCORE,
+            "feature_weights": dict(_FEATURE_WEIGHTS),
+            "source": "DEFAULT",
+        }
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("PY14_SIMILARITY_CONFIG_JSON must be valid JSON.") from exc
+    if not isinstance(parsed, Mapping) or set(parsed) - {
+        "minimum_score",
+        "feature_weights",
+    }:
+        raise ValueError("Similarity configuration contains unsupported fields.")
+    minimum_score = parsed.get("minimum_score", _MIN_SIMILARITY_SCORE)
+    if (
+        isinstance(minimum_score, bool)
+        or not isinstance(minimum_score, (int, float))
+        or not math.isfinite(minimum_score)
+        or not 0 <= minimum_score <= 1
+    ):
+        raise ValueError("Similarity minimum_score must be between zero and one.")
+    raw_weights = parsed.get("feature_weights", {})
+    if not isinstance(raw_weights, Mapping) or set(raw_weights) - _SUPPORTED_FEATURES:
+        raise ValueError("Similarity feature_weights contains unsupported features.")
+    weights = dict(_FEATURE_WEIGHTS)
+    for feature, weight in raw_weights.items():
+        if (
+            isinstance(weight, bool)
+            or not isinstance(weight, (int, float))
+            or not math.isfinite(weight)
+            or weight < 0
+        ):
+            raise ValueError("Similarity feature weights must be finite and non-negative.")
+        weights[feature] = float(weight)
+    if not any(weight > 0 for weight in weights.values()):
+        raise ValueError("At least one similarity feature weight must be positive.")
+    return {
+        "minimum_score": float(minimum_score),
+        "feature_weights": weights,
+        "source": "CONFIGURED",
+    }
+
+
+def _active_similarity_config(
+    supplied: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    if supplied is None:
+        return load_similarity_config()
+    if set(supplied) - {"minimum_score", "feature_weights"}:
+        raise ValueError("Similarity configuration contains unsupported fields.")
+    return load_similarity_config(json.dumps(dict(supplied)))
 
 
 def _normalize_reason(value: str) -> str:
@@ -426,6 +491,7 @@ def _communication_context(result: Mapping[str, Any]) -> dict[str, Any]:
 def _analysis_context(
     request: SimilarDisputeInput,
     unreliable_features: set[str],
+    similarity_config: Mapping[str, Any],
 ) -> dict[str, Any]:
     return {
         "reconciliation_status": _string_value(
@@ -456,6 +522,11 @@ def _analysis_context(
         ),
         "historical_agent_findings_available": False,
         "historical_resolution_outcome_available": False,
+        "similarity_configuration": {
+            "source": similarity_config["source"],
+            "minimum_score": similarity_config["minimum_score"],
+            "feature_weights": dict(similarity_config["feature_weights"]),
+        },
     }
 
 
@@ -576,6 +647,7 @@ def find_similar_disputes(
         else SimilarDisputeInput.model_validate(payload)
     )
     current = request.dispute
+    similarity_config = _active_similarity_config(request.similarity_config)
     warnings: list[str] = []
     candidates = _unique_candidates(current, request.historical_disputes, warnings)
     if "claim" in current and not isinstance(current.get("claim"), Mapping):
@@ -593,7 +665,11 @@ def find_similar_disputes(
         f"Current dispute {feature} was excluded from similarity because an upstream result marked it unreliable."
         for feature in sorted(unreliable_features)
     )
-    analysis_context = _analysis_context(request, unreliable_features)
+    analysis_context = _analysis_context(
+        request,
+        unreliable_features,
+        similarity_config,
+    )
     if not candidates:
         return SimilarDisputeResult(
             status="INSUFFICIENT_DATA",
@@ -632,6 +708,11 @@ def find_similar_disputes(
         )
         if reason_score > 0:
             feature_scores["reason_text"] = reason_score
+        feature_scores = {
+            feature: score
+            for feature, score in feature_scores.items()
+            if similarity_config["feature_weights"].get(feature, 0) > 0
+        }
         if not feature_scores:
             continue
         structured_features = set(feature_scores) - {"reason_text"}
@@ -649,15 +730,18 @@ def find_similar_disputes(
             continue
         if not structured_features and reason_score <= 0:
             continue
-        total_weight = sum(_FEATURE_WEIGHTS[name] for name in feature_scores)
+        total_weight = sum(
+            similarity_config["feature_weights"][name]
+            for name in feature_scores
+        )
         score = sum(
-            value * _FEATURE_WEIGHTS[name]
+            value * similarity_config["feature_weights"][name]
             for name, value in feature_scores.items()
         ) / total_weight
         if feature_scores.get("adjustments") == 0:
             score *= 0.5
         score = min(1.0, max(0.0, score))
-        if score < _MIN_SIMILARITY_SCORE:
+        if score < similarity_config["minimum_score"]:
             continue
         matching = [
             {"attribute": attribute, "similarity": round(value, 4)}

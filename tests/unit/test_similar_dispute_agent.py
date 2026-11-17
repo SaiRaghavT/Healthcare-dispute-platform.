@@ -9,6 +9,7 @@ from backend.app.modules.payer_preidr.agents.similar_dispute_agent import (
 from backend.app.modules.payer_preidr.schemas.agent_results import SimilarDisputeInput
 from backend.app.modules.payer_preidr.services.similar_dispute_service import (
     find_similar_disputes,
+    load_similarity_config,
 )
 
 
@@ -498,6 +499,45 @@ class SimilarDisputeAgentTests(unittest.TestCase):
                     ORGANIZATION_ID,
                 )
         find_history.assert_not_called()
+
+    def test_similarity_configuration_is_explicit_and_explainable(self):
+        payload = _current(
+            historical_disputes=[_candidate()],
+            similarity_config={
+                "minimum_score": 0.99,
+                "feature_weights": {"provider": 0.0},
+            },
+        )
+
+        result = find_similar_disputes(payload)
+
+        self.assertEqual(result.status, "INSUFFICIENT_DATA")
+        self.assertEqual(
+            result.analysis_context["similarity_configuration"]["source"],
+            "CONFIGURED",
+        )
+        self.assertEqual(
+            result.analysis_context["similarity_configuration"]["minimum_score"],
+            0.99,
+        )
+        self.assertEqual(
+            result.analysis_context["similarity_configuration"]["feature_weights"][
+                "provider"
+            ],
+            0.0,
+        )
+
+    def test_similarity_configuration_rejects_invalid_weights_and_thresholds(self):
+        for raw in (
+            "{not-json",
+            '{"minimum_score":1.1}',
+            '{"feature_weights":{"provider":-1}}',
+            '{"feature_weights":{"unknown_feature":1}}',
+            '{"feature_weights":{"provider":0,"claim_type":0,"service_date":0,"place_of_service":0,"billed_amount":0,"allowed_amount":0,"paid_amount":0,"adjustments":0,"diagnosis_codes":0,"procedure_codes":0,"reason_text":0}}',
+        ):
+            with self.subTest(raw=raw):
+                with self.assertRaises(ValueError):
+                    load_similarity_config(raw)
 
 
 if __name__ == "__main__":

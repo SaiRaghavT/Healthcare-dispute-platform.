@@ -2,7 +2,11 @@ from io import BytesIO
 from pathlib import Path
 import zipfile
 
-from .document_extraction_service import MAX_FILE_SIZE, SUPPORTED_EXTENSIONS
+from .document_extraction_service import (
+    MAX_FILE_SIZE,
+    SUPPORTED_EXTENSIONS,
+    SUPPORTED_IMAGE_EXTENSIONS,
+)
 
 MAX_WORKFLOW_DOCUMENTS = 10
 MAX_TOTAL_UPLOAD_SIZE = MAX_FILE_SIZE
@@ -23,9 +27,13 @@ def validate_uploaded_document(filename: str, content: bytes) -> str:
         raise DocumentUploadError("Uploaded document content is empty.")
 
     extension = Path(filename).suffix.lower()
-    if extension not in SUPPORTED_EXTENSIONS:
+    if extension not in SUPPORTED_EXTENSIONS | SUPPORTED_IMAGE_EXTENSIONS:
         raise DocumentUploadError("Unsupported file type.")
     if extension == ".pdf" and not content.lstrip().startswith(b"%PDF-"):
+        raise DocumentUploadError("Uploaded document content is invalid.")
+    if extension in {".jpg", ".jpeg"} and not content.startswith(b"\xff\xd8\xff"):
+        raise DocumentUploadError("Uploaded document content is invalid.")
+    if extension == ".png" and not content.startswith(b"\x89PNG\r\n\x1a\n"):
         raise DocumentUploadError("Uploaded document content is invalid.")
     if extension == ".docx":
         try:

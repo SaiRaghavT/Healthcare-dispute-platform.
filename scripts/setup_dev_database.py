@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Bootstrap script for isolated development database (healthcare_dispute_dev_db).
+
+MANDATORY SAFEGUARDS:
+1. Validates SELECT current_database() == 'healthcare_dispute_dev_db' before ANY write.
+2. Refuses to write to 'healthcare_dispute_db' or any production-named database.
+3. Applies official migrations in sequence.
+4. Seeds synthetic tenant organizations and test memberships for local development only.
+"""
+
+import argparse
+import os
+from pathlib import Path
+import sys
+from uuid import UUID
+
+import psycopg2
+from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
+from psycopg2.extras import register_uuid
+from dotenv import load_dotenv
+
+register_uuid()
+
+# Ensure project root is on PYTHONPATH
+ROOT_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT_DIR))
+
+ENV_FILE = ROOT_DIR / ".env"
+load_dotenv(ENV_FILE)
+
+TARGET_DEV_DB = "healthcare_dispute_dev_db"
+FORBIDDEN_DATABASES = {"healthcare_dispute_db", "healthcare_dispute_prod_db", "postgres"}
+
+MIGRATIONS = [
+    ROOT_DIR / "backend" / "migrations" / "001_create_dispute_tables.sql",
+    ROOT_DIR / "backend" / "migrations" / "002_create_workflow_executions.sql",
+    ROOT_DIR / "backend" / "migrations" / "003_add_workflow_observability.sql",
+    ROOT_DIR / "backend" / "migrations" / "004_add_authentication_and_tenants.sql",
+]
+
+DEV_ISSUER = os.getenv("OIDC_ISSUER", "http://127.0.0.1:8081")
+
+TENANT_A_ID = UUID("11111111-1111-1111-1111-111111111111")
+TENANT_B_ID = UUID("22222222-2222-2222-2222-222222222222")
+
+SYNTHETIC_MEMBERSHIPS = [
+    # Tenant A (Primary Dev Organization)
+    ("admin@dev-payer.example", TENANT_A_ID, "PAYER_ADMINISTRATOR"),
+    ("analyst@dev-payer.example", TENANT_A_ID, "DISPUTE_ANALYST"),
+    ("reviewer@dev-payer.example", TENANT_A_ID, "REVIEWER"),
+    ("auditor@dev-payer.example", TENANT_A_ID, "READ_ONLY_AUDITOR"),
+    # Tenant B (Cross-Tenant Isolation Testing)
+    ("admin@tenant-b.example", TENANT_B_ID, "PAYER_ADMINISTRATOR"),
+]
+
+
+def _get_postgres_config():
+    return {
+        "host": os.getenv("DB_HOST", "localhost"),
+        "port": int(os.getenv("DB_PORT", "5432")),
+        "user": os.getenv("DB_USER", "postgres"),
+        "password": os.getenv("DB_PASSWORD", ""),
+    }
+
+
+def ensure_database_exists():
+    """Ensure healthcare_dispute_dev_db exists using maintenance db connection."""
+    cfg = _get_postgres_config()
+    print(f"[*] Checking database existence on {cfg['host']}:{cfg['port']}...")
+    conn = psycopg2.connect(dbname="postgres", **cfg)
+    conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (TARGET_DEV_DB,))
+            exists = cur.fetchone() is not None
+            if not exists:
+                print(f"[+] Creating isolated development database: {TARGET_DEV_DB}")
+                cur.execute(f'CREATE DATABASE "{TARGET_DEV_DB}"')
+            else:
+                print(f"[*] Development database '{TARGET_DEV_DB}' already exists.")
+    finally:
+        conn.close()
+
+
+def verify_active_database(cur):
+    """MANDATORY SAFEGUARD: Assert that the connected database is strictly TARGET_DEV_DB."""
+    cur.execute("SELECT current_database()")
+    current_db = cur.fetchone()[0]
+    if current_db != TARGET_DEV_DB:
+        raise RuntimeError(
+            f"CRITICAL SAFETY VIOLATION ABORT: Active database is '{current_db}', "
+            f"expected '{TARGET_DEV_DB}'. Refusing any write operation!"
+        )
+    if current_db in FORBIDDEN_DATABASES:
+        raise RuntimeError(
+            f"CRITICAL SAFETY VIOLATION ABORT: Attempted to write to protected database '{current_db}'!"
+        )
+    return current_db
+
+
+def apply_migrations(conn):
+    """Apply existing migrations 001 - 004 to healthcare_dispute_dev_db only."""
+    with conn.cursor() as cur:
+        verify_active_database(cur)
+        cur.execute("SELECT to_regclass('organizations'), to_regclass('organization_memberships')")
+        orgs, mems = cur.fetchone()
+        if orgs is not None and mems is not None:
+            print(f"[*] Migrations already applied to {TARGET_DEV_DB}.")
+            return
+
+        print(f"[*] Applying migrations to {TARGET_DEV_DB}...")
+        for migration_path in MIGRATIONS:
+            if not migration_path.exists():
+                raise FileNotFoundError(f"Migration file not found: {migration_path}")
+            print(f"    - Applying {migration_path.name}")
+            sql = migration_path.read_text(encoding="utf-8")
+            cur.execute(sql)
+    conn.commit()
+    print("[+] Migrations successfully applied.")
+
+
+def seed_synthetic_dev_data(conn, issuer: str):
+    """Seed synthetic organizations and test identities."""
+    print(f"[*] Seeding synthetic organizations and memberships for issuer '{issuer}'...")
+    with conn.cursor() as cur:
+        verify_active_database(cur)
+
+        # 1. Seed Tenant Organizations
+        cur.execute(
+            """
+            INSERT INTO organizations (id, name, active)
+            VALUES (%s, %s, TRUE), (%s, %s, TRUE)
+            ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, active = TRUE
+            """,
+            (
+                str(TENANT_A_ID),
+                "Synthetic Dev Health Plan Alpha",
+                str(TENANT_B_ID),
+                "Synthetic Dev Health Plan Beta",
+            ),
+        )
+
+        # 2. Seed Memberships
+        for subject, tenant_id, role in SYNTHETIC_MEMBERSHIPS:
+            cur.execute(
+                """
+                INSERT INTO organization_memberships (issuer, subject, organization_id, role, active)
+                VALUES (%s, %s, %s, %s, TRUE)
+                ON CONFLICT (issuer, subject, organization_id)
+                DO UPDATE SET role = EXCLUDED.role, active = TRUE, updated_at = CURRENT_TIMESTAMP
+                """,
+                (issuer, subject, str(tenant_id), role),
+            )
+            print(f"    - Seeded: {subject} -> {role} (Tenant: {tenant_id})")
+
+    conn.commit()
+    print("[+] Synthetic development organizations and memberships successfully seeded.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Bootstrap isolated development database.")
+    parser.add_argument(
+        "--target-db",
+        default=TARGET_DEV_DB,
+        help="Target database name (must be healthcare_dispute_dev_db)",
+    )
+    parser.add_argument(
+        "--issuer",
+        default=DEV_ISSUER,
+        help="OIDC issuer URL (default: http://127.0.0.1:8081)",
+    )
+    args = parser.parse_args()
+
+    if args.target_db != TARGET_DEV_DB:
+        print(f"ERROR: Target database must be '{TARGET_DEV_DB}' for safety reasons.")
+        sys.exit(1)
+
+    print("=" * 70)
+    print("  SAFE LOCAL DEV DATABASE SETUP: healthcare_dispute_dev_db")
+    print("=" * 70)
+
+    # 1. Create database if not exists
+    ensure_database_exists()
+
+    # 2. Connect directly to healthcare_dispute_dev_db
+    cfg = _get_postgres_config()
+    print(f"[*] Connecting to {TARGET_DEV_DB}...")
+    conn = psycopg2.connect(dbname=TARGET_DEV_DB, **cfg)
+    try:
+        # 3. Apply migrations with safety checks
+        apply_migrations(conn)
+
+        # 4. Seed synthetic test data with safety checks
+        seed_synthetic_dev_data(conn, args.issuer)
+
+        print("\n[SUCCESS] Development database is fully configured and ready for local testing.")
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    main()

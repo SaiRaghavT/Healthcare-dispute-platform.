@@ -303,6 +303,88 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             "REVIEW_REQUIRED",
         )
 
+    def test_multi_document_reconciliation_survives_checkpoint_round_trip(self):
+        documents = [
+            {
+                "document_id": "doc-eob",
+                "filename": "eob.pdf",
+                "status": "FIELDS_EXTRACTED",
+                "review_required": False,
+                "extracted_fields": {
+                    "claim_id": "CLM-1",
+                    "billed_amount": "100.00",
+                },
+                "field_candidates": {
+                    "claim_id": [
+                        {
+                            "raw_value": "CLM-1",
+                            "page_number": 1,
+                            "source_snippet": "Claim ID CLM-1",
+                        }
+                    ]
+                },
+            },
+            {
+                "document_id": "doc-era",
+                "filename": "era.pdf",
+                "status": "FIELDS_EXTRACTED",
+                "review_required": False,
+                "extracted_fields": {
+                    "claim_id": "CLM-1",
+                    "billed_amount": "100.00",
+                },
+            },
+        ]
+        reconciliation = workflow.claim_reconciliation_agent.run(
+            {
+                "id": "PD-SYNTHETIC",
+                "claimId": "CLM-1",
+                "billedAmount": "100.00",
+            },
+            documents[0],
+            document_results=documents,
+        )
+        state = {
+            "document_result": documents[0],
+            "document_results": documents,
+            "reconciliation_result": reconciliation,
+            "agent_status": {"PY-03": "COMPLETED"},
+        }
+        checkpoint = workflow._persistable_state(state, 1)
+
+        with (
+            patch.object(
+                workflow.workflow_repository,
+                "encrypt_workflow_value",
+                side_effect=lambda value: value,
+            ),
+            patch.object(
+                workflow.workflow_repository,
+                "decrypt_workflow_value",
+                side_effect=lambda value: value,
+            ),
+        ):
+            restored = workflow.workflow_repository._open_json(
+                workflow.workflow_repository._seal_json(checkpoint)
+            )
+
+        self.assertEqual(
+            [document["document_id"] for document in restored["document_results"]],
+            ["doc-eob", "doc-era"],
+        )
+        self.assertEqual(
+            restored["reconciliation_result"]["comparisons"]["claim_id"][
+                "reconciliation_status"
+            ],
+            "MATCH",
+        )
+        self.assertEqual(
+            restored["reconciliation_result"]["comparisons"]["claim_id"][
+                "evidence"
+            ][0]["document_id"],
+            "doc-eob",
+        )
+
     def test_graph_resumes_after_completed_intake(self):
         order = []
         with (
@@ -843,6 +925,88 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                     failure = result["errors"][-1]
                     self.assertEqual(failure["failure_category"], category)
                     self.assertEqual(failure["retryable"], retryable)
+
+    def test_py03_collection_is_passed_to_py04_and_py06_as_aggregated_evidence(self):
+        second_document = {
+            **self.document,
+            "document_id": "doc-second",
+            "filename": "era.txt",
+        }
+        documents = [
+            {**self.document, "document_id": "doc-first"},
+            second_document,
+        ]
+        aggregated_document = {
+            "status": "FIELDS_EXTRACTED",
+            "review_required": False,
+            "extracted_fields": {
+                "claim_id": "CLM-WORKFLOW-1",
+                "paid_amount": "100.00",
+            },
+            "source_references": [
+                {"document_id": "doc-first", "page_number": 1},
+                {"document_id": "doc-second", "page_number": 2},
+            ],
+        }
+        reconciliation = {
+            **self.reconciliation,
+            "aggregated_document_result": aggregated_document,
+        }
+        state = {
+            "workflow_id": "workflow-test-id",
+            "organization_id": "00000000-0000-0000-0000-000000000001",
+            "dispute": self.dispute,
+            "document_result": documents[0],
+            "document_results": documents,
+            "reconciliation_result": reconciliation,
+            "validation_result": self.validation,
+            "agent_status": {agent: "PENDING" for agent in workflow._AGENTS},
+            "errors": [],
+        }
+        with patch.object(
+            workflow.claim_reconciliation_agent,
+            "run",
+            return_value=reconciliation,
+        ) as reconcile:
+            py03_result = workflow.run_py03(state)
+
+        self.assertEqual(py03_result["agent_status"]["PY-03"], "COMPLETED")
+        self.assertEqual(
+            reconcile.call_args.kwargs["document_results"],
+            documents,
+        )
+
+        with patch.object(
+            workflow.data_validation_agent,
+            "validate",
+            return_value=self.validation,
+        ) as validate:
+            py04_result = workflow.run_py04(
+                {**state, **py03_result}
+            )
+        self.assertEqual(py04_result["agent_status"]["PY-04"], "COMPLETED")
+        self.assertEqual(
+            validate.call_args.kwargs["document_result"],
+            aggregated_document,
+        )
+
+        with patch.object(
+            workflow.payment_validation_graph,
+            "invoke",
+            return_value={"payment_validation_result": self.payment_validation},
+        ) as validate_payment:
+            py06_result = workflow.run_py06(
+                {
+                    **state,
+                    **py03_result,
+                    "validation_result": self.validation,
+                }
+            )
+        self.assertEqual(py06_result["agent_status"]["PY-06"], "COMPLETED")
+        self.assertEqual(
+            validate_payment.call_args.args[0]["document_result"],
+            aggregated_document,
+        )
 
     def test_py10_receives_template_and_py09_collection_findings(self):
         state = {

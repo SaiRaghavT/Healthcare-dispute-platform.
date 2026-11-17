@@ -240,6 +240,38 @@ class DisputeIntakeAgentTests(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "each existing dispute"):
             self.agent.register(self.payload, [None])
 
+    def test_preserves_diagnosis_codes_from_payload(self):
+        payload = {
+            **self.payload,
+            "diagnosisCodes": ["J06.9", "U07.1", "  E11.9  ", "J06.9"],
+        }
+        result = self.agent.register(payload, [])
+
+        self.assertIsNotNone(result.dispute)
+        self.assertEqual(
+            result.dispute["claim"]["diagnosisCodes"],
+            ["J06.9", "U07.1", "E11.9"],
+        )
+
+    def test_preserves_diagnosis_codes_from_nested_claim(self):
+        payload = {
+            **self.payload,
+            "claim": {"diagnosisCodes": ["U09.9", "I10"]},
+        }
+        result = self.agent.register(payload, [])
+
+        self.assertIsNotNone(result.dispute)
+        self.assertEqual(
+            result.dispute["claim"]["diagnosisCodes"],
+            ["U09.9", "I10"],
+        )
+
+    def test_handles_empty_or_missing_diagnosis_codes(self):
+        result = self.agent.register(self.payload, [])
+
+        self.assertIsNotNone(result.dispute)
+        self.assertEqual(result.dispute["claim"]["diagnosisCodes"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

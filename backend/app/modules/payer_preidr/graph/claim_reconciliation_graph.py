@@ -10,6 +10,7 @@ from backend.app.modules.payer_preidr.services.claim_reconciliation_service impo
 class ClaimReconciliationState(TypedDict, total=False):
     dispute: dict[str, Any]
     document_result: dict[str, Any]
+    document_results: list[dict[str, Any]]
     reconciliation_result: dict[str, Any]
     error: str
 
@@ -42,6 +43,7 @@ def reconcile_claim_node(
     result = reconcile_claim(
         dispute=state["dispute"],
         document_result=state["document_result"],
+        document_results=state.get("document_results"),
     )
 
     return {"reconciliation_result": result}

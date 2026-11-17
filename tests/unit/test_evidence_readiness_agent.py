@@ -1,4 +1,6 @@
+import os
 import unittest
+from unittest.mock import patch
 
 from pydantic import ValidationError
 
@@ -248,6 +250,24 @@ class EvidenceReadinessAgentTests(unittest.TestCase):
         self.assertEqual(
             result.findings[0]["code"],
             "EVIDENCE_RULES_NOT_CONFIGURED",
+        )
+        self.assertEqual(result.evidence_rule_source, "NOT_CONFIGURED")
+
+    def test_graph_uses_labeled_demo_rules_only_when_no_configuration_exists(self):
+        payload = _payload()
+        payload.pop("evidence_rules")
+        with patch.dict(os.environ, {}, clear=True):
+            rules = load_evidence_rules()
+            result = EvidenceReadinessAgent().assess(payload)
+
+        self.assertEqual(rules["professional"], ["EOB"])
+        self.assertEqual(result["evidence_rule_source"], "SYNTHETIC_DEMO")
+        self.assertEqual(result["readiness_status"], "READY")
+        self.assertTrue(
+            any(
+                finding["code"] == "SYNTHETIC_DEMO_EVIDENCE_RULES"
+                for finding in result["findings"]
+            )
         )
 
     def test_unconfigured_rules_with_upstream_conflict_require_review(self):

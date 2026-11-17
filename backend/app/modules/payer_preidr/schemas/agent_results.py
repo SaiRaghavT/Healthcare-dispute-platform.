@@ -15,6 +15,9 @@ class EvidenceReadinessInput(AgentInput):
     validation_result: dict[str, Any]
     payment_validation_result: dict[str, Any]
     evidence_rules: dict[str, list[str]] = Field(default_factory=dict)
+    evidence_rule_source: Literal[
+        "CONFIGURED", "SYNTHETIC_DEMO", "NOT_CONFIGURED"
+    ] | None = None
 
 
 class EvidenceReadinessResult(BaseModel):
@@ -24,6 +27,9 @@ class EvidenceReadinessResult(BaseModel):
     readiness_status: Literal[
         "READY", "INCOMPLETE", "REVIEW_REQUIRED", "NOT_ASSESSED"
     ]
+    evidence_rule_source: Literal[
+        "CONFIGURED", "SYNTHETIC_DEMO", "NOT_CONFIGURED"
+    ] = "NOT_CONFIGURED"
     evidence_score: float | None = None
     available_evidence: list[dict[str, Any]] = Field(default_factory=list)
     missing_evidence: list[str] = Field(default_factory=list)
@@ -74,6 +80,7 @@ class CommunicationQualityResult(BaseModel):
     terminology_findings: list[dict[str, Any]] = Field(default_factory=list)
     grammar_findings: list[dict[str, Any]] = Field(default_factory=list)
     upstream_findings: list[dict[str, Any]] = Field(default_factory=list)
+    source_references: list[dict[str, Any]] = Field(default_factory=list)
     suggested_improvements: list[str] = Field(default_factory=list)
     suggested_corrections: list[dict[str, Any]] = Field(default_factory=list)
     template_used: str | None = None
@@ -92,6 +99,7 @@ class SimilarDisputeInput(AgentInput):
     communication_quality_result: dict[str, Any] = Field(default_factory=dict)
     historical_disputes: list[Any] = Field(default_factory=list)
     result_limit: int = Field(default=10, ge=1, le=100)
+    similarity_config: dict[str, Any] | None = None
 
 
 class SimilarDisputeResult(BaseModel):

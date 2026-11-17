@@ -385,3 +385,101 @@ def test_procedure_codes_are_not_compared_when_claim_contract_omits_them(
         result["non_comparable_fields"]["procedure_codes"]["document_value"]
         == ["99213"]
     )
+
+
+def test_multiple_documents_reconcile_shared_values_and_keep_provenance(
+    dispute,
+    document_result,
+):
+    first = {
+        **document_result,
+        "document_id": "doc-1",
+        "filename": "eob.pdf",
+    }
+    second = {
+        **document_result,
+        "document_id": "doc-2",
+        "filename": "era.pdf",
+        "extracted_fields": dict(document_result["extracted_fields"]),
+    }
+
+    result = reconcile_claim(
+        dispute,
+        first,
+        document_results=[first, second],
+    )
+
+    assert result["status"] == "RECONCILED"
+    assert result["comparisons"]["paid_amount"]["status"] == "MATCH"
+    assert result["comparisons"]["paid_amount"]["source_documents"] == [
+        "eob.pdf",
+        "era.pdf",
+    ]
+    assert result["aggregated_document_result"]["extracted_fields"]["paid_amount"] == "900"
+    assert [item["document_id"] for item in result["document_results"]] == [
+        "doc-1",
+        "doc-2",
+    ]
+
+
+def test_conflicting_values_across_documents_remain_unconfirmed(
+    dispute,
+    document_result,
+):
+    first = {
+        **document_result,
+        "document_id": "doc-1",
+        "filename": "eob.pdf",
+    }
+    second = {
+        **document_result,
+        "document_id": "doc-2",
+        "filename": "era.pdf",
+        "extracted_fields": {
+            **document_result["extracted_fields"],
+            "paid_amount": "850.00",
+        },
+    }
+
+    result = reconcile_claim(
+        dispute,
+        first,
+        document_results=[first, second],
+    )
+
+    comparison = result["comparisons"]["paid_amount"]
+    assert result["status"] == "DOCUMENT_REVIEW_REQUIRED"
+    assert comparison["reconciliation_status"] == "CONFLICTING_DOCUMENT_VALUES"
+    assert comparison["document_value"] is None
+    assert comparison["document_candidates"] == ["900", "850.00"]
+    assert {
+        evidence["document_id"] for evidence in comparison["evidence"]
+    } == {"doc-1", "doc-2"}
+    assert result["aggregated_document_result"]["extracted_fields"]["paid_amount"] is None
+
+
+def test_low_confidence_document_value_is_not_treated_as_confirmed(
+    dispute,
+    document_result,
+):
+    first = {
+        **document_result,
+        "document_id": "doc-1",
+        "field_confidences": {"claim_id": 0.38},
+    }
+    second = {
+        **document_result,
+        "document_id": "doc-2",
+        "extracted_fields": dict(document_result["extracted_fields"]),
+    }
+
+    result = reconcile_claim(
+        dispute,
+        first,
+        document_results=[first, second],
+    )
+
+    assert result["status"] == "DOCUMENT_REVIEW_REQUIRED"
+    assert result["review_required"] is True
+    assert result["low_confidence_fields"] == ["claim_id"]
+    assert result["aggregated_document_result"]["extracted_fields"]["claim_id"] is None

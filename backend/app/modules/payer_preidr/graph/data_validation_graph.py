@@ -68,6 +68,7 @@ def validate_package_node(state: DataValidationState) -> dict[str, Any]:
         "summary": result.summary,
         "rule_results": list(result.rule_results),
         "rule_details": list(result.rule_details),
+        "code_reference_status": result.code_reference_status,
         "issues": issues,
         "issues_by_category": result.issues_by_category,
         "missing_fields": list(dict.fromkeys(

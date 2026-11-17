@@ -34,12 +34,18 @@ class DisputeIntakeAPITests(unittest.TestCase):
         self.save_patch = patch(
             "backend.app.api.dispute_intake.dispute_repository.save_dispute",
         )
+        self.idemp_patch = patch(
+            "backend.app.api.dispute_intake.dispute_repository.find_dispute_by_idempotency_key",
+            return_value=None,
+        )
 
         self.mock_lookup = self.lookup_patch.start()
         self.mock_save = self.save_patch.start()
+        self.mock_find_idemp = self.idemp_patch.start()
 
         self.addCleanup(self.lookup_patch.stop)
         self.addCleanup(self.save_patch.stop)
+        self.addCleanup(self.idemp_patch.stop)
 
     def test_api_processes_complete_dispute_intake(self):
         response = self.client.post(
@@ -318,6 +324,109 @@ class DisputeIntakeAPITests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 503)
         self.mock_save.assert_not_called()
+
+    def test_idempotent_submission_returns_existing_dispute_without_duplicate_registration(self):
+        existing_dispute = {
+            "id": "PD-ORIGINAL-01",
+            "claimId": self.valid_payload["claimId"],
+            "provider": self.valid_payload["provider"],
+            "member": self.valid_payload["member"],
+            "serviceDate": self.valid_payload["serviceDate"],
+            "currentStage": "Pre-IDR Review",
+            "status": "Pending",
+        }
+        # Compute matching hash
+        import hashlib
+        from backend.app.modules.payer_preidr.services.financial_amount_service import decimal_safe_json_value
+        canonical = json.dumps(self.valid_payload, default=decimal_safe_json_value, sort_keys=True).encode("utf-8")
+        matching_hash = hashlib.sha256(canonical).hexdigest()
+
+        self.mock_find_idemp.return_value = {
+            "dispute": existing_dispute,
+            "request_hash": matching_hash,
+        }
+
+        response = self.client.post(
+            "/api/payer-preidr/disputes/intake",
+            json=self.valid_payload,
+            headers={"Idempotency-Key": "idemp-test-key-1"},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["data"]["dispute"]["id"], "PD-ORIGINAL-01")
+        self.mock_save.assert_not_called()
+        self.mock_find_idemp.assert_called_once_with(
+            idempotency_key="idemp-test-key-1",
+            organization_id="00000000-0000-0000-0000-000000000001",
+        )
+
+    def test_idempotency_key_reuse_with_differing_body_is_rejected(self):
+        self.mock_find_idemp.return_value = {
+            "dispute": {"id": "PD-ORIGINAL-01"},
+            "request_hash": "different-body-hash",
+        }
+
+        response = self.client.post(
+            "/api/payer-preidr/disputes/intake",
+            json=self.valid_payload,
+            headers={"Idempotency-Key": "idemp-reused-key"},
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("The idempotency key has already been used for a different request", str(response.json()["detail"]))
+        self.mock_save.assert_not_called()
+
+    def test_invalid_idempotency_key_format_is_rejected(self):
+        response = self.client.post(
+            "/api/payer-preidr/disputes/intake",
+            json=self.valid_payload,
+            headers={"Idempotency-Key": "invalid key with spaces and <brackets>"},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Idempotency-Key has an invalid format", str(response.json()["detail"]))
+        self.mock_save.assert_not_called()
+
+    def test_repository_idempotency_conflict_returns_409(self):
+        from backend.app.modules.payer_preidr.repositories.dispute_repository import IdempotencyConflict
+        self.mock_save.side_effect = IdempotencyConflict("The idempotency key has already been used for a different request.")
+
+        response = self.client.post(
+            "/api/payer-preidr/disputes/intake",
+            json=self.valid_payload,
+            headers={"Idempotency-Key": "concurrent-race-key"},
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("The idempotency key has already been used", str(response.json()["detail"]))
+
+    def test_idempotency_key_is_tenant_isolated(self):
+        from uuid import UUID
+        from backend.app.core.authorization import AuthenticatedActor, Role, get_current_actor
+        tenant_b_actor = AuthenticatedActor(
+            issuer="https://test-identity.example",
+            subject="tenant-b-user",
+            organization_id=UUID("00000000-0000-0000-0000-000000000002"),
+            role=Role.DISPUTE_ANALYST,
+        )
+        app.dependency_overrides[get_current_actor] = lambda: tenant_b_actor
+        try:
+            response = self.client.post(
+                "/api/payer-preidr/disputes/intake",
+                json=self.valid_payload,
+                headers={"Idempotency-Key": "tenant-shared-key"},
+            )
+            self.assertEqual(response.status_code, 201)
+            self.mock_find_idemp.assert_called_with(
+                idempotency_key="tenant-shared-key",
+                organization_id="00000000-0000-0000-0000-000000000002",
+            )
+            self.assertEqual(
+                self.mock_save.call_args.kwargs["organization_id"],
+                "00000000-0000-0000-0000-000000000002",
+            )
+        finally:
+            app.dependency_overrides.pop(get_current_actor, None)
 
 
 if __name__ == "__main__":

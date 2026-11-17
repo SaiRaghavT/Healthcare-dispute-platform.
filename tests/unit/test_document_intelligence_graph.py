@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from backend.app.modules.payer_preidr.graph.document_intelligence_graph import (
     document_intelligence_graph,
+    extract_document_node,
     finalize_node,
 )
 
@@ -176,6 +177,92 @@ class DocumentIntelligenceGraphTests(unittest.TestCase):
         self.assertEqual(result["filename"], "metadata.txt")
         self.assertEqual(result["file_type"], "txt")
         self.assertIsNone(result["page_count"])
+        self.assertEqual(result["extraction_mode"], "DIGITAL_TEXT")
+        self.assertEqual(result["extraction_provider"], "PY02_NATIVE")
+
+    def test_readable_digital_pdf_is_not_replaced_by_mock_ocr(self):
+        extraction = ExtractionResult(
+            filename="mock-ocr-eob.pdf",
+            file_type="pdf",
+            extracted_text="Native digital claim text.",
+            page_count=1,
+            character_count=26,
+            status="EXTRACTED",
+            page_texts=("Native digital claim text.",),
+        )
+
+        with (
+            patch(
+                "backend.app.modules.payer_preidr.graph.document_intelligence_graph.extract_document_text",
+                return_value=extraction,
+            ),
+            patch(
+                "backend.app.modules.payer_preidr.graph.document_intelligence_graph.mock_ocr_adapter.extract",
+                side_effect=AssertionError("Mock OCR must not replace digital text."),
+            ),
+        ):
+            result = extract_document_node(
+                {
+                    "filename": "mock-ocr-eob.pdf",
+                    "content": b"%PDF-digital",
+                    "document_id": "doc-digital-1",
+                }
+            )
+
+        self.assertEqual(result["extraction_mode"], "DIGITAL_TEXT")
+        self.assertEqual(result["extraction_provider"], "PY02_NATIVE")
+        self.assertEqual(result["document_id"], "doc-digital-1")
+
+    def test_image_mock_ocr_preserves_document_size_limit(self):
+        with self.assertRaisesRegex(DocumentExtractionError, "10 MB size limit"):
+            extract_document_node(
+                {
+                    "filename": "mock-ocr-era.png",
+                    "content": b"\x89PNG\r\n\x1a\n" + (b"x" * (10 * 1024 * 1024)),
+                }
+            )
+
+    def test_image_ocr_routes_mock_fixture_through_modular_adapter(self):
+        from tests.unit.test_mock_ocr_adapter import _fixture_content
+        png_content = _fixture_content("era-remittance")
+        result = extract_document_node(
+            {
+                "filename": "mock-ocr-era.png",
+                "content": png_content,
+                "document_id": "doc-era-test",
+            }
+        )
+        self.assertEqual(result["extraction_mode"], "MOCK_OCR")
+        self.assertEqual(result["extraction_provider"], "MOCK_OCR")
+        self.assertIn("MOCK-CLM-ERA-2001", result["extracted_text"])
+
+    def test_image_ocr_without_fixture_raises_when_no_real_ocr_engine(self):
+        png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
+        with self.assertRaisesRegex(DocumentExtractionError, "Genuine OCR engine"):
+            extract_document_node(
+                {
+                    "filename": "unregistered-scan.png",
+                    "content": png_bytes,
+                    "document_id": "doc-no-ocr",
+                }
+            )
+
+    def test_modular_ocr_adapter_dispatch_and_mock_fallback(self):
+        from backend.app.modules.payer_preidr.services.real_ocr_adapter import (
+            ModularOCRAdapter,
+            RealOCREngineUnavailableError,
+        )
+        from tests.unit.test_mock_ocr_adapter import _fixture_content
+
+        adapter = ModularOCRAdapter(engine="auto")
+        # With fixture marker, delegates to mock
+        fixture_bytes = _fixture_content("scanned-eob")
+        mock_res = adapter.extract("mock-ocr-eob.pdf", fixture_bytes, document_id="doc-eob-1")
+        self.assertEqual(mock_res.extraction_mode, "MOCK_OCR")
+
+        # Without fixture marker and no genuine engine configured, raises
+        with self.assertRaises(RealOCREngineUnavailableError):
+            adapter.extract("photo.png", b"\x89PNG\r\n\x1a\nraw-image", document_id="doc-raw")
 
     def test_rejects_unsupported_file_type(self):
         with self.assertRaises(DocumentExtractionError):

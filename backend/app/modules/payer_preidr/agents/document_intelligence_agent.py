@@ -25,6 +25,7 @@ class DocumentIntelligenceAgent:
         self,
         filename: str,
         content: bytes,
+        document_id: str | None = None,
     ) -> dict[str, Any]:
         """
         Process a single uploaded document.
@@ -50,12 +51,14 @@ class DocumentIntelligenceAgent:
         initial_state = {
             "filename": filename.strip(),
             "content": content,
+            "document_id": document_id or filename.strip(),
         }
 
         result = self.graph.invoke(initial_state)
 
         return {
             "filename": result.get("filename"),
+            "document_id": result.get("document_id", document_id or filename.strip()),
             "file_type": result.get("file_type"),
             "page_count": result.get("page_count"),
             "character_count": result.get("character_count"),
@@ -81,6 +84,11 @@ class DocumentIntelligenceAgent:
             "recommended_actions": result.get("recommended_actions", []),
             "conflicts": result.get("conflicts", []),
             "extraction_method": result.get("extraction_method", "NLP_HYBRID"),
+            "extraction_provider": result.get("extraction_provider", "PY02_NATIVE"),
+            "extraction_mode": result.get("extraction_mode", "DIGITAL_TEXT"),
+            "extraction_status": result.get("extraction_status", "EXTRACTED"),
+            "source_references": result.get("source_references", []),
+            "ocr_result": result.get("ocr_result"),
         }
 
 

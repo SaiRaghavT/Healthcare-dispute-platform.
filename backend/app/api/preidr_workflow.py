@@ -8,13 +8,23 @@ from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from psycopg2 import Error as PsycopgError
 
 from backend.app.core.authorization import (
     AuthenticatedActor,
     Permission,
+    get_current_actor,
     require_permission,
+)
+from backend.app.modules.payer_preidr.services.reviewer_lifecycle_service import (
+    ALLOWED_TRANSITIONS,
+    InvalidReviewTransitionError,
+    ReviewActionType,
+    ReviewLifecycleState,
+    UnauthorizedReviewActionError,
+    apply_review_action,
+    initialize_review_lifecycle,
 )
 from backend.app.modules.payer_preidr.graph.preidr_workflow_graph import (
     preidr_workflow_graph,
@@ -83,6 +93,7 @@ class WorkflowData(BaseModel):
     evidence_readiness_result: dict[str, Any] | None = None
     communication_quality_result: dict[str, Any] | None = None
     similar_dispute_result: dict[str, Any] | None = None
+    review_lifecycle: dict[str, Any] | None = None
 
 
 class WorkflowResponse(BaseModel):
@@ -152,6 +163,7 @@ def _workflow_response(
                 "evidence_readiness_result",
                 "communication_quality_result",
                 "similar_dispute_result",
+                "review_lifecycle",
             )
         },
     })
@@ -656,3 +668,97 @@ async def get_workflow_history(
             type(history_error).__name__,
         )
         raise HTTPException(status_code=503, detail="Workflow history is temporarily unavailable.") from None
+
+
+class ReviewActionRequest(BaseModel):
+    action: Literal["APPROVE", "REJECT", "REQUEST_CHANGES", "RESUBMIT", "RESOLVE"]
+    reason: str = Field(min_length=3, max_length=2000)
+    reviewer_notes: str | None = None
+
+
+class ReviewLifecycleResponse(BaseModel):
+    workflow_id: str
+    status: str
+    current_reviewer: str | None
+    last_action: str | None
+    last_action_timestamp: str | None
+    last_decision_reason: str | None
+    human_approved: bool
+    approval_timestamp: str | None
+    history: list[dict[str, Any]]
+    allowed_actions: list[str]
+
+
+@router.get("/{workflow_id}/review", response_model=ReviewLifecycleResponse)
+async def get_workflow_review_status(
+    workflow_id: UUID,
+    actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_READ)),
+):
+    """Retrieve the current reviewer lifecycle status and decision history for a workflow."""
+    try:
+        record = workflow_repository.get_execution(
+            str(workflow_id),
+            str(actor.organization_id),
+        )
+    except (PsycopgError, RuntimeError, ValueError) as error:
+        logger.warning("Workflow review lookup failed error_type=%s", type(error).__name__)
+        raise HTTPException(status_code=503, detail="Workflow review status is temporarily unavailable.") from None
+
+    if record is None:
+        raise HTTPException(status_code=404, detail="Workflow execution was not found.")
+
+    lifecycle = initialize_review_lifecycle(record["workflow_state"])
+    allowed_actions = list(ALLOWED_TRANSITIONS.get(lifecycle.status, {}).keys())
+
+    return {
+        "workflow_id": str(workflow_id),
+        "status": lifecycle.status.value,
+        "current_reviewer": lifecycle.current_reviewer,
+        "last_action": lifecycle.last_action,
+        "last_action_timestamp": lifecycle.last_action_timestamp,
+        "last_decision_reason": lifecycle.last_decision_reason,
+        "human_approved": lifecycle.human_approved,
+        "approval_timestamp": lifecycle.approval_timestamp,
+        "history": [entry.model_dump(mode="python") for entry in lifecycle.history],
+        "allowed_actions": allowed_actions,
+    }
+
+
+@router.post("/{workflow_id}/review", response_model=ReviewLifecycleResponse)
+async def submit_workflow_review(
+    workflow_id: UUID,
+    payload: ReviewActionRequest,
+    actor: AuthenticatedActor = Depends(get_current_actor),
+):
+    """Record an authorized reviewer decision and transition the workflow lifecycle."""
+    try:
+        updated_lifecycle = apply_review_action(
+            workflow_id=str(workflow_id),
+            organization_id=str(actor.organization_id),
+            actor=actor,
+            action=payload.action,
+            reason=payload.reason,
+            reviewer_notes=payload.reviewer_notes,
+        )
+        allowed_actions = list(ALLOWED_TRANSITIONS.get(updated_lifecycle.status, {}).keys())
+        return {
+            "workflow_id": str(workflow_id),
+            "status": updated_lifecycle.status.value,
+            "current_reviewer": updated_lifecycle.current_reviewer,
+            "last_action": updated_lifecycle.last_action,
+            "last_action_timestamp": updated_lifecycle.last_action_timestamp,
+            "last_decision_reason": updated_lifecycle.last_decision_reason,
+            "human_approved": updated_lifecycle.human_approved,
+            "approval_timestamp": updated_lifecycle.approval_timestamp,
+            "history": [entry.model_dump(mode="python") for entry in updated_lifecycle.history],
+            "allowed_actions": allowed_actions,
+        }
+    except UnauthorizedReviewActionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except InvalidReviewTransitionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (PsycopgError, RuntimeError) as exc:
+        logger.warning("Workflow review persistence failed error_type=%s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Review decision could not be recorded.") from None

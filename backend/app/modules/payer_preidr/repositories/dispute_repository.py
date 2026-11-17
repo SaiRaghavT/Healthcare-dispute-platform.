@@ -1,6 +1,8 @@
 from collections.abc import Mapping
 from datetime import date
+import hashlib
 import json
+from typing import Any
 from uuid import UUID
 
 from psycopg2.extras import Json
@@ -20,6 +22,11 @@ class DuplicateDisputeError(Exception):
     def __init__(self, matches: list[dict[str, object]]):
         super().__init__("A matching dispute already exists.")
         self.matches = matches
+
+
+class IdempotencyConflict(Exception):
+    """Raised when an idempotency key is reused with differing request payload."""
+
 
 
 def _value(value):
@@ -203,10 +210,76 @@ def _duplicate_rows(
     ]
 
 
+def find_dispute_by_idempotency_key(
+    idempotency_key: str,
+    organization_id: str,
+) -> dict[str, Any] | None:
+    """Retrieve an existing dispute by its organization-scoped idempotency key."""
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip():
+        return None
+    stored_key = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+    tenant_id = UUID(organization_id)
+    connection = get_db_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id, claim_id, provider, member, service_date, received_date,
+                       deadline, assigned_user, amount, billed_amount, allowed_amount,
+                       paid_amount, adjustments, member_responsibility, reason,
+                       current_stage, status, priority, claim_type, place_of_service,
+                       claim_review_complete, claim
+                FROM disputes
+                WHERE organization_id = %s
+                  AND claim -> '_idempotency' ->> 'key' = %s
+                LIMIT 1
+                """,
+                (tenant_id, stored_key),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None
+            claim_data = row[21] or {}
+            idemp_meta = claim_data.get("_idempotency") or {}
+            cleaned_claim = {k: v for k, v in claim_data.items() if k != "_idempotency"}
+            dispute = {
+                "id": row[0],
+                "claimId": row[1] or "",
+                "provider": row[2] or "",
+                "member": row[3] or "",
+                "serviceDate": row[4].isoformat() if row[4] else "",
+                "receivedDate": row[5].isoformat() if row[5] else "",
+                "deadline": row[6].isoformat() if row[6] else "",
+                "assignedUser": row[7] or "",
+                "amount": row[8],
+                "billedAmount": row[9],
+                "allowedAmount": row[10],
+                "paidAmount": row[11],
+                "adjustments": row[12],
+                "memberResponsibility": row[13],
+                "reason": row[14] or "",
+                "currentStage": row[15],
+                "status": row[16],
+                "priority": row[17] or "",
+                "claimType": row[18] or "",
+                "pos": row[19] or "",
+                "claimReviewComplete": row[20],
+                "claim": cleaned_claim,
+            }
+            return {
+                "dispute": dispute,
+                "request_hash": idemp_meta.get("hash"),
+            }
+    finally:
+        connection.close()
+
+
 def save_dispute(
     dispute: Mapping[str, object],
     organization_id: str,
     workflow_execution_id: str | None = None,
+    idempotency_key: str | None = None,
+    request_hash: str | None = None,
 ) -> None:
     """Save a dispute and its audit history in one transaction."""
 
@@ -237,6 +310,37 @@ def save_dispute(
     try:
         with connection:
             with connection.cursor() as cursor:
+                stored_idempotency_key = (
+                    hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+                    if idempotency_key
+                    else None
+                )
+                if stored_idempotency_key:
+                    idemp_lock_key = f"idempotency:{tenant_id}:{stored_idempotency_key}"
+                    cursor.execute(
+                        "SELECT pg_advisory_xact_lock(hashtext(%s))",
+                        (idemp_lock_key,),
+                    )
+                    cursor.execute(
+                        """
+                        SELECT id, claim
+                        FROM disputes
+                        WHERE organization_id = %s
+                          AND claim -> '_idempotency' ->> 'key' = %s
+                        LIMIT 1
+                        """,
+                        (tenant_id, stored_idempotency_key),
+                    )
+                    existing_idemp_row = cursor.fetchone()
+                    if existing_idemp_row:
+                        existing_claim = existing_idemp_row[1] or {}
+                        existing_idemp = existing_claim.get("_idempotency") or {}
+                        if existing_idemp.get("hash") != request_hash:
+                            raise IdempotencyConflict(
+                                "The idempotency key has already been used for a different request."
+                            )
+                        return
+
                 duplicate_fields = (
                     _value(dispute.get("claimId")),
                     _value(dispute.get("provider")),
@@ -256,6 +360,13 @@ def save_dispute(
                     matches = _duplicate_rows(cursor, dispute, tenant_id)
                     if matches:
                         raise DuplicateDisputeError(matches)
+
+                claim_data = dict(dispute.get("claim") or {})
+                if stored_idempotency_key:
+                    claim_data["_idempotency"] = {
+                        "key": stored_idempotency_key,
+                        "hash": request_hash,
+                    }
 
                 cursor.execute(
                     """
@@ -305,7 +416,7 @@ def save_dispute(
                             dispute.get("claimReviewComplete", False)
                         ),
                         "claim": Json(
-                            dispute.get("claim") or {},
+                            claim_data,
                             dumps=json_dumps_with_decimals,
                         ),
                         "workflow_execution_id": (

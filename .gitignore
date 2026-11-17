@@ -16,3 +16,8 @@ data/cms_puf/processed/*
 
 # Database dumps
 *.dump
+
+# Local development keys and credentials
+.dev_keys/
+*.pem
+dev_credentials.json

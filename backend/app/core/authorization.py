@@ -33,6 +33,7 @@ class Permission(str, Enum):
     DISPUTE_VALIDATION = "dispute:validate"
     WORKFLOW_EXECUTE = "workflow:execute"
     WORKFLOW_READ = "workflow:read"
+    WORKFLOW_REVIEW = "workflow:review"
     TENANT_ADMIN = "tenant:admin"
 
 
@@ -54,6 +55,7 @@ ROLE_PERMISSIONS = {
             Permission.CLAIM_RECONCILIATION,
             Permission.DISPUTE_VALIDATION,
             Permission.WORKFLOW_READ,
+            Permission.WORKFLOW_REVIEW,
         }
     ),
     Role.READ_ONLY_AUDITOR: frozenset({Permission.WORKFLOW_READ}),

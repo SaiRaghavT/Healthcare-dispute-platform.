@@ -569,6 +569,80 @@ class CommunicationQualityAgentTests(unittest.TestCase):
         )
         self.assertTrue(result.human_review_required)
 
+    def test_reason_codes_are_not_treated_as_verified_without_reference_support(self):
+        references = [
+            {"document_id": "doc-era", "filename": "era.txt", "page_number": 2}
+        ]
+        result = evaluate_communication_quality(
+            _payload(
+                communication_draft="CARC code: 45 and RARC: N1.",
+                payment_validation_result={
+                    "status": "REVIEW_REQUIRED",
+                    "reason_codes": {
+                        "CARC": {"codes": ["45"], "source_references": references},
+                        "RARC": {"codes": ["N1"], "source_references": references},
+                    },
+                },
+                validation_result={
+                    "status": "REVIEW_REQUIRED",
+                    "code_reference_status": {
+                        "CARC": {
+                            "codes": [{"code": "45", "status": "NOT_CONFIGURED"}]
+                        },
+                        "RARC": {
+                            "codes": [{"code": "N1", "status": "REFERENCE_MATCH"}]
+                        },
+                    },
+                },
+                evidence_readiness_result={
+                    "readiness_status": "REVIEW_REQUIRED",
+                    "source_references": [
+                        {
+                            "source_agent": "PY-02",
+                            "document_id": "doc-era",
+                            "filename": "era.txt",
+                        }
+                    ],
+                },
+            )
+        )
+
+        kinds = {
+            (item.get("kind"), item.get("code_system"), item.get("value"))
+            for item in result.unsupported_statements
+        }
+        self.assertIn(("UNVERIFIED_REASON_CODE", "CARC", "45"), kinds)
+        self.assertNotIn(("UNVERIFIED_REASON_CODE", "RARC", "N1"), kinds)
+        self.assertEqual(
+            result.source_references[0]["source_agent"],
+            "PY-02",
+        )
+        self.assertTrue(
+            any(
+                reference.get("source_agent") == "PY-06"
+                for reference in result.source_references
+            )
+        )
+
+    def test_reason_code_absent_from_workflow_is_flagged_unsupported(self):
+        result = evaluate_communication_quality(
+            _payload(
+                communication_draft="The CARC code is 97.",
+                payment_validation_result={
+                    "status": "PASSED",
+                    "reason_codes": {"CARC": {"codes": ["45"]}},
+                },
+            )
+        )
+
+        self.assertTrue(
+            any(
+                finding.get("kind") == "UNSUPPORTED_REASON_CODE"
+                and finding.get("value") == "97"
+                for finding in result.unsupported_statements
+            )
+        )
+
     def test_conflicts_and_configured_completeness_and_clarity_are_explained(self):
         result = evaluate_communication_quality(
             _payload(

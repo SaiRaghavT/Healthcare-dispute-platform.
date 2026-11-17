@@ -2,7 +2,9 @@
 
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
+import json
 from math import isfinite
+import os
 from typing import Any
 
 from .financial_amount_service import (
@@ -10,6 +12,7 @@ from .financial_amount_service import (
     decimal_safe_json_value,
     parse_financial_amount,
 )
+from .carc_rarc_service import interpret_reason_codes
 
 
 COMPARISON_TOLERANCE = Decimal("0.01")
@@ -29,6 +32,10 @@ _DOCUMENT_FIELDS = {
     "billed_amount": ("billed_amount", "document_result.extracted_fields.billed_amount"),
     "allowed_amount": ("allowed_amount", "document_result.extracted_fields.allowed_amount"),
     "paid_amount": ("paid_amount", "document_result.extracted_fields.paid_amount"),
+    "adjustments": (
+        "adjustment_amount",
+        "document_result.extracted_fields.adjustment_amount",
+    ),
 }
 _COMPARABLE_FIELDS = ("billed_amount", "allowed_amount", "paid_amount")
 _FIELD_ALIASES = {
@@ -41,9 +48,57 @@ _FIELD_ALIASES = {
     "paidamount": "paid_amount",
     "paid_amount": "paid_amount",
     "adjustments": "adjustments",
+    "adjustmentamount": "adjustments",
+    "adjustment_amount": "adjustments",
     "memberresponsibility": "member_responsibility",
     "member_responsibility": "member_responsibility",
 }
+
+
+def load_payment_validation_config(
+    raw_config: str | None = None,
+) -> dict[str, Any]:
+    """Load optional payer-specific rules without assuming a policy by default."""
+    raw = raw_config
+    if raw is None:
+        raw = os.getenv("PREIDR_PAYMENT_RULES_JSON", "{}")
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("PREIDR_PAYMENT_RULES_JSON must be valid JSON.") from exc
+    if not isinstance(parsed, Mapping):
+        raise ValueError("PREIDR_PAYMENT_RULES_JSON must be a JSON object.")
+    tolerance_raw = parsed.get("comparison_tolerance", str(COMPARISON_TOLERANCE))
+    try:
+        tolerance = parse_financial_amount(tolerance_raw)
+    except FinancialAmountError as exc:
+        raise ValueError("Payment comparison tolerance must be a finite amount.") from exc
+    if tolerance is None or tolerance < 0:
+        raise ValueError("Payment comparison tolerance cannot be negative.")
+    paid_not_above_allowed = parsed.get("paid_must_not_exceed_allowed")
+    if paid_not_above_allowed is not None and not isinstance(
+        paid_not_above_allowed, bool
+    ):
+        raise ValueError(
+            "paid_must_not_exceed_allowed must be true, false, or omitted."
+        )
+    interpret_codes = parsed.get("interpret_reason_codes")
+    if interpret_codes is not None and not isinstance(interpret_codes, bool):
+        raise ValueError("interpret_reason_codes must be true, false, or omitted.")
+    unknown_keys = set(parsed) - {
+        "comparison_tolerance",
+        "paid_must_not_exceed_allowed",
+        "interpret_reason_codes",
+    }
+    if unknown_keys:
+        raise ValueError(
+            "PREIDR_PAYMENT_RULES_JSON contains unsupported configuration keys."
+        )
+    return {
+        "comparison_tolerance": tolerance,
+        "paid_must_not_exceed_allowed": paid_not_above_allowed,
+        "interpret_reason_codes": interpret_codes,
+    }
 _POLICY_DEPENDENT_PY04_RULES = {
     "conflict.dispute_amount_not_above_billed",
     "conflict.allowed_amount_not_above_billed",
@@ -408,6 +463,7 @@ def validate_payment(
     document_result: Mapping[str, Any],
     reconciliation_result: Mapping[str, Any],
     validation_result: Mapping[str, Any],
+    config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Validate supplied claim-level financial values without imputing missing data.
 
@@ -427,6 +483,16 @@ def validate_payment(
     ):
         if not isinstance(value, Mapping):
             raise TypeError(f"{name} must be a mapping.")
+
+    active_config = (
+        load_payment_validation_config()
+        if config is None
+        else _validate_payment_config(config)
+    )
+    tolerance = active_config["comparison_tolerance"]
+    paid_must_not_exceed_allowed = active_config[
+        "paid_must_not_exceed_allowed"
+    ]
 
     extracted = document_result.get("extracted_fields", {})
     if not isinstance(extracted, Mapping):
@@ -478,7 +544,10 @@ def validate_payment(
             )
             unresolved_source = (
                 source_name == "document"
-                and field_name in _COMPARABLE_FIELDS
+                and (
+                    field_name in _COMPARABLE_FIELDS
+                    or field_name == "adjustments"
+                )
                 and _has_conflicting_document_value(
                     field_name,
                     document_result,
@@ -564,7 +633,7 @@ def validate_payment(
                 for _, entry in (("dispute", dispute_entry), ("document", document_entry))
                 if entry
             },
-            "tolerance": str(COMPARISON_TOLERANCE),
+            "tolerance": str(tolerance),
             "difference": None,
             "status": "INCOMPLETE",
             "reported_upstream": upstream,
@@ -613,7 +682,7 @@ def validate_payment(
         elif dispute_amount is not None and document_amount is not None:
             difference = abs(dispute_amount - document_amount)
             mismatch = (
-                difference > COMPARISON_TOLERANCE
+                difference > tolerance
                 or field_reconciliation_status == "MISMATCH"
             )
             comparison["difference"] = str(difference)
@@ -641,7 +710,7 @@ def validate_payment(
                             source_fields=comparison["source_fields"],
                             original_values=comparison["original_values"],
                             expected_condition=(
-                                f"Absolute difference no greater than {COMPARISON_TOLERANCE}."
+                                f"Absolute difference no greater than {tolerance}."
                             ),
                             actual_result=f"MISMATCH_BY_{difference}",
                             severity="WARNING",
@@ -737,6 +806,66 @@ def validate_payment(
         ),
     }
 
+    adjustment_comparison: dict[str, Any] = {
+        "field_name": "adjustments",
+        "source_fields": [
+            entry["source_field"]
+            for entry in validated_amounts["adjustments"].values()
+        ],
+        "status": "NOT_COMPARABLE",
+        "difference": None,
+    }
+    dispute_adjustments = parsed_values["adjustments"].get("dispute")
+    document_adjustments = parsed_values["adjustments"].get("document")
+    if (
+        dispute_adjustments is not None
+        and document_adjustments is not None
+        and not _has_conflicting_document_value(
+            "adjustments",
+            document_result,
+            reconciliation_result,
+        )
+    ):
+        adjustment_difference = abs(dispute_adjustments - document_adjustments)
+        adjustment_comparison.update(
+            {
+                "status": (
+                    "MATCH"
+                    if adjustment_difference <= tolerance
+                    else "MISMATCH"
+                ),
+                "difference": str(adjustment_difference),
+                "tolerance": str(tolerance),
+            }
+        )
+        rules_evaluated.append(
+            {
+                "rule_id": "CROSS_SOURCE_ADJUSTMENTS_MATCH",
+                "result": adjustment_comparison["status"],
+            }
+        )
+        if adjustment_difference > tolerance:
+            mismatch_count += 1
+            issues.append(
+                _issue(
+                    rule_id="CROSS_SOURCE_ADJUSTMENTS_MATCH",
+                    field_name="adjustments",
+                    source_fields=adjustment_comparison["source_fields"],
+                    original_values={
+                        entry["source_field"]: entry["original_value"]
+                        for entry in validated_amounts["adjustments"].values()
+                    },
+                    expected_condition=(
+                        f"Absolute difference no greater than {tolerance}."
+                    ),
+                    actual_result=f"MISMATCH_BY_{adjustment_difference}",
+                    severity="WARNING",
+                    explanation=(
+                        "Dispute and document adjustment amounts differ; the values were not combined or imputed."
+                    ),
+                )
+            )
+
     allowed_paid_evaluations = calculated_differences["allowed_minus_paid"][
         "evaluations"
     ]
@@ -746,7 +875,13 @@ def validate_payment(
         if Decimal(evaluation["difference"]) < 0
     ]
     paid_allowed_status = (
-        "REVIEW_REQUIRED"
+        (
+            "FAILED"
+            if paid_must_not_exceed_allowed
+            else "REVIEW_REQUIRED"
+            if paid_must_not_exceed_allowed is None
+            else "PASSED"
+        )
         if paid_exceeds_allowed
         else "PASSED"
         if len(allowed_paid_evaluations) == 2
@@ -755,7 +890,8 @@ def validate_payment(
     policy_dependent_checks = {
         "paid_amount_vs_allowed": {
             "status": paid_allowed_status,
-            "policy_defined": False,
+            "policy_defined": paid_must_not_exceed_allowed is not None,
+            "configured_rule": paid_must_not_exceed_allowed,
             "evaluations": allowed_paid_evaluations,
         }
     }
@@ -765,7 +901,7 @@ def validate_payment(
             "result": paid_allowed_status,
         }
     )
-    if paid_exceeds_allowed:
+    if paid_exceeds_allowed and paid_must_not_exceed_allowed is not False:
         issue_source_fields = list(
             dict.fromkeys(
                 source_field
@@ -794,7 +930,11 @@ def validate_payment(
                     "defined; review the relationship."
                 ),
                 actual_result="PAID_AMOUNT_EXCEEDS_ALLOWED_AMOUNT",
-                severity="WARNING",
+                severity=(
+                    "ERROR"
+                    if paid_must_not_exceed_allowed is True
+                    else "WARNING"
+                ),
                 explanation=(
                     "Paid amount exceeds allowed amount. This is a policy-dependent "
                     "relationship, and the project defines no payer-specific rule; "
@@ -973,6 +1113,22 @@ def validate_payment(
             elif finding.get("status") != "INCOMPLETE":
                 upstream_review = True
 
+    interpret_enabled = bool(
+        active_config.get("interpret_reason_codes")
+        or os.getenv("PREIDR_INTERPRET_REASON_CODES") == "1"
+    )
+    reason_codes = _reason_code_observations(document_result, interpret=interpret_enabled)
+    if interpret_enabled:
+        for code_sys, sys_obs in reason_codes.items():
+            for unknown_code in sys_obs.get("unknown_codes", []):
+                issues.append({
+                    "rule_id": f"payment.reason_code.{code_sys.lower()}.unknown",
+                    "field": f"{code_sys.lower()}_codes",
+                    "severity": "WARNING",
+                    "message": f"Unknown {code_sys} code '{unknown_code}' requires review; not in authoritative reference.",
+                    "recommended_action": f"Verify {code_sys} code '{unknown_code}' in payer remit policy.",
+                })
+
     error_count = sum(issue["severity"] == "ERROR" for issue in issues)
     warning_count = sum(issue["severity"] == "WARNING" for issue in issues)
     if error_count or upstream_error:
@@ -1038,6 +1194,8 @@ def validate_payment(
         },
         "validated_amounts": validated_amounts,
         "comparisons": comparisons,
+        "adjustment_comparison": adjustment_comparison,
+        "reason_codes": reason_codes,
         "calculated_differences": calculated_differences,
         "policy_dependent_checks": policy_dependent_checks,
         "issues": [issue for issue in issues if issue["severity"] == "ERROR"],
@@ -1045,3 +1203,93 @@ def validate_payment(
         "rules_evaluated": rules_evaluated,
         "recommended_actions": recommended_actions,
     }
+
+
+def _validate_payment_config(config: Mapping[str, Any]) -> dict[str, Any]:
+    tolerance = config.get("comparison_tolerance", COMPARISON_TOLERANCE)
+    try:
+        parsed_tolerance = parse_financial_amount(tolerance)
+    except FinancialAmountError as exc:
+        raise ValueError("Payment comparison tolerance must be a finite amount.") from exc
+    if parsed_tolerance is None or parsed_tolerance < 0:
+        raise ValueError("Payment comparison tolerance cannot be negative.")
+    paid_not_above_allowed = config.get("paid_must_not_exceed_allowed")
+    if paid_not_above_allowed is not None and not isinstance(
+        paid_not_above_allowed, bool
+    ):
+        raise ValueError(
+            "paid_must_not_exceed_allowed must be true, false, or omitted."
+        )
+    interpret_codes = config.get("interpret_reason_codes")
+    if interpret_codes is not None and not isinstance(interpret_codes, bool):
+        raise ValueError("interpret_reason_codes must be true, false, or omitted.")
+    unknown_keys = set(config) - {
+        "comparison_tolerance",
+        "paid_must_not_exceed_allowed",
+        "interpret_reason_codes",
+    }
+    if unknown_keys:
+        raise ValueError("Payment validation config contains unsupported keys.")
+    return {
+        "comparison_tolerance": parsed_tolerance,
+        "paid_must_not_exceed_allowed": paid_not_above_allowed,
+        "interpret_reason_codes": interpret_codes,
+    }
+
+
+def _reason_code_observations(
+    document_result: Mapping[str, Any],
+    interpret: bool = False,
+    custom_reference_map: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    extracted = document_result.get("extracted_fields", {})
+    if not isinstance(extracted, Mapping):
+        return {}
+    source_references = document_result.get("source_references", [])
+    observations = {}
+    for code_system, field_name in (
+        ("CARC", "carc_codes"),
+        ("RARC", "rarc_codes"),
+    ):
+        raw_codes = extracted.get(field_name)
+        if raw_codes is None:
+            continue
+        codes_list = (
+            list(raw_codes)
+            if isinstance(raw_codes, Sequence) and not isinstance(raw_codes, (str, bytes))
+            else []
+        )
+        matching_refs = (
+            [
+                dict(reference)
+                for reference in source_references
+                if isinstance(reference, Mapping)
+                and str(reference.get("field_name", "")).casefold() == field_name
+            ]
+            if isinstance(source_references, Sequence)
+            and not isinstance(source_references, (str, bytes))
+            else []
+        )
+        interpretation_result = interpret_reason_codes(
+            code_system=code_system,
+            codes=codes_list,
+            source_references=matching_refs,
+            custom_reference_map=custom_reference_map,
+        )
+        observations[code_system] = {
+            "codes": codes_list,
+            "source_references": matching_refs,
+            "interpretation": (
+                interpretation_result.interpretation if interpret else "NOT_PERFORMED"
+            ),
+            "reference_source": interpretation_result.reference_source,
+            "reference_version": interpretation_result.reference_version,
+            "effective_date": interpretation_result.effective_date,
+            "interpretations": [
+                item.model_dump(mode="python")
+                for item in interpretation_result.interpretations
+            ],
+            "unknown_codes": interpretation_result.unknown_codes,
+            "review_required": interpretation_result.review_required,
+        }
+    return observations

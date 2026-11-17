@@ -102,6 +102,9 @@ class DocumentIntelligenceAgentTests(unittest.TestCase):
         self.assertIn("normalized_values", result)
         self.assertIn("review_reasons", result)
         self.assertIn("recommended_actions", result)
+        self.assertEqual(result["extraction_provider"], "PY02_NATIVE")
+        self.assertEqual(result["extraction_mode"], "DIGITAL_TEXT")
+        self.assertTrue(result["source_references"])
         self.assertGreater(result["overall_quality"], 0.70)
         self.assertEqual(result["field_confidences"]["claim_id"], 0.95)
 
