@@ -6,6 +6,7 @@ from typing import Any, TypedDict
 from .orchestrator_schemas import (AgentExecutionError, AgentExecutionMetadata,
                                    OrchestratorRequest, OrchestratorResponse)
 from ..qpa_schemas import QPAValidationOutput
+from .py05_schemas import PY05DocumentProcessingResult
 from ..agents.py07_eligibility_pathway.schemas import EligibilityAssessmentResponse
 from ..agents.py08_deadline_compliance.schemas import DeadlineAssessmentResponse
 from ..agents.py11_batching.schemas import BatchAssessmentResponse
@@ -22,6 +23,7 @@ class PayerOrchestratorState(TypedDict, total=False):
     dispute_id: str
     initial_agent_inputs: dict[str, Any]
     py05_result: QPAValidationOutput | None
+    py05_document_result: PY05DocumentProcessingResult | None
     py07_result: EligibilityAssessmentResponse | None
     py08_result: DeadlineAssessmentResponse | None
     py11_result: BatchAssessmentResponse | None

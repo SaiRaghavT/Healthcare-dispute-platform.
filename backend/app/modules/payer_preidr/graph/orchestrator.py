@@ -6,7 +6,8 @@ from typing import Any
 from pydantic import ValidationError
 
 from ..agents.py05_qpa_validation import run_py05
-from ..qpa_schemas import QPAValidationOutput
+from ..qpa_schemas import QPAValidationConfig, QPAValidationOutput
+from .py05 import build_py05_graph
 from ..agents.py07_eligibility_pathway import run_py07
 from ..agents.py07_eligibility_pathway.schemas import EligibilityAssessmentResponse
 from ..agents.py08_deadline_compliance import run_py08
@@ -179,6 +180,29 @@ def _invoke_agent(state: PayerOrchestratorState, agent: AgentName, result_key: s
 def _run_initial(state: PayerOrchestratorState, spec) -> dict[str, Any]:
     agent, result_key, metadata_key, error_key, model, function_name, input_key, config_key = spec
     request = state["request"]
+    if agent == AgentName.PY05 and request.py05_document_input is not None:
+        detailed_result = None
+
+        def process_documents(payload, config):
+            nonlocal detailed_result
+            result = build_py05_graph().invoke({
+                "qpa_validation_input": payload, "qpa_validation_config": config or QPAValidationConfig(),
+                "qpa_document_input": request.py05_document_input,
+            })
+            detailed_result = result["qpa_document_result"]
+            return result["qpa_validation_result"]
+
+        update = _invoke_agent(state, agent, result_key, metadata_key, error_key, model,
+                               process_documents, request.py05_input, request.py05_config)
+        update["py05_document_result"] = detailed_result
+        if detailed_result is not None and detailed_result.errors and update[error_key] is None:
+            category = (AgentRunStatus.EXECUTION_EXCEPTION if any(error.category == "system_error" for error in detailed_result.errors)
+                        else AgentRunStatus.VALIDATION_FAILURE)
+            message = "PY-05 document processing could not complete; see the detailed result."
+            update[error_key] = AgentExecutionError(agent=agent, category=category,
+                                                   code="py05_document_processing_error", message=message)
+            update[metadata_key] = _output_metadata(agent, update[result_key], category, message)
+        return update
     function = globals()[function_name]
     return _invoke_agent(state, agent, result_key, metadata_key, error_key, model, function,
                          getattr(request, input_key), getattr(request, config_key))
@@ -268,7 +292,8 @@ def _final_response(state: PayerOrchestratorState) -> OrchestratorResponse:
         overall = OverallExecutionStatus.FAILED
     return OrchestratorResponse(correlation_id=request.correlation_id, dispute_id=request.dispute_id,
         overall_execution_status=overall,
-        py05_result=results["py05"], py07_result=results["py07"], py08_result=results["py08"],
+        py05_result=results["py05"], py05_document_result=state.get("py05_document_result"),
+        py07_result=results["py07"], py08_result=results["py08"],
         py11_result=results["py11"], py12_result=results["py12"], py13_result=results["py13"],
         py15_result=results["py15"], py16_result=results["py16"],
         agent_execution=ordered_metadata, agent_errors=errors,

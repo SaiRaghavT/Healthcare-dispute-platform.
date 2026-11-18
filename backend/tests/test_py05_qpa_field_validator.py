@@ -227,6 +227,46 @@ def test_missing_field_status_with_candidates_is_structurally_invalid_and_keeps_
 
 
 @pytest.mark.parametrize(
+    "text,identification_status,expected_field_status,expected_candidate_status",
+    [
+        ("QPA: 1250", "conflict", "conflict", "conflict"),
+        ("QPA: 1250", "ambiguous", "unknown", "unknown"),
+        ("QPA: 1250", "identified", "invalid", "invalid"),
+        ("No QPA amount is labeled.", "conflict", "conflict", None),
+    ],
+)
+def test_upstream_status_precedes_missing_status_and_preserves_candidate_findings(
+    text, identification_status, expected_field_status, expected_candidate_status
+):
+    source = stage4(text)
+    if expected_candidate_status is not None:
+        source = replace_first_candidate_preserving_all(
+            source, "qpa_amount", {"candidate_index": 7}
+        )
+    fields = list(source.fields)
+    index = next(i for i, item in enumerate(fields) if item.field_name == "qpa_amount")
+    fields[index] = fields[index].model_copy(update={
+        "identification_status": identification_status,
+        "normalization_status": "missing",
+    })
+    malformed = source.model_copy(update={"fields": fields})
+
+    result = validate_qpa_fields(malformed)
+    amount = field(result, "qpa_amount")
+    finding_codes = {item.code for item in amount.findings}
+
+    assert amount.validation_status == expected_field_status
+    assert ("missing_field_has_candidates" in finding_codes) == (expected_candidate_status is not None)
+    if expected_candidate_status is None:
+        assert amount.candidates == []
+    else:
+        candidate = amount.candidates[0]
+        assert candidate.validation_status == expected_candidate_status
+        assert candidate.candidate_index == 7
+        assert "candidate_index_mismatch" in {item.code for item in candidate.findings}
+
+
+@pytest.mark.parametrize(
     "text,upstream_status,expected_field_status,expected_candidate_status",
     [
         ("QPA: 100\nQPA: 200", "conflict", "conflict", "conflict"),

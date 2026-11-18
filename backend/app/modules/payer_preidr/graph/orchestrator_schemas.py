@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..qpa_schemas import QPAValidationConfig, QPAValidationInput, QPAValidationOutput
+from .py05_schemas import PY05DocumentInput, PY05DocumentProcessingResult
 from ..agents.py07_eligibility_pathway.schemas import (EligibilityAssessmentRequest,
                                                          EligibilityAssessmentResponse, PY07Config)
 from ..agents.py08_deadline_compliance.schemas import (DeadlineAssessmentRequest,
@@ -84,6 +85,7 @@ class OrchestratorRequest(StrictModel):
     py15_context: NegotiationAssessmentRequest
     py16_context: PY16Request
     py05_config: QPAValidationConfig | None = None
+    py05_document_input: PY05DocumentInput | None = None
     py07_config: PY07Config | None = None
     py08_config: DeadlineRuleConfig | None = None
     py11_config: BatchingConfig | None = None
@@ -98,6 +100,7 @@ class OrchestratorResponse(StrictModel):
     dispute_id: str
     overall_execution_status: OverallExecutionStatus
     py05_result: QPAValidationOutput | None = None
+    py05_document_result: PY05DocumentProcessingResult | None = None
     py07_result: EligibilityAssessmentResponse | None = None
     py08_result: DeadlineAssessmentResponse | None = None
     py11_result: BatchAssessmentResponse | None = None

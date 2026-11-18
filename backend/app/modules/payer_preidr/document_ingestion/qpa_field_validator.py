@@ -220,20 +220,22 @@ def _field_validation(field, candidates: list[ValidatedQPAFieldCandidate]):
             status="unknown",
         ))
 
-    if missing_status and not candidates:
-        validation_status = "not_present"
-    elif missing_status and candidates:
-        validation_status = "invalid"
+    if missing_status and candidates:
         findings.append(_finding(
             code="missing_field_has_candidates",
             message="Field is marked not found or missing but contains candidate records.",
             field_name=field_name,
             status="invalid",
         ))
-    elif upstream_conflict:
+
+    if upstream_conflict:
         validation_status = "conflict"
     elif upstream_ambiguity:
         validation_status = "unknown"
+    elif missing_status and candidates:
+        validation_status = "invalid"
+    elif missing_status:
+        validation_status = "not_present"
     elif any(candidate.validation_status == "invalid" for candidate in candidates):
         validation_status = "invalid"
     elif any(candidate.validation_status == "unknown" for candidate in candidates):
