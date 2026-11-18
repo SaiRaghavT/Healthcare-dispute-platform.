@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from collections.abc import Generator
 from functools import lru_cache
 from pathlib import Path
@@ -7,6 +8,8 @@ from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session, sessionmaker
+
+from backend.app.core.base import Base
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
