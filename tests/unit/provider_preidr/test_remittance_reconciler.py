@@ -4,7 +4,7 @@ import pytest
 from backend.app.modules.provider_preidr.schemas.analysis import (
     ClaimAdjustmentItem,
 )
-from backend.app.modules.provider_preidr.services.remittance_reconciler import (
+from backend.app.modules.provider_preidr.agents.a02_claim_analysis.remittance_reconciler import (
     reconcile_claim_remittance,
 )
 
@@ -80,7 +80,30 @@ def test_remittance_reconciler_missing_adjustments_when_reduction_exists():
     assert result.is_reconciled is False
     assert result.status == "MISSING_REMITTANCE"
     assert result.net_reduction == Decimal("300.00")
-    assert result.total_adjustments == Decimal("0.00")
+    assert result.total_adjustments is None
+    assert result.unreconciled_delta is None
+
+
+def test_claim_record_adjustment_comparison_keeps_provenance_and_is_not_cas():
+    adjustment = ClaimAdjustmentItem(
+        group_code="CO",
+        reason_code="45",
+        adjustment_amount=Decimal("63.11"),
+        source_system="synthetic-test",
+        source_reference="row-1",
+    )
+    result = reconcile_claim_remittance(
+        claim_id="SYNTHETIC-CLAIM",
+        billed_amount=Decimal("1659.69"),
+        paid_amount=Decimal("362.54"),
+        adjustments=[adjustment],
+    )
+
+    assert result.net_reduction == Decimal("1297.15")
+    assert result.total_adjustments == Decimal("63.11")
+    assert result.unreconciled_delta == Decimal("1234.04")
+    assert result.adjustment_entries == [adjustment]
+    assert "not a CAS discrepancy" in " ".join(result.notes)
 
 
 def test_remittance_reconciler_paid_in_full_zero_reduction():
@@ -91,9 +114,10 @@ def test_remittance_reconciler_paid_in_full_zero_reduction():
         adjustments=[],
     )
 
-    assert result.is_reconciled is True
-    assert result.status == "BALANCED"
+    assert result.is_reconciled is False
+    assert result.status == "MISSING_REMITTANCE"
     assert result.net_reduction == Decimal("0.00")
+    assert result.total_adjustments is None
 
 
 def test_remittance_reconciler_missing_claim_totals():
@@ -108,6 +132,7 @@ def test_remittance_reconciler_missing_claim_totals():
 
     assert result.is_reconciled is False
     assert result.status == "MISSING_CLAIM_TOTALS"
+    assert result.total_adjustments == Decimal("50.00")
     assert result.net_reduction is None
     assert result.unreconciled_delta is None
 
@@ -159,3 +184,36 @@ def test_remittance_reconciler_negative_adjustments_reversals():
     assert result.net_reduction == Decimal("200.00")
     assert result.total_adjustments == Decimal("200.00")
     assert result.unreconciled_delta == Decimal("0.00")
+
+
+def test_remittance_reconciler_missing_paid_preserves_derived_billed_explanation():
+    result = reconcile_claim_remittance(
+        claim_id="CLM-DERIVED-BILLED-NO-PAID",
+        billed_amount=Decimal("250.00"),
+        paid_amount=None,
+        adjustments=[],
+        billed_source="DERIVED_FROM_LINES",
+    )
+
+    assert result.is_reconciled is False
+    assert result.status == "MISSING_CLAIM_TOTALS"
+    assert result.billed_amount == Decimal("250.00")
+    assert result.paid_amount is None
+    joined = " ".join(result.notes).lower()
+    assert "payment information (paid_amount)" in joined
+    assert "derived from service lines" in joined
+    assert "no remittance adjustment records were available" in joined
+    assert "billed or paid amount is unavailable" not in joined
+
+
+def test_remittance_reconciler_missing_billed_paid_and_adjustments_warning():
+    result = reconcile_claim_remittance(
+        claim_id="CLM-EMPTY-REMIT",
+        billed_amount=None,
+        paid_amount=None,
+        adjustments=[],
+    )
+    assert result.status == "MISSING_CLAIM_TOTALS"
+    assert result.is_reconciled is False
+    joined = " ".join(result.notes)
+    assert "No remittance adjustment records were available." in joined

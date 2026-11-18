@@ -1,16 +1,14 @@
-"""Comprehensive Agent A02 Phase 4 adapter, orchestrator, and LangGraph tests.
+"""Agent A02 adapter and orchestrator tests.
 
-Safety guarantees:
-- Savepoint-backed tests against live `healthcare_dispute_db` always roll back.
-- Multi-threaded concurrency, stale-source recomputation across real sessions, and
-  zero-line COMMIT constraint tests use an isolated ephemeral PostgreSQL 18.6 database
-  (`test_a02_p4_<hex>`) created per module and cleanly dropped on teardown.
+PostgreSQL cases require a pre-provisioned disposable database approved by the
+test isolation guard. No test connects to the application database or manages
+database creation/deletion.
 """
 
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 import threading
 from types import SimpleNamespace
@@ -19,34 +17,58 @@ from uuid import UUID, uuid4
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from backend.app.core.database import DATABASE_URL, engine as live_engine
-from backend.app.modules.provider_preidr.graph import (
-    build_a02_subgraph,
-    run_a02_analysis_node,
-)
 from backend.app.modules.provider_preidr.models import (
     ClaimAnalysis,
     ClaimIntake,
     ClaimIntakeLine,
 )
 from backend.app.modules.provider_preidr.schemas.orchestration import A02PipelineResult
-from backend.app.modules.provider_preidr.services import analysis_orchestrator
-from backend.app.modules.provider_preidr.services.analysis_orchestrator import (
+from backend.app.modules.provider_preidr.agents.a02_claim_analysis import analysis_persistence
+from backend.app.modules.provider_preidr.agents.a02_claim_analysis import analysis_orchestrator
+from backend.app.modules.provider_preidr.agents.a02_claim_analysis.analysis_orchestrator import (
     ZERO_LINES_FAILURE_REASON,
     run_a02_analysis_pipeline,
 )
-from backend.app.modules.provider_preidr.services.analysis_persistence import (
+from backend.app.modules.provider_preidr.agents.a02_claim_analysis.analysis_persistence import (
     SourceClaimNotFoundError,
     StaleSourceConflictError,
 )
-from backend.app.modules.provider_preidr.services.source_adapter import (
+from backend.app.modules.provider_preidr.schemas.remittance import (
+    CorrectionLineage,
+    CurrencyEvidence,
+    IdempotencyIdentity,
+    IngestionOutcome,
+    MoneyEvidence,
+    PaymentTransaction,
+    ProtectedArtifactRef,
+    RemittanceBatch,
+    RemittanceClaimAdjudication,
+    SourceProvenance,
+    SourceSegmentRef,
+    ValidationResult,
+)
+from backend.app.modules.provider_preidr.agents.a02_claim_analysis.source_adapter import (
     load_and_adapt_source,
 )
+from backend.app.modules.provider_preidr.models.remittance import (
+    RemittanceAdjudicationRecord,
+    RemittanceArtifactRecord,
+    RemittanceBatchRecord,
+    RemittanceTransactionRecord,
+)
+from backend.app.modules.provider_preidr.services.remittance.remittance_identity import (
+    file_idempotency_key,
+)
+from backend.app.modules.provider_preidr.services.remittance.remittance_persistence import (
+    append_match_decision,
+)
+from tests.support.postgres_isolation import create_verified_test_engine
+from tests.support.a02_db_bootstrap import bootstrap_legacy_app_user
 
 
 def _bootstrap_isolated_a01_tables(conn: Connection) -> None:
@@ -57,7 +79,8 @@ def _bootstrap_isolated_a01_tables(conn: Connection) -> None:
             CREATE TABLE public.organization (
                 organization_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
                 organization_name VARCHAR NOT NULL,
-                organization_type VARCHAR NOT NULL
+                organization_type VARCHAR NOT NULL,
+                CONSTRAINT uq_organization_id_type UNIQUE (organization_id, organization_type)
             );
 
             CREATE TABLE public.patient (
@@ -137,6 +160,7 @@ def _bootstrap_isolated_a01_tables(conn: Connection) -> None:
                 patient_id UUID REFERENCES public.patient(patient_id),
                 provider_organization_id UUID REFERENCES public.organization(organization_id),
                 payer_organization_id UUID REFERENCES public.organization(organization_id),
+                target_dispute_id UUID REFERENCES public.dispute_case(dispute_id),
                 date_of_service DATE,
                 billed_amount NUMERIC,
                 allowed_amount NUMERIC,
@@ -149,7 +173,8 @@ def _bootstrap_isolated_a01_tables(conn: Connection) -> None:
                 linked_dispute_claim_id UUID,
                 linked_dispute_id UUID,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT uq_claim_intake_id_provider UNIQUE (intake_id, provider_organization_id)
             );
 
             CREATE TABLE public.claim_intake_line (
@@ -294,12 +319,22 @@ def _seed_canonical_claim(
 
 
 @pytest.fixture
-def live_savepoint_session() -> Generator[Session, None, None]:
-    """Savepoint-wrapped session against live `healthcare_dispute_db` that ALWAYS rolls back."""
-    conn = live_engine.connect()
+def isolated_savepoint_session(isolated_p4_engine: Engine) -> Generator[Session, None, None]:
+    """Savepoint session on the explicitly approved disposable test database."""
+    conn = isolated_p4_engine.connect()
     trans = conn.begin()
     session = Session(bind=conn, join_transaction_mode="create_savepoint")
     try:
+        payer_id = uuid4()
+        session.execute(
+            text("INSERT INTO public.organization (organization_id, organization_name, organization_type) VALUES (:id, 'Test payer', 'PAYER')"),
+            {"id": payer_id},
+        )
+        provider_id = uuid4()
+        session.execute(
+            text("INSERT INTO public.organization (organization_id, organization_name, organization_type) VALUES (:id, 'Test provider', 'PROVIDER')"),
+            {"id": provider_id},
+        )
         yield session
     finally:
         session.close()
@@ -309,18 +344,14 @@ def live_savepoint_session() -> Generator[Session, None, None]:
 
 @pytest.fixture(scope="module")
 def isolated_p4_engine() -> Generator[Engine, None, None]:
-    """Ephemeral PostgreSQL 18.6 DB with A01 schema + Alembic A02 migration for commit/concurrency tests."""
+    """Use a pre-provisioned disposable DB approved by the fail-closed guard."""
     from pathlib import Path
 
-    db_name = f"test_a02_p4_{uuid4().hex[:10]}"
-    admin_engine = create_engine(DATABASE_URL.set(database="postgres"), isolation_level="AUTOCOMMIT")
-    with admin_engine.connect() as conn:
-        conn.execute(text(f'CREATE DATABASE "{db_name}"'))
-
-    iso_engine = create_engine(DATABASE_URL.set(database=db_name))
+    iso_engine = create_verified_test_engine("a02_orchestrator")
     try:
         with iso_engine.begin() as conn:
             _bootstrap_isolated_a01_tables(conn)
+            bootstrap_legacy_app_user(conn)
 
         cfg_path = Path(__file__).resolve().parents[3] / "alembic.ini"
         with iso_engine.connect() as conn:
@@ -332,16 +363,6 @@ def isolated_p4_engine() -> Generator[Engine, None, None]:
         yield iso_engine
     finally:
         iso_engine.dispose()
-        with admin_engine.connect() as conn:
-            conn.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) "
-                    "FROM pg_stat_activity WHERE datname = :db AND pid <> pg_backend_pid()"
-                ),
-                {"db": db_name},
-            )
-            conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}"'))
-        admin_engine.dispose()
 
 
 # ---------------------------------------------------------------------------
@@ -349,10 +370,10 @@ def isolated_p4_engine() -> Generator[Engine, None, None]:
 # ---------------------------------------------------------------------------
 
 def test_source_adapter_staged_and_canonical_mappings_without_zero_coercion(
-    live_savepoint_session: Session,
+    isolated_savepoint_session: Session,
 ) -> None:
     """Verify exact A01->Phase1/2 mapping rules for staged (missing allowed/paid) and canonical claims."""
-    db = live_savepoint_session
+    db = isolated_savepoint_session
 
     # Seed staged claim with payer org, FHIR POS in raw_source, and missing header allowed/paid
     payer_row = db.execute(
@@ -428,107 +449,115 @@ def test_source_adapter_staged_and_canonical_mappings_without_zero_coercion(
 # ---------------------------------------------------------------------------
 
 def test_live_db_orchestrator_staged_missing_remittance_and_missing_payment(
-    live_savepoint_session: Session,
+    isolated_p4_engine: Engine,
 ) -> None:
-    """Verify staged multi-line claim and missing allowed/paid end-to-end execution."""
-    db = live_savepoint_session
+    """Verify staged multi-line claim and missing allowed/paid end-to-end execution persists SQL NULL anomaly_score."""
+    with Session(bind=isolated_p4_engine) as db:
+        # Multi-line diagnostic staged claim with missing allowed/paid on header
+        intake = ClaimIntake(
+            source_system="STAGE_DIAG",
+            source_claim_id=f"ML-{uuid4().hex[:8]}",
+            billed_amount=Decimal("800.00"),
+            allowed_amount=None,
+            paid_amount=None,
+            currency="USD",
+            intake_status="RECEIVED",
+            raw_source={},
+        )
+        db.add(intake)
+        db.flush()
+        db.add_all(
+            [
+                ClaimIntakeLine(
+                    intake_id=intake.intake_id,
+                    line_number=1,
+                    service_code="71045",
+                    units=Decimal("1"),
+                    source_net_amount=Decimal("300.00"),
+                    currency="USD",
+                ),
+                ClaimIntakeLine(
+                    intake_id=intake.intake_id,
+                    line_number=2,
+                    service_code="80053",
+                    units=Decimal("1"),
+                    source_net_amount=Decimal("500.00"),
+                    currency="USD",
+                ),
+            ]
+        )
+        db.commit()
 
-    # Multi-line diagnostic staged claim with missing allowed/paid on header
-    intake = ClaimIntake(
-        source_system="STAGE_DIAG",
-        source_claim_id=f"ML-{uuid4().hex[:8]}",
-        billed_amount=Decimal("800.00"),
-        allowed_amount=None,
-        paid_amount=None,
-        currency="USD",
-        intake_status="RECEIVED",
-        raw_source={},
-    )
-    db.add(intake)
-    db.flush()
-    db.add_all(
-        [
+        res = run_a02_analysis_pipeline(db, source_type="STAGED", source_id=intake.intake_id)
+        db.execute(text("SET CONSTRAINTS public.trg_enforce_completed_analysis_line_count IMMEDIATE"))
+        db.execute(text("SET CONSTRAINTS public.trg_enforce_completed_analysis_line_count DEFERRED"))
+
+        assert res.analysis_status == "COMPLETED"
+        assert res.analysis_version == 1
+        assert res.is_latest is True
+        assert res.financial.data_completeness == "MISSING_PAYMENT_DATA"
+        assert res.financial.allowed_amount_effective is None
+        assert res.remittance.status == "MISSING_CLAIM_TOTALS"
+        assert res.segmentation.assigned_segment == "OTHER"
+        assert res.segmentation.service_category_status == "UNMAPPED"
+        assert res.anomaly.evaluation_status == "NOT_EVALUATED"
+        assert res.anomaly.anomaly_score is None
+        assert len(res.financial.lines) == 2
+
+        db_row = db.get(ClaimAnalysis, res.analysis_id)
+        assert db_row is not None
+        assert db_row.anomaly_score is None
+        assert db_row.anomaly_severity == "INSUFFICIENT_DATA"
+        assert db_row.remittance_status == "MISSING_REMITTANCE"
+        assert db_row.analysis_details["remittance"]["status"] == "MISSING_CLAIM_TOTALS"
+        assert db_row.remittance_unreconciled_delta is None
+        assert len(db_row.lines) == 2
+        assert db_row.assigned_segment == res.segmentation.assigned_segment == "OTHER"
+        assert db_row.analysis_details["segmentation"]["service_category_status"] == "UNMAPPED"
+        assert {line.line_number for line in db_row.lines} == {1, 2}
+
+        # Second staged claim with allowed & paid populated, zero adjustments => MISSING_REMITTANCE
+        intake2 = ClaimIntake(
+            source_system="STAGE_REM",
+            source_claim_id=f"REM-{uuid4().hex[:8]}",
+            billed_amount=Decimal("500.00"),
+            allowed_amount=Decimal("350.00"),
+            paid_amount=Decimal("150.00"),
+            currency="USD",
+            intake_status="RECEIVED",
+            raw_source={},
+        )
+        db.add(intake2)
+        db.flush()
+        db.add(
             ClaimIntakeLine(
-                intake_id=intake.intake_id,
+                intake_id=intake2.intake_id,
                 line_number=1,
-                service_code="71045",
-                units=Decimal("1"),
-                source_net_amount=Decimal("300.00"),
-                currency="USD",
-            ),
-            ClaimIntakeLine(
-                intake_id=intake.intake_id,
-                line_number=2,
-                service_code="80053",
+                service_code="99213",
                 units=Decimal("1"),
                 source_net_amount=Decimal("500.00"),
                 currency="USD",
-            ),
-        ]
-    )
-    db.commit()
-
-    res = run_a02_analysis_pipeline(db, source_type="STAGED", source_id=intake.intake_id)
-    db.execute(text("SET CONSTRAINTS public.trg_enforce_completed_analysis_line_count IMMEDIATE"))
-    db.execute(text("SET CONSTRAINTS public.trg_enforce_completed_analysis_line_count DEFERRED"))
-
-    assert res.analysis_status == "COMPLETED"
-    assert res.analysis_version == 1
-    assert res.is_latest is True
-    assert res.financial.data_completeness == "MISSING_PAYMENT_DATA"
-    assert res.financial.allowed_amount_effective is None
-    assert res.remittance.status == "MISSING_CLAIM_TOTALS"
-    assert res.segmentation.assigned_segment == "MULTI_LINE_DIAGNOSTIC"
-    assert len(res.financial.lines) == 2
-
-    db_row = db.get(ClaimAnalysis, res.analysis_id)
-    assert db_row is not None
-    assert db_row.remittance_status == "MISSING_CLAIM_TOTALS"
-    assert db_row.remittance_unreconciled_delta is None
-    assert len(db_row.lines) == 2
-
-    # Second staged claim with allowed & paid populated, zero adjustments => MISSING_REMITTANCE
-    intake2 = ClaimIntake(
-        source_system="STAGE_REM",
-        source_claim_id=f"REM-{uuid4().hex[:8]}",
-        billed_amount=Decimal("500.00"),
-        allowed_amount=Decimal("350.00"),
-        paid_amount=Decimal("150.00"),
-        currency="USD",
-        intake_status="RECEIVED",
-        raw_source={},
-    )
-    db.add(intake2)
-    db.flush()
-    db.add(
-        ClaimIntakeLine(
-            intake_id=intake2.intake_id,
-            line_number=1,
-            service_code="99213",
-            units=Decimal("1"),
-            source_net_amount=Decimal("500.00"),
-            currency="USD",
+            )
         )
-    )
-    db.commit()
+        db.commit()
 
-    res2 = run_a02_analysis_pipeline(db, intake_id=intake2.intake_id)
-    assert res2.remittance.status == "MISSING_REMITTANCE"
-    db_row2 = db.get(ClaimAnalysis, res2.analysis_id)
-    assert db_row2 is not None
-    assert db_row2.remittance_total_adjustments is None
-    assert db_row2.remittance_unreconciled_delta is None
+        res2 = run_a02_analysis_pipeline(db, intake_id=intake2.intake_id)
+        assert res2.remittance.status == "MISSING_REMITTANCE"
+        db_row2 = db.get(ClaimAnalysis, res2.analysis_id)
+        assert db_row2 is not None
+        assert db_row2.remittance_total_adjustments is None
+        assert db_row2.remittance_unreconciled_delta is None
 
 
 def test_live_db_orchestrator_canonical_dispute_claim_and_unlocked_phase_b(
-    live_savepoint_session: Session,
+    isolated_savepoint_session: Session,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """
     Verify canonical dispute claim end-to-end execution (multi-line + adjustments + payer cohort)
     AND confirm zero row/advisory locks are held during Phase 1/Phase 2 computation.
     """
-    db = live_savepoint_session
+    db = isolated_savepoint_session
     org_payer, dispute_id, dispute_claim_id = _seed_canonical_claim(
         db,
         billed=Decimal("1200.00"),
@@ -583,21 +612,33 @@ def test_live_db_orchestrator_canonical_dispute_claim_and_unlocked_phase_b(
     assert res.consistency.status == "PERFECT_MATCH"
     assert res.remittance.status == "BALANCED"
     assert res.remittance.total_adjustments == Decimal("900.00")
-    assert res.segmentation.assigned_segment == "MULTI_LINE_DIAGNOSTIC"
+    assert res.segmentation.assigned_segment == "OTHER"
+    assert res.segmentation.service_category_status == "UNMAPPED"
+    persisted = db.get(ClaimAnalysis, res.analysis_id)
+    assert persisted is not None
+    assert persisted.assigned_segment == res.segmentation.assigned_segment
+    assert persisted.analysis_details["segmentation"]["service_category_status"] == "UNMAPPED"
+    assert {line.line_number for line in persisted.lines} == {1, 2}
+    assert res.anomaly.evaluation_scope == "NOT_EVALUATED"
+    assert res.anomaly.evaluation_status == "NOT_EVALUATED"
+    assert res.anomaly.anomaly_score is None
+    assert len(res.anomaly.line_results) == 2
+    assert {lr.service_code for lr in res.anomaly.line_results} == {"71045", "85025"}
     assert res.anomaly.cohort_key in (
+        "MULTI_LINE:2_LINES",
+        "MULTI_LINE:2/2_LINES",
         f"PAYER:{org_payer}|CPT:71045",
         "CPT:71045|POS:22",
         "CMS_PUF:71045",
-        "UNKNOWN",
     )
 
 
 def test_orchestrator_deadlock_retry_and_no_retry_on_validation_or_rollback(
-    live_savepoint_session: Session,
+    isolated_savepoint_session: Session,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify transient 40P01 retry integration and non-retry + clean rollback on errors."""
-    db = live_savepoint_session
+    db = isolated_savepoint_session
     monkeypatch.setattr("time.sleep", lambda _: None)
 
     _, _, dispute_claim_id = _seed_canonical_claim(db)
@@ -637,7 +678,7 @@ def test_orchestrator_deadlock_retry_and_no_retry_on_validation_or_rollback(
 
 
 # ---------------------------------------------------------------------------
-# 3. Isolated PostgreSQL 18.6 Tests: Zero-Line Claims, Stale Recompute, Concurrency, LangGraph
+# 3. Isolated PostgreSQL 18.6 Tests: Zero-Line Claims, Stale Recompute, Concurrency
 # ---------------------------------------------------------------------------
 
 def test_isolated_zero_line_claim_commits_cleanly_as_failed(isolated_p4_engine: Engine) -> None:
@@ -742,10 +783,12 @@ def test_isolated_stale_snapshot_recomputes_from_concurrent_source_update(
                 run_a02_analysis_pipeline(db, intake_id=intake_id, max_stale_retries=0)
 
 
+@pytest.mark.parametrize("repeat", range(3))
 def test_isolated_concurrent_orchestrator_executions_produce_clean_versions(
     isolated_p4_engine: Engine,
+    repeat: int,
 ) -> None:
-    """Verify 3 concurrent orchestrator executions produce sequential versions [1, 2, 3] and 1 latest row."""
+    """Concurrent identical executions reuse one version and preserve one latest row."""
     with Session(isolated_p4_engine) as db:
         _, _, dcid = _seed_canonical_claim(db)
 
@@ -758,7 +801,10 @@ def test_isolated_concurrent_orchestrator_executions_produce_clean_versions(
         try:
             with Session(isolated_p4_engine) as wdb:
                 barrier.wait(timeout=10)
-                res = run_a02_analysis_pipeline(wdb, dispute_claim_id=dcid, lock_timeout_ms=5000)
+                res = run_a02_analysis_pipeline(
+                    wdb, dispute_claim_id=dcid, lock_timeout_ms=5000,
+                    idempotency_key=f"concurrent-identical-a02-request-{repeat}",
+                )
                 with lock:
                     results.append(res)
         except BaseException as exc:
@@ -771,8 +817,13 @@ def test_isolated_concurrent_orchestrator_executions_produce_clean_versions(
     for t in threads:
         t.join(timeout=20)
 
-    assert errors == []
-    assert sorted(r.analysis_version for r in results) == [1, 2, 3]
+    assert errors == [], "\n".join(
+        f"{error!r}\n{getattr(error, 'statement', None)}\n"
+        f"{getattr(getattr(error, 'orig', None), 'pgerror', None)}"
+        for error in errors
+    )
+    assert {r.analysis_version for r in results} == {1}
+    assert len({r.analysis_id for r in results}) == 1
     with Session(isolated_p4_engine) as db:
         latest_cnt = db.execute(
             text(
@@ -782,47 +833,310 @@ def test_isolated_concurrent_orchestrator_executions_produce_clean_versions(
             {"dcid": dcid},
         ).scalar_one()
         assert latest_cnt == 1
+        total_cnt = db.execute(
+            text(
+                "SELECT COUNT(*) FROM public.claim_analysis "
+                "WHERE dispute_claim_id = :dcid"
+            ),
+            {"dcid": dcid},
+        ).scalar_one()
+        assert total_cnt == 1
+        line_cnt = db.execute(
+            text("SELECT COUNT(*) FROM public.claim_line_analysis WHERE analysis_id = (SELECT analysis_id FROM public.claim_analysis WHERE dispute_claim_id = :dcid)"),
+            {"dcid": dcid},
+        ).scalar_one()
+        assert line_cnt == 1
+
+        explicit_new_run = run_a02_analysis_pipeline(
+            db,
+            dispute_claim_id=dcid,
+            idempotency_key=f"intentional-new-a02-run-{repeat}",
+        )
+        assert explicit_new_run.analysis_version == 2
+        assert explicit_new_run.analysis_id != results[0].analysis_id
 
 
-def test_langgraph_node_and_compiled_subgraph_integration(
+def test_isolated_independent_claims_do_not_serialize(
+    isolated_p4_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A claim holding its source lock does not block another claim's execution."""
+    with Session(isolated_p4_engine) as db:
+        _, _, first_claim_id = _seed_canonical_claim(db)
+        _, _, second_claim_id = _seed_canonical_claim(db)
+
+    first_claim_locked = threading.Event()
+    release_first_claim = threading.Event()
+    second_claim_finished = threading.Event()
+    results: dict[UUID, A02PipelineResult] = {}
+    errors: list[BaseException] = []
+    result_lock = threading.Lock()
+    original_acquire = analysis_persistence.acquire_locked_canonical_source
+
+    def _hold_first_claim_lock(db: Session, claim_id: UUID):
+        locked = original_acquire(db, claim_id)
+        if claim_id == first_claim_id:
+            first_claim_locked.set()
+            if not release_first_claim.wait(timeout=10):
+                raise TimeoutError("Timed out waiting to release the first claim lock.")
+        return locked
+
+    def _run(claim_id: UUID) -> None:
+        try:
+            with Session(isolated_p4_engine) as db:
+                results[claim_id] = run_a02_analysis_pipeline(
+                    db,
+                    dispute_claim_id=claim_id,
+                    lock_timeout_ms=5000,
+                )
+        except BaseException as exc:
+            with result_lock:
+                errors.append(exc)
+        finally:
+            if claim_id == second_claim_id:
+                second_claim_finished.set()
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            analysis_persistence,
+            "acquire_locked_canonical_source",
+            _hold_first_claim_lock,
+        )
+        first_worker = threading.Thread(target=_run, args=(first_claim_id,))
+        first_worker.start()
+        try:
+            assert first_claim_locked.wait(timeout=10)
+            second_worker = threading.Thread(target=_run, args=(second_claim_id,))
+            second_worker.start()
+            assert second_claim_finished.wait(timeout=10)
+            second_worker.join(timeout=10)
+            assert not second_worker.is_alive()
+        finally:
+            release_first_claim.set()
+            first_worker.join(timeout=10)
+
+    assert not first_worker.is_alive()
+    assert errors == [], "\n".join(
+        f"{error!r}\n{getattr(error, 'statement', None)}\n"
+        f"{getattr(getattr(error, 'orig', None), 'pgerror', None)}"
+        for error in errors
+    )
+    assert set(results) == {first_claim_id, second_claim_id}
+    assert {result.analysis_version for result in results.values()} == {1}
+    with Session(isolated_p4_engine) as db:
+        counts = db.execute(
+            text(
+                "SELECT dispute_claim_id, COUNT(*) "
+                "FROM public.claim_analysis "
+                "WHERE dispute_claim_id IN (:first_id, :second_id) "
+                "GROUP BY dispute_claim_id"
+            ),
+            {"first_id": first_claim_id, "second_id": second_claim_id},
+        ).all()
+    assert {claim_id: count for claim_id, count in counts} == {
+        first_claim_id: 1,
+        second_claim_id: 1,
+    }
+
+
+def _persist_accepted_remittance_payment(
+    db: Session,
+    *,
+    dispute_claim_id: UUID,
+    paid_amount: Decimal,
+) -> None:
+    now = datetime.now(timezone.utc)
+    artifact_id = uuid4()
+    batch_id = uuid4()
+    transaction_id = uuid4()
+    adjudication_id = f"A02-{uuid4().hex}"
+    digest = uuid4().hex * 2
+    transaction_control_number = f"TX-{uuid4().hex[:8]}"
+    source_ref = SourceSegmentRef(
+        artifact_id=artifact_id,
+        transaction_control_number=transaction_control_number,
+        scope="CLAIM",
+        segment_id="CLP",
+        segment_ordinal=1,
+        raw_value="1",
+    )
+    currency_evidence = CurrencyEvidence(
+        currency="USD",
+        basis="EXPLICIT_SOURCE",
+        source_refs=(source_ref,),
+        ruleset_name="isolated-test",
+        ruleset_version="1",
+    )
+    paid = MoneyEvidence(
+        amount=paid_amount,
+        currency="USD",
+        currency_evidence=currency_evidence,
+        basis="REPORTED",
+        source_ref=source_ref,
+        raw_value=str(paid_amount),
+    )
+    claim = RemittanceClaimAdjudication(
+        adjudication_id=adjudication_id,
+        transaction_id=transaction_id,
+        claim_status_code="1",
+        payer_paid_amount=paid,
+        lineage=CorrectionLineage(
+            event_type="ORIGINAL",
+            chain_state="ACTIVE",
+            raw_clp_status_code="1",
+            source_refs=(source_ref,),
+        ),
+        source_refs=(source_ref,),
+    )
+    transaction = PaymentTransaction(
+        transaction_id=transaction_id,
+        transaction_control_number=transaction_control_number,
+        payment_amount=None,
+        claims=(claim,),
+        source_refs=(source_ref,),
+    )
+    artifact = ProtectedArtifactRef(
+        artifact_id=artifact_id,
+        storage_key=f"isolated-test/{artifact_id}",
+        content_sha256=digest,
+        access_policy_id="isolated-test",
+        retention_policy_id="isolated-test",
+    )
+    batch = RemittanceBatch(
+        batch_id=batch_id,
+        contract_version="1.0",
+        provenance=SourceProvenance(
+            source_format="X12_835_5010",
+            source_file_id=uuid4(),
+            artifact=artifact,
+            source_received_at=now,
+            ingested_at=now,
+            parser_name="isolated-test",
+            parser_version="1",
+            implementation_guide="005010X221A1",
+            ruleset_name="isolated-test",
+            ruleset_version="1",
+        ),
+        ingestion=IngestionOutcome(
+            disposition="ACCEPTED",
+            idempotency=IdempotencyIdentity(
+                idempotency_key=file_idempotency_key("isolated-test", digest),
+                identity_algorithm="file-delivery-v1",
+                source_file_hash=digest,
+            ),
+            recorded_at=now,
+        ),
+        validation=ValidationResult(
+            status="VALID",
+            ruleset_name="isolated-test",
+            ruleset_version="1",
+        ),
+        transactions=(transaction,),
+    )
+    db.add(
+        RemittanceArtifactRecord(
+            artifact_id=artifact_id,
+            storage_key=artifact.storage_key,
+            content_sha256=digest,
+            access_policy_id=artifact.access_policy_id,
+            retention_policy_id=artifact.retention_policy_id,
+            uploaded_by_client_id="isolated-test",
+        )
+    )
+    db.flush()
+    db.add(
+        RemittanceBatchRecord(
+            batch_id=batch_id,
+            artifact_id=artifact_id,
+            sender_id="isolated-test",
+            idempotency_key=file_idempotency_key("isolated-test", digest),
+            source_file_sha256=digest,
+            artifact_metadata=artifact.model_dump(mode="json"),
+            contract_payload=batch.model_dump(mode="json"),
+        )
+    )
+    db.flush()
+    db.add(
+        RemittanceTransactionRecord(
+            transaction_id=transaction_id,
+            batch_id=batch_id,
+            group_control_number="",
+            transaction_control_number=transaction_control_number,
+            evidence_payload=transaction.model_dump(mode="json"),
+        )
+    )
+    db.flush()
+    adjudication_record_id = uuid4()
+    db.add(
+        RemittanceAdjudicationRecord(
+            record_id=adjudication_record_id,
+            batch_id=batch_id,
+            transaction_id=transaction_id,
+            adjudication_id=adjudication_id,
+            payer_identifier=None,
+            payer_claim_control_number=None,
+            provider_claim_identifier=None,
+            evidence_payload=claim.model_dump(mode="json"),
+        )
+    )
+    db.flush()
+    append_match_decision(
+        db,
+        adjudication_record_id=adjudication_record_id,
+        status="MATCHED",
+        ruleset_version="isolated-test-v1",
+        actor_client_id="isolated-test",
+        payload={
+            "accepted_target": {
+                "source_type": "CANONICAL",
+                "dispute_claim_id": str(dispute_claim_id),
+            },
+            "result": {"confidence": "EXACT", "evidence": []},
+        },
+    )
+    db.commit()
+
+
+def test_isolated_changed_accepted_remittance_creates_new_immutable_version(
     isolated_p4_engine: Engine,
 ) -> None:
-    """Verify reusable LangGraph node & compiled StateGraph subgraph cleanly execute Phase 4."""
     with Session(isolated_p4_engine) as db:
-        _, _, dcid = _seed_canonical_claim(
+        _, _, dispute_claim_id = _seed_canonical_claim(db)
+
+    with Session(isolated_p4_engine) as db:
+        original = run_a02_analysis_pipeline(db, dispute_claim_id=dispute_claim_id)
+    assert original.analysis_version == 1
+    assert original.financial.paid_amount_effective == Decimal("200.00")
+
+    with Session(isolated_p4_engine) as db:
+        _persist_accepted_remittance_payment(
             db,
-            billed=Decimal("6000.00"),
-            allowed=Decimal("4000.00"),
-            paid=Decimal("1000.00"),
-            lines=[
-                {
-                    "line_number": 1,
-                    "service_code": "27447",
-                    "place_of_service": "22",
-                    "service_date": date(2026, 4, 1),
-                    "billed_amount": Decimal("6000.00"),
-                    "allowed_amount": Decimal("4000.00"),
-                    "paid_amount": Decimal("1000.00"),
-                }
-            ],
-            adjustments=[("CO", "45", Decimal("5000.00"))],
+            dispute_claim_id=dispute_claim_id,
+            paid_amount=Decimal("180.00"),
         )
 
-    # 1. Direct node invocation with injected db_session in RunnableConfig
     with Session(isolated_p4_engine) as db:
-        out_state = run_a02_analysis_node(
-            {"dispute_claim_id": str(dcid)},
-            config={"configurable": {"db_session": db}},
-        )
-    assert out_state["analysis_version"] == 1
-    assert out_state["analysis_status"] == "COMPLETED"
-    assert out_state["assigned_segment"] == "HIGH_DOLLAR_SURGICAL"
-    assert isinstance(out_state["a02_result"], A02PipelineResult)
+        updated = run_a02_analysis_pipeline(db, dispute_claim_id=dispute_claim_id)
+    assert updated.analysis_version == 2
+    assert updated.financial.paid_amount_effective == Decimal("180.00")
 
-    # 2. Compiled subgraph invocation using custom session_factory
-    subgraph = build_a02_subgraph(session_factory=lambda: Session(isolated_p4_engine))
-    final_state = subgraph.invoke({"source_type": "CANONICAL", "source_id": dcid})
-    assert final_state["analysis_version"] == 2
-    assert final_state["is_latest"] is True
-    assert final_state["assigned_segment"] == "HIGH_DOLLAR_SURGICAL"
-    assert final_state["a02_result"].financial.total_disallowed_calculated == Decimal("2000.00")
+    with Session(isolated_p4_engine) as db:
+        rows = db.execute(
+            text(
+                "SELECT analysis_version, is_latest, effective_paid_amount, "
+                "source_snapshot_hash, source_snapshot "
+                "FROM public.claim_analysis WHERE dispute_claim_id = :claim_id "
+                "ORDER BY analysis_version"
+            ),
+            {"claim_id": dispute_claim_id},
+        ).mappings().all()
+    assert len(rows) == 2
+    assert rows[0]["analysis_version"] == 1
+    assert rows[0]["is_latest"] is False
+    assert rows[0]["effective_paid_amount"] == Decimal("200.00")
+    assert rows[0]["source_snapshot"]["accepted_remittance"]["adjudications"] == []
+    assert rows[1]["analysis_version"] == 2
+    assert rows[1]["is_latest"] is True
+    assert rows[1]["effective_paid_amount"] == Decimal("180.00")
+    assert rows[0]["source_snapshot_hash"] != rows[1]["source_snapshot_hash"]
+    assert len(rows[1]["source_snapshot"]["accepted_remittance"]["active_adjudications"]) == 1

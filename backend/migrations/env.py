@@ -6,7 +6,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from backend.app.core.base import Base
-from backend.app.core.database import DATABASE_URL
+from backend.app.core.database import get_database_url
 from backend.app.modules.provider_preidr import models as _preidr_models  # noqa: F401
 
 config = context.config
@@ -19,7 +19,7 @@ target_metadata = Base.metadata
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode for SQL inspection without a live connection."""
-    url = DATABASE_URL.render_as_string(hide_password=False)
+    url = get_database_url().render_as_string(hide_password=False)
     context.configure(
         url=url,
         target_metadata=target_metadata,
@@ -48,7 +48,7 @@ def run_migrations_online() -> None:
         return
 
     configuration = config.get_section(config.config_ini_section, {})
-    configuration["sqlalchemy.url"] = DATABASE_URL.render_as_string(hide_password=False)
+    configuration["sqlalchemy.url"] = get_database_url().render_as_string(hide_password=False)
 
     connectable = engine_from_config(
         configuration,

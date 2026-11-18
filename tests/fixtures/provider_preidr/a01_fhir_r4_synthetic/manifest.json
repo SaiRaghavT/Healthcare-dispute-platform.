@@ -1,0 +1,41 @@
+{
+  "synthetic": true,
+  "origin": "Hand-authored synthetic development fixtures; no application database data",
+  "fhir_release": "4.0.1",
+  "external_fhir_validation_performed": false,
+  "source_system": "SYNTHETIC_HOSPITAL_EHR",
+  "identifier_system_precedence": [
+    "https://example.invalid/hospital/claim-number",
+    "https://example.invalid/secondary/claim-number"
+  ],
+  "service_code_system_precedence": [
+    "http://www.ama-assn.org/go/cpt",
+    "https://example.invalid/local-service"
+  ],
+  "references": "All SYNTH references are fictitious. Use in-memory mocks only. Do not seed a database.",
+  "cases": [
+    {
+      "file": "01-source-complete.json",
+      "purpose": "Source-complete supported flat service line; all references require mocks",
+      "current_expected": "NORMALIZES; no directory or full R4 validation implied"
+    },
+    {
+      "file": "02-multiple-concepts-and-timestamp.json",
+      "purpose": "Multiple coding/identifier/diagnosis/coverage entries, modifier, offset timestamp",
+      "current_expected": "REJECTED: created is currently date-only",
+      "proposed_expected": "Normalize all concepts; select by configured policy; resolve references; no modifier-specific adjudication"
+    },
+    {
+      "file": "03-missing-net-and-quantity.json",
+      "purpose": "Missing net and quantity despite unitPrice and total",
+      "current_expected": "NORMALIZES with missing-value business warnings",
+      "proposed_expected": "Keep units and net None; never synthesize either"
+    },
+    {
+      "file": "04-invalid-sequence-and-choice.json",
+      "purpose": "Intentionally invalid positive sequence and diagnosis choice",
+      "current_expected": "REJECTED: invalid item sequence",
+      "proposed_expected": "Report both structural issues; never register"
+    }
+  ]
+}

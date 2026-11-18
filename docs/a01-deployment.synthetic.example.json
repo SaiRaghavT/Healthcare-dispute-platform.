@@ -1,0 +1,24 @@
+{
+  "connectors": [
+    {
+      "source_system": "SYNTHETIC_HOSPITAL_EHR",
+      "provider_organization_id": "d1000000-0000-4000-8000-000000000001",
+      "principal_ids": ["d1000000-0000-4000-8000-000000000004"],
+      "source_base_url": "https://example.invalid/fhir",
+      "identifier_systems": ["https://example.invalid/hospital/claim-number"],
+      "service_systems": ["http://www.ama-assn.org/go/cpt"],
+      "modifier_systems": ["http://www.ama-assn.org/go/cpt"],
+      "policy_version": "synthetic-example-v1",
+      "declared_fhir_release": "4.0.1",
+      "references": [
+        {"reference": "Organization/SYNTH-PROVIDER-001", "internal_id": "d1000000-0000-4000-8000-000000000001", "organization_type": "PROVIDER", "is_active": true},
+        {"reference": "Patient/SYNTH-PATIENT-001", "internal_id": "d1000000-0000-4000-8000-000000000002", "is_active": true},
+        {"reference": "Organization/SYNTH-PAYER-001", "internal_id": "d1000000-0000-4000-8000-000000000003", "organization_type": "PAYER", "is_active": true},
+        {"reference": "Coverage/SYNTH-COVERAGE-001", "internal_id": "d1000000-0000-4000-8000-000000000005", "patient_id": "d1000000-0000-4000-8000-000000000002", "payer_organization_id": "d1000000-0000-4000-8000-000000000003", "is_active": true, "period_start": "2026-01-01", "period_end": "2026-12-31"},
+        {"reference": "Coverage/SYNTH-COVERAGE-002", "internal_id": "d1000000-0000-4000-8000-000000000006", "patient_id": "d1000000-0000-4000-8000-000000000002", "payer_organization_id": "d1000000-0000-4000-8000-000000000003", "is_active": true, "period_start": "2026-01-01", "period_end": "2026-12-31"},
+        {"reference": "Condition/SYNTH-CONDITION-001", "internal_id": "d1000000-0000-4000-8000-000000000007", "patient_id": "d1000000-0000-4000-8000-000000000002", "is_active": true},
+        {"reference": "DocumentReference/SYNTH-DOCUMENT-001", "internal_id": "d1000000-0000-4000-8000-000000000008", "patient_id": "d1000000-0000-4000-8000-000000000002", "is_active": true}
+      ]
+    }
+  ]
+}

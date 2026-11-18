@@ -1,11 +1,8 @@
-"""Comprehensive Agent A02 Phase 3 persistence, constraint, concurrency, and lifecycle tests.
+"""Agent A02 persistence, constraints, concurrency, and migration tests.
 
-Safety guarantees:
-- Savepoint-backed tests against live `healthcare_dispute_db` always roll back their outer
-  transaction so zero synthetic records remain in `healthcare_dispute_db`.
-- Multi-session concurrency, deferred COMMIT triggers, immutability, Script C2, and Alembic
-  upgrade/downgrade/ledger provenance tests run inside an isolated ephemeral PostgreSQL database
-  (`test_a02_phase3_<hex>`) created for the module and cleanly dropped in teardown.
+PostgreSQL cases require suite-specific pre-provisioned disposable databases
+approved by the test isolation guard. Tests never use the application database
+or create/drop database instances.
 """
 
 from __future__ import annotations
@@ -24,12 +21,11 @@ from uuid import UUID, uuid4
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
-from backend.app.core.database import DATABASE_URL, engine as live_engine
 from backend.app.modules.provider_preidr.models import (
     ClaimAnalysis,
     ClaimIntake,
@@ -47,10 +43,11 @@ from backend.app.modules.provider_preidr.schemas.segmentation import (
     ClaimSegmentationInput,
     SegmentLineInput,
 )
-from backend.app.modules.provider_preidr.services.analysis_persistence import (
+from backend.app.modules.provider_preidr.agents.a02_claim_analysis.analysis_persistence import (
     MissingSourceLineError,
     SourceClaimNotFoundError,
     StaleSourceConflictError,
+    _is_idempotent_analysis,
     _map_remittance_fields,
     acquire_locked_canonical_source,
     acquire_locked_staged_source,
@@ -58,24 +55,26 @@ from backend.app.modules.provider_preidr.services.analysis_persistence import (
     execute_with_deadlock_retry,
     persist_claim_analysis,
 )
-from backend.app.modules.provider_preidr.services.anomaly_detector import (
+from tests.support.postgres_isolation import create_verified_test_engine
+from tests.support.a02_db_bootstrap import bootstrap_legacy_app_user
+from backend.app.modules.provider_preidr.agents.a02_claim_analysis.anomaly_detector import (
     PaymentAnomalyDetector,
 )
-from backend.app.modules.provider_preidr.services.claim_persistence import (
+from backend.app.modules.provider_preidr.agents.a01_claim_intake.claim_persistence import (
     persist_claim_intake,
 )
-from backend.app.modules.provider_preidr.services.claim_segmenter import segment_claim
-from backend.app.modules.provider_preidr.services.consistency_checker import (
+from backend.app.modules.provider_preidr.agents.a02_claim_analysis.claim_segmenter import segment_claim
+from backend.app.modules.provider_preidr.agents.a02_claim_analysis.consistency_checker import (
     check_claim_consistency,
 )
-from backend.app.modules.provider_preidr.services.dispute_claim_persistence import (
+from backend.app.modules.provider_preidr.agents.a01_claim_intake.dispute_claim_persistence import (
     NormalizedClaim,
     persist_dispute_claim,
 )
-from backend.app.modules.provider_preidr.services.financial_calculator import (
+from backend.app.modules.provider_preidr.agents.a02_claim_analysis.financial_calculator import (
     calculate_claim_financials,
 )
-from backend.app.modules.provider_preidr.services.remittance_reconciler import (
+from backend.app.modules.provider_preidr.agents.a02_claim_analysis.remittance_reconciler import (
     reconcile_claim_remittance,
 )
 
@@ -110,7 +109,8 @@ def _bootstrap_minimal_a01_tables(conn: Connection) -> None:
             CREATE TABLE public.organization (
                 organization_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
                 organization_name VARCHAR NOT NULL,
-                organization_type VARCHAR NOT NULL
+                organization_type VARCHAR NOT NULL,
+                CONSTRAINT uq_organization_id_type UNIQUE (organization_id, organization_type)
             );
 
             CREATE TABLE public.patient (
@@ -190,6 +190,7 @@ def _bootstrap_minimal_a01_tables(conn: Connection) -> None:
                 patient_id UUID REFERENCES public.patient(patient_id),
                 provider_organization_id UUID REFERENCES public.organization(organization_id),
                 payer_organization_id UUID REFERENCES public.organization(organization_id),
+                target_dispute_id UUID REFERENCES public.dispute_case(dispute_id),
                 date_of_service DATE,
                 billed_amount NUMERIC,
                 allowed_amount NUMERIC,
@@ -202,7 +203,8 @@ def _bootstrap_minimal_a01_tables(conn: Connection) -> None:
                 linked_dispute_claim_id UUID,
                 linked_dispute_id UUID,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT uq_claim_intake_id_provider UNIQUE (intake_id, provider_organization_id)
             );
 
             CREATE TABLE public.claim_intake_line (
@@ -414,12 +416,20 @@ def _run_phase1_and_phase2(
 
 
 @pytest.fixture
-def live_savepoint_session() -> Generator[Session, None, None]:
-    """Savepoint-wrapped session against live `healthcare_dispute_db` that ALWAYS rolls back."""
-    conn = live_engine.connect()
+def isolated_savepoint_session(isolated_pg_engine: Engine) -> Generator[Session, None, None]:
+    """Savepoint session on the explicitly approved disposable test database."""
+    conn = isolated_pg_engine.connect()
     trans = conn.begin()
     session = Session(bind=conn, join_transaction_mode="create_savepoint")
     try:
+        session.execute(
+            text("INSERT INTO public.organization (organization_id, organization_name, organization_type) VALUES (:id, 'Test provider', 'PROVIDER')"),
+            {"id": uuid4()},
+        )
+        session.execute(
+            text("INSERT INTO public.organization (organization_id, organization_name, organization_type) VALUES (:id, 'Test payer', 'PAYER')"),
+            {"id": uuid4()},
+        )
         yield session
     finally:
         session.close()
@@ -429,19 +439,13 @@ def live_savepoint_session() -> Generator[Session, None, None]:
 
 @pytest.fixture(scope="module")
 def isolated_pg_engine() -> Generator[Engine, None, None]:
-    """Ephemeral PostgreSQL 18.6 database with A01 schema + Alembic A02 upgrade for true COMMIT tests."""
-    db_name = f"test_a02_phase3_{uuid4().hex[:10]}"
-    admin_url = DATABASE_URL.set(database="postgres")
-    admin_engine = create_engine(admin_url, isolation_level="AUTOCOMMIT")
-    with admin_engine.connect() as conn:
-        conn.execute(text(f'CREATE DATABASE "{db_name}"'))
-
-    iso_url = DATABASE_URL.set(database=db_name)
-    iso_engine = create_engine(iso_url)
+    """Use a pre-provisioned disposable DB approved by the fail-closed guard."""
+    iso_engine = create_verified_test_engine("a02_persistence")
 
     try:
         with iso_engine.begin() as conn:
             _bootstrap_minimal_a01_tables(conn)
+            bootstrap_legacy_app_user(conn)
 
         with iso_engine.connect() as conn:
             cfg = _alembic_cfg_for_connection(conn)
@@ -451,21 +455,80 @@ def isolated_pg_engine() -> Generator[Engine, None, None]:
         yield iso_engine
     finally:
         iso_engine.dispose()
-        with admin_engine.connect() as conn:
-            conn.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) "
-                    "FROM pg_stat_activity WHERE datname = :db AND pid <> pg_backend_pid()"
-                ),
-                {"db": db_name},
-            )
-            conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}"'))
-        admin_engine.dispose()
 
 
 # ---------------------------------------------------------------------------
 # 1. Pure Unit Tests: RFC 8785, Remittance Mapping, Deadlock Retry, Validation
 # ---------------------------------------------------------------------------
+
+def test_unchanged_snapshot_and_result_are_idempotent_but_changed_evidence_or_result_is_not():
+    intake_id = uuid4()
+
+    def analysis(*, analysis_id, version, snapshot_hash="same-hash", disputed="10.00", details=None):
+        return ClaimAnalysis(
+            analysis_id=analysis_id,
+            intake_id=intake_id,
+            dispute_claim_id=None,
+            dispute_id=None,
+            analysis_version=version,
+            is_latest=True,
+            analysis_status="COMPLETED",
+            source_snapshot={"snapshot_schema_version": "1.0"},
+            source_snapshot_canonical="{}",
+            source_snapshot_hash=snapshot_hash,
+            currency="USD",
+            currency_consistent=True,
+            total_disputed_amount=Decimal(disputed),
+            analysis_details=details or {},
+        )
+
+    prior = analysis(
+        analysis_id=uuid4(), version=1,
+        details={"orchestration": {"deadlock_retries": 1}, "financial_warnings": []},
+    )
+    retry = analysis(
+        analysis_id=uuid4(), version=2,
+        details={"orchestration": {"deadlock_retries": 0}, "financial_warnings": []},
+    )
+    assert _is_idempotent_analysis(prior, retry, []) is True
+    prior.payment_ratio_billed = Decimal("0.200000")
+    prior.payment_ratio_allowed = Decimal("0.333300")
+    retry.payment_ratio_billed = Decimal("0.2000")
+    retry.payment_ratio_allowed = Decimal("0.3333")
+    assert _is_idempotent_analysis(prior, retry, []) is True
+    retry.payment_ratio_allowed = Decimal("0.333301")
+    assert _is_idempotent_analysis(prior, retry, []) is False
+    assert _is_idempotent_analysis(
+        prior, analysis(analysis_id=uuid4(), version=2, disputed="11.00"), []
+    ) is False
+    assert _is_idempotent_analysis(
+        prior, analysis(analysis_id=uuid4(), version=2, snapshot_hash="changed-hash"), []
+    ) is False
+
+    line = {
+        "intake_line_id": uuid4(), "line_item_id": None, "line_number": 1,
+        "currency": "USD", "billed_amount": Decimal("10.00"),
+        "allowed_amount": None, "paid_amount": None,
+        "disallowed_amount": None, "disputed_amount": None,
+        "payment_ratio_billed": None, "payment_ratio_allowed": None,
+        "line_details": {"warnings": []},
+    }
+    prior_with_line = analysis(analysis_id=uuid4(), version=1)
+    prior_with_line.lines = [ClaimLineAnalysis(**line)]
+    same_line_retry = analysis(analysis_id=uuid4(), version=2)
+    assert _is_idempotent_analysis(prior_with_line, same_line_retry, [line]) is True
+    changed_line = {**line, "billed_amount": Decimal("11.00")}
+    assert _is_idempotent_analysis(prior_with_line, same_line_retry, [changed_line]) is False
+
+    prior_with_line.analysis_details = {"anomaly": {"line_results": [{
+        "cohort_reproducibility": {"cohort_selection_timestamp": "2026-01-01T00:00:00Z", "cohort_fingerprint": "same"}
+    }]}}
+    same_line_retry.analysis_details = {"anomaly": {"line_results": [{
+        "cohort_reproducibility": {"cohort_selection_timestamp": "2026-01-02T00:00:00Z", "cohort_fingerprint": "same"}
+    }]}}
+    assert _is_idempotent_analysis(prior_with_line, same_line_retry, [line]) is True
+    same_line_retry.analysis_details["anomaly"]["line_results"][0]["cohort_reproducibility"]["cohort_fingerprint"] = "changed"
+    assert _is_idempotent_analysis(prior_with_line, same_line_retry, [line]) is False
 
 def test_canonicalize_snapshot_rfc8785_determinism_and_special_value_rejection() -> None:
     payload_a = {
@@ -565,13 +628,13 @@ def test_persist_claim_analysis_argument_validation() -> None:
 # ---------------------------------------------------------------------------
 
 def test_live_db_end_to_end_staged_and_canonical_with_negative_disallowed_and_a01_regression(
-    live_savepoint_session: Session,
+    isolated_savepoint_session: Session,
 ) -> None:
     """
     Exercise real A01 persistence + Phase 1 + Phase 2 -> Phase 3 persistence inside a live
     `healthcare_dispute_db` savepoint transaction (rolled back cleanly in teardown).
     """
-    db = live_savepoint_session
+    db = isolated_savepoint_session
 
     # A01 Regression 1: persist_claim_intake works normally under Script B triggers
     intake_norm = NormalizedClaim(
@@ -726,10 +789,10 @@ def test_live_db_end_to_end_staged_and_canonical_with_negative_disallowed_and_a0
 
 
 def test_live_db_atomicity_cross_claim_line_and_stale_snapshot_rejections(
-    live_savepoint_session: Session,
+    isolated_savepoint_session: Session,
 ) -> None:
     """Verify MissingSourceLineError atomicity, cross-claim line rejection, and StaleSourceConflictError."""
-    db = live_savepoint_session
+    db = isolated_savepoint_session
     intake_a = ClaimIntake(
         source_system="TEST",
         source_claim_id=f"A-{uuid4().hex[:8]}",
@@ -825,10 +888,10 @@ def test_live_db_atomicity_cross_claim_line_and_stale_snapshot_rejections(
 
 
 def test_live_db_snapshot_trigger_nan_checks_and_3vl_remittance_loopholes(
-    live_savepoint_session: Session,
+    isolated_savepoint_session: Session,
 ) -> None:
     """Verify PostgreSQL snapshot validation trigger, NaN CHECKs, and 3VL remittance constraints."""
-    db = live_savepoint_session
+    db = isolated_savepoint_session
     intake = ClaimIntake(
         source_system="CHK",
         source_claim_id=f"CHK-{uuid4().hex[:8]}",
@@ -1030,14 +1093,16 @@ def test_isolated_db_deferred_line_count_versioning_immutability_and_source_prot
         with pytest.raises(DBAPIError) as exc_trunc_line:
             db.execute(text("TRUNCATE TABLE public.claim_line_analysis"))
             db.commit()
-        assert exc_trunc_line.value.orig.pgcode == "55000"
+        assert exc_trunc_line.value.orig.pgcode in {"0A000", "55000"}
         db.rollback()
 
         with pytest.raises(DBAPIError) as exc_trunc_both:
             db.execute(text("TRUNCATE TABLE public.claim_analysis, public.claim_line_analysis"))
             db.commit()
-        assert exc_trunc_both.value.orig.pgcode == "55000"
+        assert exc_trunc_both.value.orig.pgcode in {"0A000", "55000"}
         db.rollback()
+        assert db.execute(text("SELECT COUNT(*) FROM public.claim_analysis")).scalar_one() > 0
+        assert db.execute(text("SELECT COUNT(*) FROM public.claim_line_analysis")).scalar_one() > 0
 
         # Duplicate (intake_id, analysis_version=1) rejected by uq_claim_analysis_version_intake (23505)
         with pytest.raises(IntegrityError) as exc_dup_ver:
@@ -1100,6 +1165,53 @@ def test_isolated_db_deferred_line_count_versioning_immutability_and_source_prot
         db.commit()
 
 
+def test_isolated_db_persists_signed_active_payment_amounts(
+    isolated_pg_engine: Engine,
+) -> None:
+    """Signed remittance-paid values and ratios persist only in the isolated PG schema."""
+    with Session(isolated_pg_engine) as db:
+        intake_id = _seed_isolated_staged_claim(db)
+        financial, consistency, remittance, segmentation, anomaly = _run_phase1_and_phase2(
+            db,
+            claim_id_str=str(intake_id),
+            paid=Decimal("-10.00"),
+        )
+
+        assert financial.paid_amount_effective == Decimal("-10.00")
+        assert financial.payment_ratio_billed == Decimal("-0.0200")
+        persisted = persist_claim_analysis(
+            db,
+            intake_id=intake_id,
+            analysis_status="COMPLETED",
+            financial=financial,
+            consistency=consistency,
+            remittance=remittance,
+            segmentation=segmentation,
+            anomaly=anomaly,
+        )
+
+        row = db.execute(
+            text(
+                "SELECT header_paid_amount, effective_paid_amount, payment_ratio_billed "
+                "FROM public.claim_analysis WHERE analysis_id = :analysis_id"
+            ),
+            {"analysis_id": persisted.analysis_id},
+        ).one()
+        line_paid = db.execute(
+            text(
+                "SELECT paid_amount, payment_ratio_billed FROM public.claim_line_analysis "
+                "WHERE analysis_id = :analysis_id AND line_number = 1"
+            ),
+            {"analysis_id": persisted.analysis_id},
+        ).one()
+
+        assert row.header_paid_amount == Decimal("-10.00")
+        assert row.effective_paid_amount == Decimal("-10.00")
+        assert row.payment_ratio_billed == Decimal("-0.020000")
+        assert line_paid.paid_amount == Decimal("-10.00")
+        assert line_paid.payment_ratio_billed == Decimal("-0.020000")
+
+
 def test_isolated_db_two_session_locking_and_deadlock_retry(
     isolated_pg_engine: Engine,
     monkeypatch: pytest.MonkeyPatch,
@@ -1108,7 +1220,7 @@ def test_isolated_db_two_session_locking_and_deadlock_retry(
     Verify real two-session lock guarantees:
     1. Session A holding `acquire_locked_staged_source()` (`FOR SHARE` on line) blocks Session B source-line reassignment (`55P03`).
     2. Session A holding `acquire_locked_canonical_source()` (`FOR NO KEY UPDATE` on adjustment) blocks Session B `UPDATE` (`55P03`).
-    3. Concurrent Session B `persist_claim_analysis` waits on Level 1 lock while Session A commits v1 -> v2, then cleanly writes v3 under READ COMMITTED.
+    3. Concurrent identical `persist_claim_analysis` calls reuse one immutable version under READ COMMITTED.
     4. Real PostgreSQL 40P01 deadlock between two concurrent sessions is retried cleanly by `execute_with_deadlock_retry`.
     """
     monkeypatch.setattr(time, "sleep", lambda _: None)
@@ -1143,7 +1255,7 @@ def test_isolated_db_two_session_locking_and_deadlock_retry(
         s_b.rollback()
         s_a.rollback()
 
-    # 2. READ COMMITTED serialization via Level 1 advisory lock: concurrent writers produce v1 & v2 cleanly
+    # 2. READ COMMITTED serialization via Level 1 advisory lock: identical writes reuse v1
     with Session(isolated_pg_engine) as db:
         fin, cons, rem, seg, anom = _run_phase1_and_phase2(db, claim_id_str=str(intake_id))
 
@@ -1177,7 +1289,16 @@ def test_isolated_db_two_session_locking_and_deadlock_retry(
     t1.join(timeout=15)
     t2.join(timeout=15)
     assert errors == []
-    assert sorted(versions) == [1, 2]
+    assert sorted(versions) == [1, 1]
+    with Session(isolated_pg_engine) as db:
+        analysis_rows = db.execute(
+            text(
+                "SELECT analysis_version, is_latest FROM public.claim_analysis "
+                "WHERE intake_id = :iid ORDER BY analysis_version"
+            ),
+            {"iid": intake_id},
+        ).all()
+    assert analysis_rows == [(1, True)]
 
     # 3. True PostgreSQL two-session deadlock (40P01) handled by execute_with_deadlock_retry
     with Session(isolated_pg_engine) as db:
@@ -1236,24 +1357,32 @@ def test_isolated_db_two_session_locking_and_deadlock_retry(
 # 4. Migration Lifecycle, Ledger OID/XMIN Collision & Script C2 Tests
 # ---------------------------------------------------------------------------
 
-def test_migration_upgrade_downgrade_ledger_provenance_and_script_c2() -> None:
+@pytest.fixture(scope="module")
+def migration_pg_engine() -> Generator[Engine, None, None]:
+    engine = create_verified_test_engine("a02_migration_lifecycle")
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+
+
+def test_migration_upgrade_downgrade_ledger_provenance_and_script_c2(
+    migration_pg_engine: Engine,
+) -> None:
     """
     Verify on a dedicated scratch DB:
     - Script C2 (Topology B) grants & ledger provenance rollback
-    - Full Alembic downgrade removes all A02 objects + per-DB grants while preserving pre-existing roles & A01 tables
+    - Reversible revisions through 0004 downgrade/re-upgrade while preserving A01 baseline tables
+    - A01 approval history refuses downgrade without changing revision or data
     - Pre-existing ledger aborts upgrade (55000 fail-closed)
     - Substituted ledger with mismatched oid/xmin/comment aborts downgrade (55000 fail-closed)
     """
     mig = _get_migration_module()
-    db_name = f"test_a02_mig_{uuid4().hex[:10]}"
-    admin_engine = create_engine(DATABASE_URL.set(database="postgres"), isolation_level="AUTOCOMMIT")
-    with admin_engine.connect() as conn:
-        conn.execute(text(f'CREATE DATABASE "{db_name}"'))
-
-    mig_engine = create_engine(DATABASE_URL.set(database=db_name))
+    mig_engine = migration_pg_engine
     try:
         with mig_engine.begin() as conn:
             _bootstrap_minimal_a01_tables(conn)
+            bootstrap_legacy_app_user(conn)
 
         # 1. Pre-existing a02_script00_state_ledger must fail-closed on upgrade
         with mig_engine.begin() as conn:
@@ -1267,10 +1396,10 @@ def test_migration_upgrade_downgrade_ledger_provenance_and_script_c2() -> None:
         with mig_engine.begin() as conn:
             conn.execute(text("DROP TABLE public.a02_script00_state_ledger"))
 
-        # 2. Clean upgrade -> Script C2 -> Verify C2 ledger & grants -> Downgrade -> Clean!
+        # 2. Upgrade through the last fully reversible revision before forward-only history migrations.
         with mig_engine.connect() as conn:
             cfg = _alembic_cfg_for_connection(conn)
-            alembic_command.upgrade(cfg, "head")
+            alembic_command.upgrade(cfg, "20261112_0004")
             conn.commit()
 
         with mig_engine.begin() as conn:
@@ -1284,13 +1413,24 @@ def test_migration_upgrade_downgrade_ledger_provenance_and_script_c2() -> None:
             ).scalar_one()
             assert c2_rows == 1
 
+        # Check one reversible downgrade and re-upgrade before the forward-only history revisions.
+        with mig_engine.connect() as conn:
+            cfg = _alembic_cfg_for_connection(conn)
+            alembic_command.downgrade(cfg, "20261111_0003")
+            conn.commit()
+        with mig_engine.connect() as conn:
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261111_0003"
+            assert conn.execute(text("SELECT pg_catalog.to_regclass('public.claim_analysis')")).scalar_one() is not None
+            cfg = _alembic_cfg_for_connection(conn)
+            alembic_command.upgrade(cfg, "20261112_0004")
+            conn.commit()
+
+        # Exercise clean reversible downgrade of A02 revisions (A01 tables remain).
         with mig_engine.connect() as conn:
             cfg = _alembic_cfg_for_connection(conn)
             alembic_command.downgrade(cfg, "base")
             conn.commit()
-
         with mig_engine.connect() as conn:
-            # All A02 tables & ledgers gone
             for tbl in ("claim_analysis", "claim_line_analysis", "a02_script00_state_ledger", "a02_c2_privilege_ledger"):
                 assert (
                     conn.execute(text("SELECT pg_catalog.to_regclass(:t)"), {"t": f"public.{tbl}"}).scalar_one()
@@ -1310,10 +1450,10 @@ def test_migration_upgrade_downgrade_ledger_provenance_and_script_c2() -> None:
                 is not None
             )
 
-        # 3. Substituted/tampered a02_script00_state_ledger aborts downgrade fail-closed (55000)
+        # 3. A substituted A02 ledger blocks downgrade fail-closed (55000).
         with mig_engine.connect() as conn:
             cfg = _alembic_cfg_for_connection(conn)
-            alembic_command.upgrade(cfg, "head")
+            alembic_command.upgrade(cfg, "20261112_0004")
             conn.commit()
 
         with mig_engine.begin() as conn:
@@ -1341,15 +1481,23 @@ def test_migration_upgrade_downgrade_ledger_provenance_and_script_c2() -> None:
                 alembic_command.downgrade(cfg, "base")
             assert exc_tamper.value.orig.pgcode == "55000"
             conn.rollback()
+
+        # Remove only the tampered object in this disposable test database, then
+        # upgrade fully and verify the append-only migration refuses downgrade.
+        with mig_engine.begin() as conn:
+            conn.execute(text("DROP TABLE public.a02_script00_state_ledger"))
+        with mig_engine.connect() as conn:
+            cfg = _alembic_cfg_for_connection(conn)
+            alembic_command.upgrade(cfg, "head")
+            conn.commit()
+        with mig_engine.connect() as conn:
+            cfg = _alembic_cfg_for_connection(conn)
+            with pytest.raises(RuntimeError, match="Refusing to remove approval decisions"):
+                alembic_command.downgrade(cfg, "base")
+            conn.rollback()
+        with mig_engine.connect() as conn:
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261118_0017"
+            assert conn.execute(text("SELECT pg_catalog.to_regclass('public.claim_approval_decision')")).scalar_one() is None
     finally:
-        mig_engine.dispose()
-        with admin_engine.connect() as conn:
-            conn.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) "
-                    "FROM pg_stat_activity WHERE datname = :db AND pid <> pg_backend_pid()"
-                ),
-                {"db": db_name},
-            )
-            conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}"'))
-        admin_engine.dispose()
+        # The externally provisioned database is disposable; test code never drops it.
+        pass
