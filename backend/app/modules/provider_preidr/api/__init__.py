@@ -7,6 +7,15 @@ from backend.app.modules.provider_preidr.api.a01_claim_intake import (
 )
 from backend.app.modules.provider_preidr.api.auth import router as auth_router
 from backend.app.modules.provider_preidr.api.canonical_claims import router as canonical_claim_router
+from backend.app.modules.provider_preidr.agents.document_intake.router import (
+    router as document_router,
+)
+from backend.app.modules.provider_preidr.agents.document_intelligence.router import (
+    router as document_intelligence_router,
+)
+from backend.app.modules.provider_preidr.agents.evidence_readiness.router import (
+    router as evidence_readiness_router,
+)
 
 app = FastAPI(
     title="Provider Pre-IDR Engine API",
@@ -20,6 +29,18 @@ app = FastAPI(
 app.include_router(provider_preidr_router)
 app.include_router(auth_router)
 app.include_router(canonical_claim_router)
+app.include_router(
+    document_router,
+    prefix="/api/v1/provider-preidr",
+)
+app.include_router(
+    document_intelligence_router,
+    prefix="/api/v1/provider-preidr",
+)
+app.include_router(
+    evidence_readiness_router,
+    prefix="/api/v1/provider-preidr",
+)
 
 # Optional routers if present
 try:
