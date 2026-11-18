@@ -1,5 +1,6 @@
 
 from typing import Literal
+from datetime import date
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,6 +14,19 @@ class ReferenceCandidate(BaseModel):
     entity_id: UUID
     organization_type: Literal["PROVIDER", "PAYER", "ADMIN", "OTHER"] | None = None
     is_active: bool | None = None
+
+
+class RelatedResourceCandidate(BaseModel):
+    """Trusted resolver result, never populated from an incoming Claim."""
+    model_config = ConfigDict(extra="forbid")
+    entity_id: UUID
+    provider_organization_id: UUID
+    patient_id: UUID
+    payer_organization_id: UUID | None = None
+    source_system: str
+    is_active: bool
+    period_start: date | None = None
+    period_end: date | None = None
 
 
 class ReferenceDirectory(BaseModel):
@@ -31,6 +45,12 @@ class ReferenceDirectory(BaseModel):
     organizations: dict[str, list[ReferenceCandidate]] = Field(
         default_factory=dict
     )
+    related_resources: dict[str, list[RelatedResourceCandidate]] = Field(default_factory=dict)
+    # Optional trusted source base. Absolute references must match it in strict mode.
+    source_base_url: str | None = None
+    source_system: str | None = None
+    provider_organization_id: UUID | None = None
+    trusted_scope: bool = False
 
 
 class ReferenceIssue(BaseModel):
@@ -41,12 +61,37 @@ class ReferenceIssue(BaseModel):
     message: str
 
 
+ReferenceStatus = Literal[
+    "RESOLVED",
+    "MISSING_REQUIRED_REFERENCES",
+    "REFERENCE_NOT_FOUND",
+    "REFERENCE_INACTIVE",
+    "REFERENCE_AMBIGUOUS",
+    "INVALID_REFERENCE",
+    "MIXED_REFERENCE_ISSUES",
+]
+
+EntityReferenceState = Literal[
+    "RESOLVED",
+    "MISSING",
+    "NOT_FOUND",
+    "INACTIVE",
+    "AMBIGUOUS",
+    "INVALID",
+]
+
+
 class ResolvedClaimReferences(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     patient_id: UUID | None = None
     provider_organization_id: UUID | None = None
     payer_organization_id: UUID | None = None
+
+    reference_status: ReferenceStatus = "RESOLVED"
+    patient_status: EntityReferenceState = "MISSING"
+    provider_status: EntityReferenceState = "MISSING"
+    payer_status: EntityReferenceState = "MISSING"
 
     is_valid: bool
     errors: list[ReferenceIssue] = Field(default_factory=list)
@@ -68,7 +113,7 @@ class DuplicateCandidate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     existing_claim_id: str
-    match_type: Literal["EXACT_SOURCE_ID", "ATTRIBUTE_MATCH"]
+    match_type: Literal["EXACT_SOURCE_ID", "ATTRIBUTE_MATCH", "RESOURCE_REPLAY", "RESOURCE_CONFLICT", "RESOURCE_REVISION", "BUSINESS_IDENTIFIER"]
     confidence: Literal["HIGH", "MEDIUM"]
     reasons: list[str] = Field(min_length=1)
 

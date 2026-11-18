@@ -1,4 +1,7 @@
-﻿from sqlalchemy import (
+from uuid import UUID as PyUUID
+from sqlalchemy import event, select, inspect
+
+from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
@@ -19,6 +22,19 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from backend.app.core.base import Base
 
 
+def validate_source_update(previous, current):
+    """Keep captured evidence immutable while allowing review metadata/status."""
+    old = previous.get("validation_result") or {}
+    if "_a01_source" not in old:
+        return
+    new = current.get("validation_result") or {}
+    if old["_a01_source"] != new.get("_a01_source") or any(
+        previous.get(key) != current.get(key) for key in
+        ("raw_source", "source_system", "source_claim_id", "provider_organization_id")
+    ):
+        raise ValueError("Captured A01 source evidence is immutable")
+
+
 class ClaimIntake(Base):
     """Normalized claim received before a formal dispute exists."""
 
@@ -32,8 +48,14 @@ class ClaimIntake(Base):
         CheckConstraint(
             "intake_status IN "
             "('RECEIVED', 'VALIDATION_FAILED', 'REFERENCE_FAILED', "
+            "'PENDING_REVIEW', 'APPROVED', 'REJECTED', 'RETURNED_FOR_CORRECTION', "
             "'READY_FOR_REVIEW', 'DUPLICATE_REVIEW', 'READY_TO_LINK', 'LINKED')",
             name="chk_claim_intake_status",
+        ),
+        UniqueConstraint(
+            "intake_id",
+            "provider_organization_id",
+            name="uq_claim_intake_id_provider",
         ),
         CheckConstraint(
             "(billed_amount IS NULL OR billed_amount >= 0) "
@@ -99,6 +121,34 @@ class ClaimIntake(Base):
             name="fk_claim_intake_provider",
         ),
     )
+    @property
+    def target_dispute_id(self) -> PyUUID | None:
+        validation = getattr(self, "validation_result", None) or {}
+        if "_a01_source" in validation:
+            value = validation.get("_a01_workflow", {}).get("target_dispute_id")
+            return PyUUID(value) if value else self.linked_dispute_id
+        if isinstance(getattr(self, "raw_source", None), dict):
+            val = self.raw_source.get("target_dispute_id")
+            if val:
+                return PyUUID(str(val)) if not isinstance(val, PyUUID) else val
+        return self.linked_dispute_id
+
+    @target_dispute_id.setter
+    def target_dispute_id(self, value: PyUUID | None) -> None:
+        normalized = (
+            value if (value is None or isinstance(value, PyUUID)) else PyUUID(str(value))
+        )
+        validation = getattr(self, "validation_result", None) or {}
+        if "_a01_source" in validation:
+            self.validation_result = {**validation, "_a01_workflow": {"target_dispute_id": str(normalized) if normalized else None}}
+            return
+        # Assign a fresh JSON value so SQLAlchemy tracks updates on loaded rows.
+        source = dict(self.raw_source) if isinstance(self.raw_source, dict) else {}
+        if normalized is not None:
+            source["target_dispute_id"] = str(normalized)
+        else:
+            source.pop("target_dispute_id", None)
+        self.raw_source = source
     payer_organization_id: Mapped[UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey(
@@ -148,6 +198,50 @@ class ClaimIntake(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+
+    @property
+    def reference_status(self) -> str | None:
+        from backend.app.modules.provider_preidr.agents.a01_claim_intake.reference_validator import (
+            summarize_reference_validation,
+        )
+
+        status, _ = summarize_reference_validation(
+            self.validation_result,
+            patient_id=self.patient_id,
+            provider_organization_id=self.provider_organization_id,
+            payer_organization_id=self.payer_organization_id,
+        )
+        return status
+
+    @property
+    def reference_summary(self) -> dict | None:
+        from backend.app.modules.provider_preidr.agents.a01_claim_intake.reference_validator import (
+            summarize_reference_validation,
+        )
+
+        _, summary = summarize_reference_validation(
+            self.validation_result,
+            patient_id=self.patient_id,
+            provider_organization_id=self.provider_organization_id,
+            payer_organization_id=self.payer_organization_id,
+        )
+        return summary
+
+    @property
+    def a02_eligible(self) -> bool:
+        return str(self.intake_status or "").strip().upper() not in (
+            "REFERENCE_FAILED",
+            "VALIDATION_FAILED",
+        )
+
+    @property
+    def a02_ineligible_reason(self) -> str | None:
+        status = str(self.intake_status or "").strip().upper()
+        if status == "REFERENCE_FAILED":
+            return "Entity reference validation failed; resolve missing or invalid Patient/Provider/Payer references before running A02 analysis."
+        if status == "VALIDATION_FAILED":
+            return "Mandatory business validation checks failed; resolve claim validation errors before running A02 analysis."
+        return None
 
 
 class ClaimIntakeLine(Base):
@@ -229,3 +323,14 @@ class ClaimIntakeLine(Base):
     )
 
     intake: Mapped["ClaimIntake"] = relationship(back_populates="lines")
+
+
+@event.listens_for(ClaimIntake, "before_update")
+def protect_captured_source(mapper, connection, target):
+    fields = ("validation_result", "raw_source", "source_system", "source_claim_id", "provider_organization_id")
+    state = inspect(target)
+    if not any(state.attrs[key].history.has_changes() for key in fields):
+        return
+    previous = connection.execute(select(*(ClaimIntake.__table__.c[key] for key in fields))
+        .where(ClaimIntake.intake_id == target.intake_id)).mappings().one()
+    validate_source_update(previous, {key: getattr(target, key) for key in fields})

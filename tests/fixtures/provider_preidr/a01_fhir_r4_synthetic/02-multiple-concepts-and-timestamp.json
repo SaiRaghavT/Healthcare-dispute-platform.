@@ -1,0 +1,164 @@
+{
+  "resourceType": "Claim",
+  "id": "SYNTH-R4-002",
+  "meta": {
+    "versionId": "synthetic-vA",
+    "tag": [
+      {
+        "system": "https://example.invalid/fixture-tags",
+        "code": "SYNTHETIC",
+        "display": "Entirely synthetic test resource"
+      }
+    ]
+  },
+  "identifier": [
+    {
+      "use": "official",
+      "system": "https://example.invalid/hospital/claim-number",
+      "value": "SYNTH-CLAIM-002"
+    },
+    {
+      "use": "secondary",
+      "system": "https://example.invalid/secondary/claim-number",
+      "value": "SYNTH-SECONDARY-002"
+    }
+  ],
+  "status": "active",
+  "type": {
+    "coding": [
+      {
+        "system": "http://terminology.hl7.org/CodeSystem/claim-type",
+        "code": "professional"
+      }
+    ]
+  },
+  "use": "claim",
+  "patient": {
+    "reference": "Patient/SYNTH-PATIENT-001"
+  },
+  "created": "2026-11-01T23:30:00-05:00",
+  "provider": {
+    "reference": "Organization/SYNTH-PROVIDER-001"
+  },
+  "insurer": {
+    "reference": "Organization/SYNTH-PAYER-001"
+  },
+  "priority": {
+    "coding": [
+      {
+        "system": "http://terminology.hl7.org/CodeSystem/processpriority",
+        "code": "normal"
+      }
+    ]
+  },
+  "diagnosis": [
+    {
+      "sequence": 1,
+      "diagnosisCodeableConcept": {
+        "coding": [
+          {
+            "system": "http://hl7.org/fhir/sid/icd-10-cm",
+            "code": "Z00.00"
+          }
+        ]
+      }
+    },
+    {
+      "sequence": 2,
+      "diagnosisReference": {
+        "reference": "Condition/SYNTH-CONDITION-001"
+      }
+    }
+  ],
+  "insurance": [
+    {
+      "sequence": 1,
+      "focal": true,
+      "coverage": {
+        "reference": "Coverage/SYNTH-COVERAGE-001"
+      }
+    },
+    {
+      "sequence": 2,
+      "focal": false,
+      "coverage": {
+        "reference": "Coverage/SYNTH-COVERAGE-002"
+      }
+    }
+  ],
+  "supportingInfo": [
+    {
+      "sequence": 1,
+      "category": {
+        "coding": [
+          {
+            "system": "https://example.invalid/supporting-info-category",
+            "code": "synthetic-evidence"
+          }
+        ]
+      },
+      "valueReference": {
+        "reference": "DocumentReference/SYNTH-DOCUMENT-001"
+      }
+    }
+  ],
+  "item": [
+    {
+      "sequence": 1,
+      "productOrService": {
+        "coding": [
+          {
+            "system": "http://www.ama-assn.org/go/cpt",
+            "code": "99213"
+          },
+          {
+            "system": "https://example.invalid/local-service",
+            "code": "SYNTH-LOCAL-001",
+            "userSelected": true
+          }
+        ]
+      },
+      "servicedDate": "2026-10-31",
+      "diagnosisSequence": [
+        1,
+        2
+      ],
+      "informationSequence": [
+        1
+      ],
+      "quantity": {
+        "value": 1
+      },
+      "unitPrice": {
+        "value": 250.0,
+        "currency": "USD"
+      },
+      "net": {
+        "value": 250.0,
+        "currency": "USD"
+      },
+      "locationCodeableConcept": {
+        "coding": [
+          {
+            "system": "https://www.cms.gov/Medicare/Coding/place-of-service-codes/Place_of_Service_Code_Set",
+            "code": "11"
+          }
+        ]
+      },
+      "modifier": [
+        {
+          "coding": [
+            {
+              "system": "http://www.ama-assn.org/go/cpt",
+              "code": "25"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "total": {
+    "value": 250.0,
+    "currency": "USD"
+  }
+}

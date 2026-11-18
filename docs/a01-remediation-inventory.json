@@ -1,0 +1,2426 @@
+{
+  "scope": "Filesystem baseline captured before this remediation; no Git metadata consulted",
+  "manifest_itself_excluded_from_checksums": true,
+  "previous_a01_implementation_file_count": 15,
+  "previous_a01_implementation_paths": [
+    "backend/app/modules/provider_preidr/schemas/a01_fhir_r4.py",
+    "backend/app/modules/provider_preidr/schemas/claim.py",
+    "backend/app/modules/provider_preidr/schemas/api.py",
+    "backend/app/modules/provider_preidr/schemas/validation.py",
+    "backend/app/modules/provider_preidr/agents/a01_claim_intake/r4_policy.py",
+    "backend/app/modules/provider_preidr/agents/a01_claim_intake/claim_normalizer.py",
+    "backend/app/modules/provider_preidr/agents/a01_claim_intake/business_validator.py",
+    "backend/app/modules/provider_preidr/agents/a01_claim_intake/reference_directory.py",
+    "backend/app/modules/provider_preidr/agents/a01_claim_intake/reference_validator.py",
+    "backend/app/modules/provider_preidr/agents/a01_claim_intake/duplicate_detector.py",
+    "backend/app/modules/provider_preidr/agents/a01_claim_intake/claim_persistence.py",
+    "backend/app/modules/provider_preidr/models/claim_intake.py",
+    "backend/app/modules/provider_preidr/services/canonical_claim_service.py",
+    "backend/app/modules/provider_preidr/api/canonical_claims.py",
+    "tests/unit/provider_preidr/test_a01_fhir_r4.py"
+  ],
+  "git_tracked_untracked_status": "UNKNOWN \u2014 cannot infer from filesystem hashes",
+  "baseline_files": [
+    {
+      "path": "backend/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "backend/app/main.py",
+      "sha256": "5afde4504da919800433841c455dadd07782f1280de6ddb53095246472fc6dc4"
+    },
+    {
+      "path": "backend/app/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "backend/ingestion/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "backend/migrations/env.py",
+      "sha256": "2465aeb11fdd6332e3ec889675c63902d4edee3f300244359acbe3819b3c4973"
+    },
+    {
+      "path": "backend/migrations/versions/20261110_0001_a02_phase3_persistence.py",
+      "sha256": "2640e7b3e7a23a5bc8ade16cb5a036f2e999927ab58712b2fe9927b08cb909f6"
+    },
+    {
+      "path": "backend/migrations/versions/20261110_0002_allow_null_anomaly_score_not_evaluated.py",
+      "sha256": "d224ee218d8c5f2772a53e468548be89549577867e483c0d2c4cb400662511d2"
+    },
+    {
+      "path": "backend/migrations/versions/20261111_0003_remittance_evidence.py",
+      "sha256": "8fa27fc5162b1e398dfe9719417aa876de41de2fca016becba4e8019e5e94e90"
+    },
+    {
+      "path": "backend/migrations/versions/20261112_0004_a02_signed_paid_amounts.py",
+      "sha256": "257ef8da26a39bc866d38821237dd8b5134a0ba4164ad641c790246771ef0090"
+    },
+    {
+      "path": "backend/migrations/versions/20261112_0005_remittance_batch_review.py",
+      "sha256": "67d6a8040eedb1e226aebbf24fe229a5a8feb0aadc438450c4460dfddfe194fc"
+    },
+    {
+      "path": "backend/migrations/versions/20261113_0006_application_human_auth.py",
+      "sha256": "8362afa26a6ba321a15c05d2238f44f18ded7fb97bb55642be890f518e65b771"
+    },
+    {
+      "path": "backend/migrations/versions/20261114_0007_analysis_execute_permission.py",
+      "sha256": "ffc1825a3ef09f8fe6b4ce3b8b89a0b527d9aa1292658ede642133af2f2f540d"
+    },
+    {
+      "path": "backend/migrations/versions/20261114_0008_structured_audit_fields.py",
+      "sha256": "a7256fd1b22f893c2b97c341b8d5b3425db5c14e984f9b5bb951c89e20e591bc"
+    },
+    {
+      "path": "backend/migrations/versions/20261114_0009_a03_permissions_and_audit.py",
+      "sha256": "8bcfc76509db43b5c99221a1201d53aca6bc6a924661a370a956b8c5f3a64a16"
+    },
+    {
+      "path": "backend/migrations/versions/20261114_0010_a03_result_persistence.py",
+      "sha256": "9079991e74fe97834dd04cd14902ba1b5b6da898e242bf7a60a1eb2569ead9df"
+    },
+    {
+      "path": "backend/migrations/versions/20261115_0011_a01_claim_approval.py",
+      "sha256": "2a6871a348c9332b9a611b6c8b72ec07a78d5cce29d7d48483a24b57ff5472cb"
+    },
+    {
+      "path": "backend/migrations/versions/20261117_0012_independent_canonical_claims.py",
+      "sha256": "6d1653663917071aae34c2413bd8aef20819e091d7fd529ec4411c98d689f1f6"
+    },
+    {
+      "path": "backend/ingestion/cms_puf/config.py",
+      "sha256": "0a965bc4c88d8e418d7650ebd50a97df4090c853d7833e3d81ca1548bfd78e27"
+    },
+    {
+      "path": "backend/ingestion/cms_puf/importer.py",
+      "sha256": "42d557e2db86d18e21d00e8f8b3a76b42d77edaaa2b63d1fdccf934ed3d04f08"
+    },
+    {
+      "path": "backend/ingestion/cms_puf/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "backend/app/auth/bootstrap_admin.py",
+      "sha256": "cb6b474066bdfbe94b7dd692e249b2eb3ce64fa0a446e69c13e0b6a290379acc"
+    },
+    {
+      "path": "backend/app/auth/__init__.py",
+      "sha256": "0bb0622c27e8863a139d69aa13bd5a3808bd3c55c8bacda9f15b9ce1cf39e66f"
+    },
+    {
+      "path": "backend/app/core/base.py",
+      "sha256": "9b1e9d2da954839b808576ad7e8908c50afbe23a649e6868adb12faf1e1cee3b"
+    },
+    {
+      "path": "backend/app/core/database.py",
+      "sha256": "ac71d5ee8077a3f9cc76dad2ebf3751d952b3f984803790f2c3f89c63e8f9535"
+    },
+    {
+      "path": "backend/app/core/human_auth.py",
+      "sha256": "54d94d9b224649cb33d34057428a011378fd33266069ca678b6429d3e1ebbc45"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/__init__.py",
+      "sha256": "2e8fe17864c058f835942af16cb0bf7a71fb30d0304114eb01c390a4ed0316d2"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/api/a01_claim_intake.py",
+      "sha256": "3a259bc665ed869b56c25f2c969efb9d635452d5c50d3610a449b15ca0d7faa1"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/api/a02_claim_analysis.py",
+      "sha256": "bd8c86119ca5afc1082f74bfa2f8d64a475cfe134e8a97bbc4a5fead85b76d35"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/api/a03_underpayment.py",
+      "sha256": "19ef95fab32d8a142c730784dc1d76e070c9209c1f39ca5c87331bb5e49ed434"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/api/auth.py",
+      "sha256": "423dfdc9e8433a6f9173311010ed135e6483b0671228e774dc8fa14278411716"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/api/canonical_claims.py",
+      "sha256": "bf3893d0177612a9d62b6d096fb0c9eeba6a577eb4980d976f96fb3f803253c9"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/api/remittance.py",
+      "sha256": "148be782abce9d2734e8d9fa10d3b8f4327470b1d822067ee69b143b7bd136a0"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/api/__init__.py",
+      "sha256": "a56c9c63de23cf7fc0848706c6bb207c9ea879738ca8c7e247733babdca4fd73"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/analysis.py",
+      "sha256": "db4097165fa607cde78da730e72fc11dc6b80733c2075d8c475494226deb95f8"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/auth.py",
+      "sha256": "6a3bc812bc6dbc0537368e9c33ace189d6346637e3e3427491a436717f598cc6"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/canonical_claim.py",
+      "sha256": "503ca44a86a2b62184f7caf5d9bf54e886a9beda9c6f60ac08bfb0f29582aae6"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/claim_approval.py",
+      "sha256": "7bc101a1ac90c2962f0574dab9a45ef9b100bed26dd36119b93789a60d857505"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/claim_intake.py",
+      "sha256": "3636b2e40dad0cf26e8b6caee0e0c0d1080918f5984f5c588e9ecdc2e0057540"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/organization_membership.py",
+      "sha256": "0906801f705b0dc8bea3eef9671318a951320d21eb09ba64f9978150317786ed"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/referenced_tables.py",
+      "sha256": "d882db3380bca00bcf7848f7f7c06fede6bf626795c84f2409f4404bef826aa4"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/remittance.py",
+      "sha256": "2bfc384d067d2a89be5c8266a140dd2391b8c6d68e8744c899491cfbf943e182"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/underpayment.py",
+      "sha256": "5d0969047c8a7cac1c1151507351b6161cd85b46bc751f844e1b7dc226b20151"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/__init__.py",
+      "sha256": "b0d0135b9320aeac351476e2e367fdb9dde55b713a08cb74d47f6eca1cee9a0d"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/repositories/claim_owner_repository.py",
+      "sha256": "da0b4ce556f0fec96f843f6e839e2a93245569b3d8d1b3f717e87d0ebbc7ffb7"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/repositories/claim_repository.py",
+      "sha256": "f29b9bf10a760c42cff031d787f45d04acf209d547c3befc14fd88de450ba66c"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/repositories/organization_membership_repository.py",
+      "sha256": "9de94da5c6f90fcbc7c57aa648e2db6ee83a32a7f22ee9feacae3c80c7a645d2"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/repositories/__init__.py",
+      "sha256": "8a2d346d1684636ea473f9ebc96b98b364b9978f7ac3b905cce42d7b70ed4fe3"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/a01_fhir_r4.py",
+      "sha256": "d04364ff895c939be7da774720e3e64174759a9205d60dbad68a54cfa5ab57c2"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/analysis.py",
+      "sha256": "69525d2bc27d4eb420c3854e40bd6697ec3917fd2a10481a6621ad451c8df3f2"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/anomaly.py",
+      "sha256": "0bde0b86f19712a11b59e62865d7301812df2173598442051d3acdcb478215e3"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/api.py",
+      "sha256": "cf43763eb42b9a5655d0be81325af54a35a3ef8074ce9fd60dd5d8bd65ca7c51"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/approval.py",
+      "sha256": "702ae71fce831fb762741a03a8d6cbe0918aec8001f34f6b81793506309fa9dd"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/auth.py",
+      "sha256": "2c6f856d5f8ed2c40adbc538cafa1954df324a145dcd21982379d27cea849d59"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/claim.py",
+      "sha256": "6341cfe57b5f7b43d6915235a58451e3c1db97ae73e04c7980ff630939ff13da"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/orchestration.py",
+      "sha256": "58136bca7086e774b22adf7e6a6bd61a1b6e9ffde3e4674aaa6a119d9efb6d37"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/remittance.py",
+      "sha256": "70ce0d1a6d5a6393338286f512e427cec95733e1077425d2f903b02162695151"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/reviewer_association.py",
+      "sha256": "aba1df37a39038dfa6092f607fcab1336065aea89d022a54317141f2a6083fbc"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/segmentation.py",
+      "sha256": "aa8e01403a7f43e9f3855964c8e4b6c8b510d9f6610aa95078e12897d92fd5a7"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/underpayment.py",
+      "sha256": "5204d56122edd40ebaed2c7d8d112d58523104f2912fa3a81d5a9d76b852fae5"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/validation.py",
+      "sha256": "4d439857c69621a0a1d1b52dc341580e99c118d86a3000203f2e47e1e25ead18"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/warnings.py",
+      "sha256": "04c907351b7e61bef9608d535d7deb3e4c7e14418ae86ab29e64fa8a7f5d6855"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/a02_readiness.py",
+      "sha256": "c8acaf348c7bd8b7bfaab4bb8c9933e5ea4186dddaeb491b85e61bb2fcec14ff"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/a02_remittance_snapshot.py",
+      "sha256": "c8b806e607e40e3d40232ea01eadc75d21783da9d9b172f8a8a27225bd758c1f"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/business_audit_service.py",
+      "sha256": "50bfbecbf3af94b0193cd59c7d04bf38dd8560abf198117bb6b2e3cbf8ac8458"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/canonical_claim_service.py",
+      "sha256": "58a907a91fa7b114eabb37a9a33af3c0a25bc0ba411015a56f7fc6653b2ece53"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/claim_approval_service.py",
+      "sha256": "cb638d7d79f98dc493b80b38d20b2f4f2ceee19a150749e949b377eff1dd4ccc"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/claim_owner_resolution.py",
+      "sha256": "86838bff8c59f2058d8f87e1d32a2dee2d50a5c31d5f353924447e2cdd0a751b"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/correction_chain.py",
+      "sha256": "bd5024b2cb92e3df43e89376108617a30b5ee09728ff001430c9a8cbe1a7ac43"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/fhir_pos_parser.py",
+      "sha256": "e4ea22076cc2eaaf2cf621745c00db5524935762f3be58a8e0255a06de421fa8"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/organization_membership_authorization.py",
+      "sha256": "3a676956fb52063ea1e3950f0a992c21865a81ce0c93c82b0caf69a84db5c422"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/protected_artifact_store.py",
+      "sha256": "71eb4ce545197114c0ab7d1076ae8d289c468327fe3e5ad84ffbc46650a1d99b"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/puf_benchmark_service.py",
+      "sha256": "a8ac8b2c8c7bd1dbd61dbfa8eeba8f6c6c3cd3bd8b96c926488b56db3cd94a5c"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_association_review_service.py",
+      "sha256": "fb1e57ea0a10838dee2297ebf836151138fac83050a98a5c5d2f0f099b467126"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_canonical_integration_service.py",
+      "sha256": "c31585077811300b98731ba290df19b354c37dca68ed2ff4ce19dc72c8261c64"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_eligibility.py",
+      "sha256": "763d10a5d39bc983a41bf7baec29d3656d8eb4279b6cda1b88f5d1913be6268f"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_identity.py",
+      "sha256": "29ae90e1381b7aba4278df9f931f8230cddd337274645b3cd6bcc02b4e8246bb"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_identity_resolution.py",
+      "sha256": "ddaa754e780e9f999503a5f10af2066788f6c1066cb88343d60955a250ba4236"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_matching.py",
+      "sha256": "63303443a0769afa401fa23fa353b199401d0501206cf4461d49a79876dee21f"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_persistence.py",
+      "sha256": "a7472445572363c3a56c8d5f5736ff6dd5bbe468222d48e9af225e0d46c64540"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_processing.py",
+      "sha256": "f91600e9b6b34e1906fd99bab69d35c51dcdfdb7c1dc7777529559721c5b3b31"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_semantic_mapping.py",
+      "sha256": "f54e3f9eb3f559b3d919b9371d633842ca39b17252d2e0f9a6e8cf341b795dc5"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_service_line_matching.py",
+      "sha256": "d4f65cd6ee50ffb9fa0249b5630ce0077efc4462d6bf9a2fac6a5944e72ceee6"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/x12_835_reader.py",
+      "sha256": "7d3f09ee849744fb7b998241b725b3468bd80b1571217563ce302ed65e9f9823"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/business_validator.py",
+      "sha256": "e42059064b183f7ce64994fd19d27cf4efb2a4614d3e8b53ed65cb9b272dbae5"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/claim_intake_service.py",
+      "sha256": "098d10f826b9003f1a2916d0c55a9e0f0dac82d69972111b27d552a72e091ce5"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/claim_normalizer.py",
+      "sha256": "4291c173a0403a9c86a5ee03ebab0702b3a6eee699442206fbd6fb7666e9e8d6"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/claim_persistence.py",
+      "sha256": "b1a67b07b23743f918fc8a4e0d8557319ec503b3339a18bbc222d1274a04cb2c"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/dispute_claim_intake_service.py",
+      "sha256": "e95741bfff222b8de7f7d21e9a6ecce4bdca066ac919bf8c2e4149dd830621f0"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/dispute_claim_persistence.py",
+      "sha256": "36f06e05790caeed3c7b0041accb9d0afc1f06d27e3c4715ffe4af210c063f69"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/duplicate_detector.py",
+      "sha256": "e28a9612fb0839773629a31b3d29862b466961d058664080a60ef9e99a15189f"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/r4_policy.py",
+      "sha256": "443173144de255e5a45299da97fbccf8b60959ae74a58b7743b1970462a573b0"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/reference_directory.py",
+      "sha256": "df6126a43359110117771ccadcd78225649d1875d65ba0dad5b7d1171e06076c"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/reference_validator.py",
+      "sha256": "fa5580d645c3e7639ebac2e7f1d3bc723a7050a80f1d0c78fc9db14c52d63d33"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/__init__.py",
+      "sha256": "d3526ad60b8bb721b42d1dcb7d5ab64ff87f60ca6e47e415ff15b24e88a87211"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/analysis_orchestrator.py",
+      "sha256": "3af3104181b5f189b3155323b1ef21fb3efd0168e262bfd12adfedb1fcdb735e"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/analysis_persistence.py",
+      "sha256": "c6ba5e11c46df2a35b6404859560d4e7f2665d4aec64554d01b71c103a2a522b"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/analysis_queries.py",
+      "sha256": "596140846c2cd36129bf110953ead39c8e99e895813719012928258a2e57e4fb"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/anomaly_detector.py",
+      "sha256": "2505711d1489f66e6629eac06d106e4f01b958a4846f8b3b8b04008e25dd62c2"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/claim_segmenter.py",
+      "sha256": "669f34068b949fe4a32a430ff2d72375dd383c731c2ab04d8e0a2c88f1338436"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/consistency_checker.py",
+      "sha256": "8d4794ebbc1da69a5ba80da79cc2697563b507a40bf7bd312986eb9b032117f2"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/financial_calculator.py",
+      "sha256": "595fe29e7589dfbdea011ce23c8cb36967707a937823ed001fd387c05e5fc250"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/payment_anomaly_benchmark.py",
+      "sha256": "3321071e8c4202dcb8ab149e05d9f4309f2e1438b19de0cb6944c265056d40aa"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/payment_anomaly_ml.py",
+      "sha256": "52e191ca26efaef8985e449e088d4aa773fd01433a1860f9cdf5b640c4adc089"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/remittance_financial_projection.py",
+      "sha256": "1359566ce6e9f18711345abdd72ca9a16b814bda532e2cf496649b096e5b65ed"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/remittance_reconciler.py",
+      "sha256": "ea6574797ea3bdb530110829a8ab7aaa4e86bf80f7ff89bf4a1b9d332a9025af"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/service_code_taxonomy.py",
+      "sha256": "ecd3307fa8156214964e24383d0d5c1052348826b8e2b8d73deba7834e0e0b44"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/source_adapter.py",
+      "sha256": "50d6f7a7bc83058c64b1830d1d9e99904b44d65e511cd3c7173f857882d2d5b2"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/__init__.py",
+      "sha256": "33f46c3c2b52a0f3560d79e5c43bb1658c6d59b9bf2069fd51f9835d4c50d038"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/a02_snapshot_repository.py",
+      "sha256": "c171457ac6612b72ae65dff87f5f05cc988db23a22e14edf4ec38c0b7e557b92"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/a03_puf_reference_adapter.py",
+      "sha256": "32590c60ec072d679c247c4d77a796577a0009f3ca253ef502f4dca76f2f6512"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/benchmark_resolver.py",
+      "sha256": "04ed90782df14eb0c8b1c5275b296f258c64f17521e42abb9b424bdcda5226e6"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/contractual_benchmark_db_repository.py",
+      "sha256": "d1ecd4651711d9262d0443890165ae6a0c84f044a67cfa59cb7fc55ebe29f701"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/contractual_benchmark_repository.py",
+      "sha256": "38e424126931d4f4932ab5e50ea72a7638fd1e529b1d6d0adb1f27eeb006653d"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/detection_engine.py",
+      "sha256": "163e0f11f9a1ffa8cfab84b652582d55c022027331758c8a333d1c99b1b3a616"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/evidence_validator.py",
+      "sha256": "018ec2ad4892a3c66bfd2f571562419262557b4b54623ae22c758dca4181df97"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/finding_builder.py",
+      "sha256": "28327a9994fd4997175834d5d64510aa3a6b334c6e2732915ba14e463979d798"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/service_line_evidence_adapter.py",
+      "sha256": "9f7e095b124b43268ab76a68c39520880bb105de6334f8249eef41e9965a51b8"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/underpayment_orchestrator.py",
+      "sha256": "b4ecf73cf67bb3159d1a0ee843cdc42fd26783ac1f00c40918dea390c5c96cef"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/underpayment_persistence.py",
+      "sha256": "e2fab93fc52a3f8d05be4311ba97da32689bc2485632b3761982cdc2767326ac"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/underpayment_service.py",
+      "sha256": "28d5f11e9dce6d20859f3c4b12f8bfe8ea5fa5ba426b83fde8daa926b2552384"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/__init__.py",
+      "sha256": "3b4be179c036ac6a9c2d51d8dc6dac4065837792b447d711191484ff33217149"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a04_carc_rarc_intelligence/__init__.py",
+      "sha256": "552423b5562f3d3b04481ce9c9efa6b6c841e47157216d9d811e445775aa13d2"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a05_federal_idr_eligibility/__init__.py",
+      "sha256": "dd71cb7f74193e8f08b39dd25f6ad0b9bd4ceed6d00ed3d7b3a400d5cefce0dd"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a06_deadline_intelligence/__init__.py",
+      "sha256": "7a71688daf8524028d313379fb5bfd3e12bfe7643de957e2fc54dd39207b37e6"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a07_batching_intelligence/__init__.py",
+      "sha256": "b1ead0bfc815d8255578f033a72ecc292f286f869b0a3db143daf5b388f96b91"
+    },
+    {
+      "path": "tests/__init__.py",
+      "sha256": "d61dd108a89607064a9f0cdb2a30bd0a8c3d4e2d55aaef9fb621d1103636c30f"
+    },
+    {
+      "path": "tests/support/a02_db_bootstrap.py",
+      "sha256": "a7dbbf4774ccc5123f858ed628733fbfd8b5cbc6ecd24e917915fb831b131ea0"
+    },
+    {
+      "path": "tests/support/a02_existing_schema.py",
+      "sha256": "5b68cfbf7cb40c55b8a208bdc764d8d279d3f39120bc9c3b45860a7a80f7bdeb"
+    },
+    {
+      "path": "tests/support/a03_db_bootstrap.py",
+      "sha256": "a4bb383fc1e3338835611591a1c4dd59866074baa6a3b35804a5ee1ab734da6a"
+    },
+    {
+      "path": "tests/support/postgres_isolation.py",
+      "sha256": "eaf85588a7fea9892ed75d77c5551b8f791e9be5461e49ac3ec02d7089c334a7"
+    },
+    {
+      "path": "tests/support/__init__.py",
+      "sha256": "f6ca6552668db191bb72df88a0e4d87a867ea01db63fa28c0c8ee1254ec6475f"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a01_approval_handoff.py",
+      "sha256": "7a753ba1443c281dd7226a62a5a7e93828abf1f4ea67de7acc13c7eb56b17fbc"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a01_fhir_r4.py",
+      "sha256": "1953f1d4811421009164c4cd057128a8f5b3ae4f973fd3dc7ebdb7019d33e172"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a01_intake_normalization.py",
+      "sha256": "2fbee625ae3e2e49af936f476cea71a9d57ca89451b5e001a450a2f86f7bf556"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_api.py",
+      "sha256": "09cb4ff8a8188348c3ca270af09e185ea3bfb82fefb1bea34affeba075752e94"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_authorization.py",
+      "sha256": "b894e47061fccb3c9ce70dadb795b4ec0c6502adbb2c5dd695062d4f33394131"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_canonical_approval.py",
+      "sha256": "a2d89576c6554a9fbd8d511efa0cf6a539047557f500105cb08ee1fc863c36a3"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_cohort_reproducibility.py",
+      "sha256": "7d52047728d77bb75edf460e1af389848fd6034001147209e987816911531b4d"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_ddl_parity.py",
+      "sha256": "0155928696943c16d506ff62a6bd5472a65e764e9ab90cd11008eb9446caf331"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_execution_audit.py",
+      "sha256": "ddc5716939f258f510070f4a594401a29bbc0ab644bba6e4099aca35e7544727"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_existing_schema.py",
+      "sha256": "502a007fb06613a90205a63cafcd5ff404017506847dff9aaa19317a34850ba9"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_financial_hydration.py",
+      "sha256": "0c462343843d3e78f916a1773e1cbfacd2b0640dc39e25e4d5e6f4c9443c4570"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_human_authorization.py",
+      "sha256": "209af0cf5796082e12d93edf4199b5252a0f57522b8aba3bcfd9963bc1181505"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_latest_empty.py",
+      "sha256": "bbabf89cf2741710d5d13d734536b6df50a38266c8b48e02e42244841ef0708d"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_orchestrator.py",
+      "sha256": "e42e6c18e1c58caeb21e210168f5966ee793aadfe8fc2687074324390a4a0a97"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_payment_anomaly_ml.py",
+      "sha256": "41b3fcddb30906b149bd05c99cf8175c098ac03ff30e79e29888dae7cb2d37b1"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_persistence.py",
+      "sha256": "0d3ad6d7b66944d0e4e261aeea1f17bfee723908b43e09fcdc74dfd0d45d5645"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_remittance_financial_projection.py",
+      "sha256": "bd0cbfd23394331839c88f37317862bff9c696e6884abc28286d9ac708bc85bf"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_snapshot_integrity.py",
+      "sha256": "f0b4d2755d81a76e5ec51542f6bfd734acf5e34470b6a54a411b5dcfc3cfc8b0"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_warning_architecture.py",
+      "sha256": "5a384b0bf5a72bfcecfa833a6a592911804d20123000ba5a96627f1bce37658d"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_a02_snapshot_repository.py",
+      "sha256": "5c58017c19b632344bd25f9bd8d456dde9600a36b37d727840cba814b5671fbc"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_api.py",
+      "sha256": "b7ff136ee266445403662d5daf8d1e120f85c44954ba4b7aa8744a48dfd8f1cb"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_contractual_benchmark_db_repository.py",
+      "sha256": "17bc4e8d2a595ec44179ee4b9bbf2da72f49833ab412afc89b4be010b7aa0148"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_contractual_benchmark_repository.py",
+      "sha256": "798f4d63a10d6d215406d4818eb7d018558c8957bdde1b969756d5d881bead36"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_finding_builder.py",
+      "sha256": "4b90b54f12d8a66eb59029478e394d98bab4edf71c24cb3cdc17edb47adfc1a6"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_membership_authorization.py",
+      "sha256": "51cf9e47d50ea6a0d6adbf79884f6a7fd7afda8e89ba7687847f3a4b5a5b8f27"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_persistence.py",
+      "sha256": "bee01bd91bf3ea0386dcc9893bf338a016d9951eaea0ce9bc2ea6086f991ae05"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_puf_reference_adapter.py",
+      "sha256": "d33ca1eaab18ebf890dd2727206f85f51e52f714333dcca75e849588afda21b9"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_service_line_evidence_adapter.py",
+      "sha256": "ba0970f24d42a2dbed9299ded242eab0aba8f39003dc744ced63e09a363ad1e2"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_source_binding.py",
+      "sha256": "b7fe673229ea3ee7057a0ba0777de60b825aa2647bf7929217106d6401dc73b1"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_underpayment_orchestrator.py",
+      "sha256": "68431c39357346463f89dea41f57545cd01c148f213604ec0d8a6bbbcf95093a"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_underpayment_service.py",
+      "sha256": "65fd3cea014960133e5866f2b0b7a49a820164fa8e4c1ac1d29487545d1d2900"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_analysis_execute_permission_migration.py",
+      "sha256": "180c69922f8e640cd051bb392df0eb0e17450d168d76e31c45ecbf519f38d6bc"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_anomaly_detector.py",
+      "sha256": "94a8f7a26c6d45056dc9d287cabf9e5791aa5a8fbfd91f034a6ee6e2925b137d"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_app_auth_audit_metadata.py",
+      "sha256": "f3277998268156ff6c972d8ce37503095e195b129443f2649c3dae1b4479ee8d"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_business_audit_service.py",
+      "sha256": "0a4887672fea8ad0e3b952e61ed0f2e233fb7a50b963f3fa3e74d203165421dd"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_canonical_claim_architecture.py",
+      "sha256": "c6e4b85dec114393ebe6073fdc15136deb85646ca9909d160de1f32346da32e7"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_claim_owner_resolution.py",
+      "sha256": "657d74eaa8b8271acdd2f27534852856e2076b8b82110eb7f9ed89147e991451"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_claim_segmenter.py",
+      "sha256": "531ec07ac26c4e3d4b2600997ef864cad524bea46db1fdcc443de04b8e06bcb7"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_consistency_checker.py",
+      "sha256": "dd07c49910792a14235fd4c3527dec9269b19f6c6b981a581ac6fe3ee2ed6843"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_financial_calculator.py",
+      "sha256": "55a852e51e6722760c9396fd99ffde84d135ed71d13781dff096e3952f993d17"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_human_auth.py",
+      "sha256": "6bf31283dabdac50648ad993458500650c11e59a5a5da066d978a762dfccbd22"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_human_auth_api.py",
+      "sha256": "bd7e2f80767d6b7dd6b8ae1a5af74e93c78619a4e8b465fdafb12f70e08a25d4"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_organization_membership_authorization.py",
+      "sha256": "60f696b3b82499eea24ea9e3bc22a3ff4b7450843a56217c9a63d25cb4bff8cf"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_organization_membership_metadata.py",
+      "sha256": "661bdd9d02d1739e45cfbba813ebec55b3e73df208adcd88a61f413c4eb9684e"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_postgres_isolation.py",
+      "sha256": "e597855b3194911b042e6b0c55faf0df8730c93b02f856697411aad8a31a9a5c"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_puf_benchmark_service.py",
+      "sha256": "45e3e90153b1898b125e31d431efea43644af57ff4a0c41685c4df79f6a2cfa4"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_allowed_amount_mapping.py",
+      "sha256": "d0a534244044ae6ee274b62c5d1ce85faa07465a0279e629713e42d6c0b57706"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_api.py",
+      "sha256": "6ea2b5838e3c1f6cec6195eedc3dc2440edc5cf43c2ed75824b6b7b896b7c1a7"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_artifact_store.py",
+      "sha256": "4a0f41feea545815ea71bd95bab76ec0fb8ea404646cd6f74644f1fb3a719c5c"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_canonical_integration.py",
+      "sha256": "9f1f4d3b2d164506c36f75f7f4ec66219a473d52b9aeb76ee13825daa15959a8"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_contract.py",
+      "sha256": "4352e8b434eeab7b907fc462b6ecbad7a8ad41df08ddf28d332bf4402fe5a7a0"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_correction_chain.py",
+      "sha256": "acf69f4b23363b0b76d7c9dd51a8232459958f6165319265d4edb335daacd864"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_eligibility.py",
+      "sha256": "83045fc1036f918c3557e00f254cce969c762d3e522c4ed85346d0ca6ee9c939"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_identity_resolution.py",
+      "sha256": "6a0b318c857b68c09b05b3f6714bd82fa8ef8d93e63bc206cee465226900092f"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_identity_reviewer_integration.py",
+      "sha256": "22ec3aa0bc624a3a220831109debcebf35191a87663700a42e1792ccd7aed22c"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_lifecycle.py",
+      "sha256": "08b70b6ad769354d1ea87ec72fec82da14a3fa2e9062688872c2fa9e75de46c8"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_matching.py",
+      "sha256": "cba5921ef8134592fc22b6145369f7ece467ad6df8ed0acdc78c05ae53a46d48"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_persistence.py",
+      "sha256": "112b9867cf2463cb5b7005c4df206103af8186a404662dd6a2c56dccef99c814"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_processing.py",
+      "sha256": "6f6499188cfa6b9db5d63736531dc0293107dd0e5597667c2d0149b6eaab1b7c"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_reconciler.py",
+      "sha256": "02a4845ea46d89de72886982dbf512dcbe6cd669976cd6085f3faab6601e115a"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_reviewer_association.py",
+      "sha256": "1f1dc1521c99c2685402c0bd0530580fec7fafe16393a16ce81a89535dcf0f3d"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_semantic_mapping.py",
+      "sha256": "7f68750b6e2ee4e1abb222cc2587ee5362120c368b775c2cc2fbc73870c411e9"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_service_line_evidence_adapter.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_system_wide_matrix.py",
+      "sha256": "3a3841f0b1669d55ad4beae4a41920f9c08d1954602e9d71725bfdc8ad0ddec8"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_x12_835_reader.py",
+      "sha256": "ec59a5fdd3dbcbdd63bac17a808be6e6c152479c60e20aa7483da67435f5b294"
+    },
+    {
+      "path": "tests/integration/provider_preidr/test_a03_postgres_integration.py",
+      "sha256": "9ab8c70f8ac0b11a29bff5b933e8e9c272879924631246cd45a34d597398f1b8"
+    },
+    {
+      "path": "tests/fixtures/provider_preidr/a01_fhir_r4_synthetic/01-source-complete.json",
+      "sha256": "84e17db0ddb74845477b028861106275659ce0fe3ad477e880f44c0de7df3db0"
+    },
+    {
+      "path": "tests/fixtures/provider_preidr/a01_fhir_r4_synthetic/02-multiple-concepts-and-timestamp.json",
+      "sha256": "d83e3794c3a46f9bfc2de4bfcc72624f081e86793384b8651d2cf6d59f265c49"
+    },
+    {
+      "path": "tests/fixtures/provider_preidr/a01_fhir_r4_synthetic/03-missing-net-and-quantity.json",
+      "sha256": "c22da04d5d54b3c8fef7082f469953804adf9625f93444f8d4e828c9aaa174d9"
+    },
+    {
+      "path": "tests/fixtures/provider_preidr/a01_fhir_r4_synthetic/04-invalid-sequence-and-choice.json",
+      "sha256": "23319836ebef833a29e34e989dff4b5e5b0a8e33c14c1b3d2f3420b182f4846f"
+    },
+    {
+      "path": "tests/fixtures/provider_preidr/a01_fhir_r4_synthetic/manifest.json",
+      "sha256": "62bae957ce9954f989c10735762b99edfd5900478d61aca63b185270ebabb0e8"
+    },
+    {
+      "path": "docs/a01-a02-a03-verification.md",
+      "sha256": "1e20520748a52b8983570b0acc927dba166bcdcb9c00571fab5d61f07abf6030"
+    },
+    {
+      "path": "docs/a01-a02-independent-canonical-claims.md",
+      "sha256": "76e9f2f8320712284f6905715354a94e5f3ef2e98f222d5660bf045976de9fb0"
+    },
+    {
+      "path": "docs/a01-fhir-r4-preparation.md",
+      "sha256": "1e34952bfb2347abfcbd135f9dd32df9df351cfff73bf9fa6a33bf818a2aa213"
+    },
+    {
+      "path": "docs/a02-financial-evidence-contract.md",
+      "sha256": "2d5053c2730b3bd17a0d42da7d992365a0e9a518729ed7feb72e7416d971cd12"
+    },
+    {
+      "path": "docs/a02-implementation-checklist.md",
+      "sha256": "156502887f3d391830dbc118476441f28257bedc90c1b6ed61b69be36c097b0f"
+    },
+    {
+      "path": "docs/a02-payment-anomaly-ml.md",
+      "sha256": "9037918e528c65292e11eef095232ffe7d747abcbc78c605e21bb5e4cc57cafd"
+    },
+    {
+      "path": "docs/application-human-auth.md",
+      "sha256": "990de75c88567ad26e6b11db96668b66dffdeaf80ca7531f7bc60fbfe6e4f92c"
+    },
+    {
+      "path": "docs/remittance-hardening.md",
+      "sha256": "2f4b7e61226859e5ba23f356e1ce17316ba4e220aeb01f311c2b8ed23d2952f1"
+    },
+    {
+      "path": "apps/provider-portal/src/main.tsx",
+      "sha256": "162377f5488d54aec511afa79bdc9e99eaeb757f860fd3273b7b7dd709ddd9f8"
+    },
+    {
+      "path": "apps/provider-portal/src/vite-env.d.ts",
+      "sha256": "bf144e3cdae616e27b064c8c2b94b14525e220fb3facc4cb4884d21b65eb5aa5"
+    },
+    {
+      "path": "apps/provider-portal/src/app/App.tsx",
+      "sha256": "3c02669a523de12cf7ffabf5921e7d50decfc42786947196abe09e98c3ba1ec8"
+    },
+    {
+      "path": "apps/provider-portal/src/auth/AuthContext.tsx",
+      "sha256": "397dedf56bd6b69f6c6d81aa2dd0099406c720221d5da1f3d04c05575ed3408f"
+    },
+    {
+      "path": "apps/provider-portal/src/auth/authState.ts",
+      "sha256": "87e3c7ebebac687f5c7b83d9f8270023935652144144950455d643dc7ae6ca99"
+    },
+    {
+      "path": "apps/provider-portal/src/auth/LoginPage.tsx",
+      "sha256": "2aa3ef4f7c4c68727dc888ebe385d3e7d706d1b1bb57e77e5c56ec2d8b05f146"
+    },
+    {
+      "path": "apps/provider-portal/src/data/deadlineTaskDemo.ts",
+      "sha256": "ca49eb4448dcbb27dc4d8d1e931eee6f62947b77a359496d319bd33522e02ae1"
+    },
+    {
+      "path": "apps/provider-portal/src/data/disputeWorkspaceDemo.ts",
+      "sha256": "7aff4ec15f7689dcceea4843c3184cc036e54fda4594f7100611e5fda983ea92"
+    },
+    {
+      "path": "apps/provider-portal/src/data/evidenceDemo.ts",
+      "sha256": "e36dc275f47fd93d42f3b391998b6895edd2aee145eabbfcb7c5d9baf6f2690e"
+    },
+    {
+      "path": "apps/provider-portal/src/data/idrReadinessDemo.ts",
+      "sha256": "33e6c6e70ecbe0908360c363e70f512b20671b89139f025250787cca94d84710"
+    },
+    {
+      "path": "apps/provider-portal/src/data/integrationsDemo.ts",
+      "sha256": "bab4990c0186e522cbacf2530e5e0cfba291b95d78e41d672610bc650dd77a91"
+    },
+    {
+      "path": "apps/provider-portal/src/data/negotiationDemo.ts",
+      "sha256": "a5547416e2a83c6458f9d9c6010d7620f48e400e0a9517eaff28b65087715907"
+    },
+    {
+      "path": "apps/provider-portal/src/data/operationsDemo.ts",
+      "sha256": "97636c4a0da97b4234164b993d6c51469a243d5dbad54fc4d68378e6ba867f53"
+    },
+    {
+      "path": "apps/provider-portal/src/data/revenueIntelligenceDemo.ts",
+      "sha256": "d57ee64b8aa2c62e8b261e7777eaefb95a305b932c23103707e086cf1e5342b5"
+    },
+    {
+      "path": "apps/provider-portal/src/services/analysisService.ts",
+      "sha256": "90a1407c1873eb8bfc73550377170c090cc0d802646d6f4097115a5de4b5e444"
+    },
+    {
+      "path": "apps/provider-portal/src/services/authService.ts",
+      "sha256": "06529f4bf4b9ceb4abb99a1b2a8824b73d1440be765b9e90ebae65c8e1f7d8b8"
+    },
+    {
+      "path": "apps/provider-portal/src/services/canonicalClaimContract.ts",
+      "sha256": "fabca8eacff5da7784abaa6e333541676a2a54082dcba45e616fe552061a3a55"
+    },
+    {
+      "path": "apps/provider-portal/src/services/canonicalClaimService.ts",
+      "sha256": "fc6743097ddb52e3512b78b272d7298e839837811dd16f0f1c366817b8cca88c"
+    },
+    {
+      "path": "apps/provider-portal/src/services/claimService.ts",
+      "sha256": "db412af0c705af0ede47c5d6df5f9b8d2cd78dc28d3ee727e9f100c32eb65c19"
+    },
+    {
+      "path": "apps/provider-portal/src/services/disputeService.ts",
+      "sha256": "bd68129fe2319936451457abc5091b7c5d61359f8de838096b2e6bbab2a23bb4"
+    },
+    {
+      "path": "apps/provider-portal/src/services/underpaymentEndpoints.ts",
+      "sha256": "4ac9adff787e6c5e38e9a2c752b65f4c2d93e8f3dbe1c90b17af61df53b3c9fa"
+    },
+    {
+      "path": "apps/provider-portal/src/services/underpaymentService.ts",
+      "sha256": "195ffa2bafeb6d3c6ca5ebec6e87fa5d1c6c7fc1955ede9985500188b14ea7a3"
+    },
+    {
+      "path": "apps/provider-portal/src/types/evidence.ts",
+      "sha256": "09e73d9bd27debccecccac950aa9f5f7a97cee3ab34ea6b353b21da1f8f5f65a"
+    },
+    {
+      "path": "apps/provider-portal/src/types/providerPreidr.ts",
+      "sha256": "e887011fcad25b9a015cccc358c703a180ff3e6525ee124a9511254abf8613b7"
+    },
+    {
+      "path": "apps/provider-portal/src/types/ui.ts",
+      "sha256": "8e203d43b14ecde155c6fde5260c504e4fd1270becbccebe0d1d398bc3a9b679"
+    },
+    {
+      "path": "apps/provider-portal/src/utils/businessMapping.ts",
+      "sha256": "590119d45a497aee099085af539c3db98176c23d162542a500149ef005fe9034"
+    },
+    {
+      "path": "apps/provider-portal/src/utils/format.ts",
+      "sha256": "b4ea5bf23499fec766a7a1a600205408af75d54e4159510e4488df972f950010"
+    },
+    {
+      "path": "apps/provider-portal/src/services/api/client.ts",
+      "sha256": "314bcf17ab98378dd63946843b37dc7d803f92fe6344401e26e1dbccf9b46f4e"
+    },
+    {
+      "path": "apps/provider-portal/src/features/agent-workflows/AgentWorkflowsView.tsx",
+      "sha256": "b6867bbf68895712cf6cb07ec969e2b770f325c37555a6253e3cd6793ac96b01"
+    },
+    {
+      "path": "apps/provider-portal/src/features/analysis-history/AnalysisHistoryView.tsx",
+      "sha256": "b159f6003e737b60df90ba7094fb9ccef95b44256552d9255f322dbce96a6284"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claim-analysis/AnalysisResultsView.tsx",
+      "sha256": "19b1743a5b8c71f0c3882d9fddb89163a1304ee36496ff3b60192d8c6af810d6"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claim-analysis/ClaimAnalysisView.tsx",
+      "sha256": "6ce5c834784cb3fe1331b958be5fae01ec02afaa767ce54a1e8685f7e55b6c95"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claim-analysis/RegisteredClaimsPanel.tsx",
+      "sha256": "a861777b218b14112828f4fc455563284f5a7580ab66f6297335caeea5fca080"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/ClaimApprovalQueueView.tsx",
+      "sha256": "fc48d03dbfdbd25a9e274694218f150e7a3701d820a9806bb1b00606666a05f3"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/ClaimDetailView.tsx",
+      "sha256": "e64d3f3b8e10fff0da2d81304a83b4c138300e6b91e63be2d84b7659bc11de5b"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/ClaimImportPanel.tsx",
+      "sha256": "6954e23918846199c47d7300ab39663a12b38913db6eb55fa3188cc9dc9ef2f8"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/ClaimLifecycleStepper.tsx",
+      "sha256": "80e8db4edf81d50fb315a6b98825890bfdc540bad164f3ea17e4834895b6db17"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/ClaimsExplorerView.tsx",
+      "sha256": "326f34daece7471ae0fc048e02acf7c554a18898b8c708a6ab2170c7a192facd"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/ClaimWorkspaceContent.tsx",
+      "sha256": "e11f1ba2d7a66b0a79f8c721fcf07a063102dbd5ea1fed6239a5021f57c7691c"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/IntakeValidationPanel.tsx",
+      "sha256": "de4155ea06a4abceab91016ff78180e1a5c2907c426a6a35074f849ea15dfdaa"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/NewClaimView.tsx",
+      "sha256": "79097747faaa29770a4d21703c3d929d8dee417814f5d914b787f28cdc85583d"
+    },
+    {
+      "path": "apps/provider-portal/src/features/dashboard/DashboardView.tsx",
+      "sha256": "1b3cfd4eebb9591deac7a399e4eed196ab049efed79150287acc7b60b5f5415d"
+    },
+    {
+      "path": "apps/provider-portal/src/features/developer-mode/DeveloperModeView.tsx",
+      "sha256": "89f51bc1b9703f2defa2811720aa4c28785b8a1225b09d55187ce2e5dc3fa4a4"
+    },
+    {
+      "path": "apps/provider-portal/src/features/disputes/DisputesView.tsx",
+      "sha256": "0fff16e94830c9275d1457c030881b3a633e27796557509f2fac6fd62711a884"
+    },
+    {
+      "path": "apps/provider-portal/src/features/disputes/DisputeWorkspaceView.tsx",
+      "sha256": "77eb95723ad4f86d93189a48528c5d1124acd3a70edfc4afb8dfeb17692bb228"
+    },
+    {
+      "path": "apps/provider-portal/src/features/evidence/EvidenceCenterView.tsx",
+      "sha256": "227d32b98bbf7c724c741fd2c299e85b01d8eb641153c79d4e48fd08bd8778fd"
+    },
+    {
+      "path": "apps/provider-portal/src/features/operations/DeadlineCenterView.tsx",
+      "sha256": "ecc6ebd5933a2f544de5a683d92da490af3726ec777df6f0f9038d591358070a"
+    },
+    {
+      "path": "apps/provider-portal/src/features/operations/IntegrationsCenterView.tsx",
+      "sha256": "53d0881747491afc98d50ae537c02d984f4bee52c6b8bef5ab2c0cf984e77687"
+    },
+    {
+      "path": "apps/provider-portal/src/features/operations/NegotiationCenterView.tsx",
+      "sha256": "ce1a885800ed9029d4831dc7673a250da85ad786681ced219ce173291a4f2355"
+    },
+    {
+      "path": "apps/provider-portal/src/features/operations/OperationsScreens.tsx",
+      "sha256": "d1a8c0e261cab82746f3bbe283e2ebb5aef4f63ab78497679f70e8465086f1e1"
+    },
+    {
+      "path": "apps/provider-portal/src/features/operations/RevenueIntelligenceView.tsx",
+      "sha256": "6b3f852e9ffd74c8d31331ace1aad6678fa1407f1e8dff2e773a389d778477b8"
+    },
+    {
+      "path": "apps/provider-portal/src/features/readiness/IdrReadinessView.tsx",
+      "sha256": "b98739be9aa25fa0fcc55adb3205237ba012e411ad33b473de0522109407d454"
+    },
+    {
+      "path": "apps/provider-portal/src/features/settings/SettingsView.tsx",
+      "sha256": "dead8e2f287d00b34584bf89b5393a065b0504ba64cb071c6e601bcd7c5bf299"
+    },
+    {
+      "path": "apps/provider-portal/src/features/underpayment/UnderpaymentActionCard.tsx",
+      "sha256": "6b06e869fb840ada7a93b055e8572658589905e7ce6db2c0511e2ffbad59d3db"
+    },
+    {
+      "path": "apps/provider-portal/src/features/underpayment/UnderpaymentAssessmentView.tsx",
+      "sha256": "ccd7ce8909a4d5b8c6c26d2321a5ece5b274b0a35f37a82934a5fe5c65314b0f"
+    },
+    {
+      "path": "apps/provider-portal/src/features/underpayment/UnderpaymentHistoryDrawer.tsx",
+      "sha256": "da0161f2446095222d2c5435e799a696fc7081d30b6f8be64c0dd119f9a7dafe"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/EmptyState.tsx",
+      "sha256": "dd54deed8b1f2f88d279401c1c7a253482167674b175f8b9a7f2c352e95f4472"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/ErrorBanner.tsx",
+      "sha256": "51bb0788b78a0ba04584a799c8f81279dd9010f3412e9dc66937530d52075a14"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/JsonViewer.tsx",
+      "sha256": "12791d91554e7b86327eb0f4e82dc57b0d3d2d303e5f01da0511290cad6b2029"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/LoadingState.tsx",
+      "sha256": "fa34e8f5aaede7425c317d8a1c9bd1afafbd2e310774f326ce8e2f5df365a545"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/MetricCard.tsx",
+      "sha256": "c93bbfe1fb2b563b23481bc831505411065b5d0743f1a1a61485930ffe26869f"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/Modal.tsx",
+      "sha256": "dd605c874a4580c74f72cfe340c68ee6574edf04306322753ddc04d41b13e392"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/OperationalUI.tsx",
+      "sha256": "6b915cac6e2ec67444a7d497659f73237b4d2e77210b76e86beeab195afd732b"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/StatusBadge.tsx",
+      "sha256": "f348fc0041480450eb93fe662a98b4f791292c227f15ec1c4b6b01f48ac17c5e"
+    },
+    {
+      "path": "apps/provider-portal/src/components/layout/AppShell.tsx",
+      "sha256": "c3f449aee3e6e3c653d067f12bfe853df120db866e123d77d08ed41dc92f2103"
+    },
+    {
+      "path": "apps/provider-portal/src/components/layout/NavConfig.ts",
+      "sha256": "ec9d5a89c1e6ed167cd9e09e6cde75f210e8d593ecc48710594a360cc4779906"
+    },
+    {
+      "path": "apps/provider-portal/src/components/tables/PaginationBar.tsx",
+      "sha256": "5f961644debecafe42992b07e7ab020ab142f14d1dae7b5ad4822de3d169bce0"
+    },
+    {
+      "path": "apps/provider-portal/src/components/workflow/AgentWorkflowDiagram.tsx",
+      "sha256": "3e4d0f324364d203d97f848311d85f9b3998aa2ca0a64d5f33a0602f0f8012c6"
+    }
+  ],
+  "current_files": [
+    {
+      "path": "backend/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "backend/app/main.py",
+      "sha256": "5afde4504da919800433841c455dadd07782f1280de6ddb53095246472fc6dc4"
+    },
+    {
+      "path": "backend/app/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "backend/ingestion/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "backend/migrations/env.py",
+      "sha256": "2465aeb11fdd6332e3ec889675c63902d4edee3f300244359acbe3819b3c4973"
+    },
+    {
+      "path": "backend/migrations/versions/20261110_0001_a02_phase3_persistence.py",
+      "sha256": "2640e7b3e7a23a5bc8ade16cb5a036f2e999927ab58712b2fe9927b08cb909f6"
+    },
+    {
+      "path": "backend/migrations/versions/20261110_0002_allow_null_anomaly_score_not_evaluated.py",
+      "sha256": "d224ee218d8c5f2772a53e468548be89549577867e483c0d2c4cb400662511d2"
+    },
+    {
+      "path": "backend/migrations/versions/20261111_0003_remittance_evidence.py",
+      "sha256": "8fa27fc5162b1e398dfe9719417aa876de41de2fca016becba4e8019e5e94e90"
+    },
+    {
+      "path": "backend/migrations/versions/20261112_0004_a02_signed_paid_amounts.py",
+      "sha256": "257ef8da26a39bc866d38821237dd8b5134a0ba4164ad641c790246771ef0090"
+    },
+    {
+      "path": "backend/migrations/versions/20261112_0005_remittance_batch_review.py",
+      "sha256": "67d6a8040eedb1e226aebbf24fe229a5a8feb0aadc438450c4460dfddfe194fc"
+    },
+    {
+      "path": "backend/migrations/versions/20261113_0006_application_human_auth.py",
+      "sha256": "8362afa26a6ba321a15c05d2238f44f18ded7fb97bb55642be890f518e65b771"
+    },
+    {
+      "path": "backend/migrations/versions/20261114_0007_analysis_execute_permission.py",
+      "sha256": "ffc1825a3ef09f8fe6b4ce3b8b89a0b527d9aa1292658ede642133af2f2f540d"
+    },
+    {
+      "path": "backend/migrations/versions/20261114_0008_structured_audit_fields.py",
+      "sha256": "a7256fd1b22f893c2b97c341b8d5b3425db5c14e984f9b5bb951c89e20e591bc"
+    },
+    {
+      "path": "backend/migrations/versions/20261114_0009_a03_permissions_and_audit.py",
+      "sha256": "8bcfc76509db43b5c99221a1201d53aca6bc6a924661a370a956b8c5f3a64a16"
+    },
+    {
+      "path": "backend/migrations/versions/20261114_0010_a03_result_persistence.py",
+      "sha256": "9079991e74fe97834dd04cd14902ba1b5b6da898e242bf7a60a1eb2569ead9df"
+    },
+    {
+      "path": "backend/migrations/versions/20261115_0011_a01_claim_approval.py",
+      "sha256": "2a6871a348c9332b9a611b6c8b72ec07a78d5cce29d7d48483a24b57ff5472cb"
+    },
+    {
+      "path": "backend/migrations/versions/20261117_0012_independent_canonical_claims.py",
+      "sha256": "6d1653663917071aae34c2413bd8aef20819e091d7fd529ec4411c98d689f1f6"
+    },
+    {
+      "path": "backend/ingestion/cms_puf/config.py",
+      "sha256": "0a965bc4c88d8e418d7650ebd50a97df4090c853d7833e3d81ca1548bfd78e27"
+    },
+    {
+      "path": "backend/ingestion/cms_puf/importer.py",
+      "sha256": "42d557e2db86d18e21d00e8f8b3a76b42d77edaaa2b63d1fdccf934ed3d04f08"
+    },
+    {
+      "path": "backend/ingestion/cms_puf/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "backend/app/auth/bootstrap_admin.py",
+      "sha256": "cb6b474066bdfbe94b7dd692e249b2eb3ce64fa0a446e69c13e0b6a290379acc"
+    },
+    {
+      "path": "backend/app/auth/__init__.py",
+      "sha256": "0bb0622c27e8863a139d69aa13bd5a3808bd3c55c8bacda9f15b9ce1cf39e66f"
+    },
+    {
+      "path": "backend/app/core/base.py",
+      "sha256": "9b1e9d2da954839b808576ad7e8908c50afbe23a649e6868adb12faf1e1cee3b"
+    },
+    {
+      "path": "backend/app/core/database.py",
+      "sha256": "ac71d5ee8077a3f9cc76dad2ebf3751d952b3f984803790f2c3f89c63e8f9535"
+    },
+    {
+      "path": "backend/app/core/human_auth.py",
+      "sha256": "54d94d9b224649cb33d34057428a011378fd33266069ca678b6429d3e1ebbc45"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/__init__.py",
+      "sha256": "2e8fe17864c058f835942af16cb0bf7a71fb30d0304114eb01c390a4ed0316d2"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/api/a01_claim_intake.py",
+      "sha256": "27e23fe6c1d7e8a4a367ba3141083d88fef5db7ea36843b6de97e8da23cecc7e"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/api/a02_claim_analysis.py",
+      "sha256": "bd8c86119ca5afc1082f74bfa2f8d64a475cfe134e8a97bbc4a5fead85b76d35"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/api/a03_underpayment.py",
+      "sha256": "19ef95fab32d8a142c730784dc1d76e070c9209c1f39ca5c87331bb5e49ed434"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/api/auth.py",
+      "sha256": "423dfdc9e8433a6f9173311010ed135e6483b0671228e774dc8fa14278411716"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/api/canonical_claims.py",
+      "sha256": "3f661ef152ad75dd6ae094492372ee72b0aaebc3fb5ad4febf99d04809b6c3a5"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/api/remittance.py",
+      "sha256": "148be782abce9d2734e8d9fa10d3b8f4327470b1d822067ee69b143b7bd136a0"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/api/__init__.py",
+      "sha256": "a56c9c63de23cf7fc0848706c6bb207c9ea879738ca8c7e247733babdca4fd73"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/analysis.py",
+      "sha256": "db4097165fa607cde78da730e72fc11dc6b80733c2075d8c475494226deb95f8"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/auth.py",
+      "sha256": "6a3bc812bc6dbc0537368e9c33ace189d6346637e3e3427491a436717f598cc6"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/canonical_claim.py",
+      "sha256": "503ca44a86a2b62184f7caf5d9bf54e886a9beda9c6f60ac08bfb0f29582aae6"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/claim_approval.py",
+      "sha256": "7bc101a1ac90c2962f0574dab9a45ef9b100bed26dd36119b93789a60d857505"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/claim_intake.py",
+      "sha256": "0865c6a3bf9f8229e87f9f65ee80043e06d228e41712940a06e4f382e42b4c57"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/organization_membership.py",
+      "sha256": "0906801f705b0dc8bea3eef9671318a951320d21eb09ba64f9978150317786ed"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/referenced_tables.py",
+      "sha256": "d882db3380bca00bcf7848f7f7c06fede6bf626795c84f2409f4404bef826aa4"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/remittance.py",
+      "sha256": "2bfc384d067d2a89be5c8266a140dd2391b8c6d68e8744c899491cfbf943e182"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/underpayment.py",
+      "sha256": "5d0969047c8a7cac1c1151507351b6161cd85b46bc751f844e1b7dc226b20151"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/__init__.py",
+      "sha256": "b0d0135b9320aeac351476e2e367fdb9dde55b713a08cb74d47f6eca1cee9a0d"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/repositories/claim_owner_repository.py",
+      "sha256": "da0b4ce556f0fec96f843f6e839e2a93245569b3d8d1b3f717e87d0ebbc7ffb7"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/repositories/claim_repository.py",
+      "sha256": "f29b9bf10a760c42cff031d787f45d04acf209d547c3befc14fd88de450ba66c"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/repositories/organization_membership_repository.py",
+      "sha256": "9de94da5c6f90fcbc7c57aa648e2db6ee83a32a7f22ee9feacae3c80c7a645d2"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/repositories/__init__.py",
+      "sha256": "8a2d346d1684636ea473f9ebc96b98b364b9978f7ac3b905cce42d7b70ed4fe3"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/a01_fhir_r4.py",
+      "sha256": "bb0c895d6d71d6d9045fd458e2aefa3efbd17e7ca3278de319a4e0386429f4ac"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/analysis.py",
+      "sha256": "69525d2bc27d4eb420c3854e40bd6697ec3917fd2a10481a6621ad451c8df3f2"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/anomaly.py",
+      "sha256": "0bde0b86f19712a11b59e62865d7301812df2173598442051d3acdcb478215e3"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/api.py",
+      "sha256": "cf43763eb42b9a5655d0be81325af54a35a3ef8074ce9fd60dd5d8bd65ca7c51"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/approval.py",
+      "sha256": "702ae71fce831fb762741a03a8d6cbe0918aec8001f34f6b81793506309fa9dd"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/auth.py",
+      "sha256": "2c6f856d5f8ed2c40adbc538cafa1954df324a145dcd21982379d27cea849d59"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/claim.py",
+      "sha256": "2fd430e65dda404dee42abc1c9f86051c9bdb9799df2a7ba7c1d014be9d76109"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/orchestration.py",
+      "sha256": "58136bca7086e774b22adf7e6a6bd61a1b6e9ffde3e4674aaa6a119d9efb6d37"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/remittance.py",
+      "sha256": "70ce0d1a6d5a6393338286f512e427cec95733e1077425d2f903b02162695151"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/reviewer_association.py",
+      "sha256": "aba1df37a39038dfa6092f607fcab1336065aea89d022a54317141f2a6083fbc"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/segmentation.py",
+      "sha256": "aa8e01403a7f43e9f3855964c8e4b6c8b510d9f6610aa95078e12897d92fd5a7"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/underpayment.py",
+      "sha256": "5204d56122edd40ebaed2c7d8d112d58523104f2912fa3a81d5a9d76b852fae5"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/validation.py",
+      "sha256": "9822d85769036877166f6da6f2f712fa852bde840d08baa74eeacd1b321e222b"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/warnings.py",
+      "sha256": "04c907351b7e61bef9608d535d7deb3e4c7e14418ae86ab29e64fa8a7f5d6855"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/a01_deployment.py",
+      "sha256": "c8c42e525b15abc637edc66a31f54553dae2524cfd5f323033b0e797449b77ab"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/a02_readiness.py",
+      "sha256": "c8acaf348c7bd8b7bfaab4bb8c9933e5ea4186dddaeb491b85e61bb2fcec14ff"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/a02_remittance_snapshot.py",
+      "sha256": "c8b806e607e40e3d40232ea01eadc75d21783da9d9b172f8a8a27225bd758c1f"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/business_audit_service.py",
+      "sha256": "50bfbecbf3af94b0193cd59c7d04bf38dd8560abf198117bb6b2e3cbf8ac8458"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/canonical_claim_service.py",
+      "sha256": "599d0d81dc94e077e9539555c1d3511e5bd1acae7760a299483c138af7a10ebd"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/claim_approval_service.py",
+      "sha256": "cb638d7d79f98dc493b80b38d20b2f4f2ceee19a150749e949b377eff1dd4ccc"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/claim_owner_resolution.py",
+      "sha256": "86838bff8c59f2058d8f87e1d32a2dee2d50a5c31d5f353924447e2cdd0a751b"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/correction_chain.py",
+      "sha256": "bd5024b2cb92e3df43e89376108617a30b5ee09728ff001430c9a8cbe1a7ac43"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/fhir_pos_parser.py",
+      "sha256": "e4ea22076cc2eaaf2cf621745c00db5524935762f3be58a8e0255a06de421fa8"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/organization_membership_authorization.py",
+      "sha256": "3a676956fb52063ea1e3950f0a992c21865a81ce0c93c82b0caf69a84db5c422"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/protected_artifact_store.py",
+      "sha256": "71eb4ce545197114c0ab7d1076ae8d289c468327fe3e5ad84ffbc46650a1d99b"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/puf_benchmark_service.py",
+      "sha256": "a8ac8b2c8c7bd1dbd61dbfa8eeba8f6c6c3cd3bd8b96c926488b56db3cd94a5c"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_association_review_service.py",
+      "sha256": "fb1e57ea0a10838dee2297ebf836151138fac83050a98a5c5d2f0f099b467126"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_canonical_integration_service.py",
+      "sha256": "c31585077811300b98731ba290df19b354c37dca68ed2ff4ce19dc72c8261c64"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_eligibility.py",
+      "sha256": "763d10a5d39bc983a41bf7baec29d3656d8eb4279b6cda1b88f5d1913be6268f"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_identity.py",
+      "sha256": "29ae90e1381b7aba4278df9f931f8230cddd337274645b3cd6bcc02b4e8246bb"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_identity_resolution.py",
+      "sha256": "ddaa754e780e9f999503a5f10af2066788f6c1066cb88343d60955a250ba4236"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_matching.py",
+      "sha256": "63303443a0769afa401fa23fa353b199401d0501206cf4461d49a79876dee21f"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_persistence.py",
+      "sha256": "a7472445572363c3a56c8d5f5736ff6dd5bbe468222d48e9af225e0d46c64540"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_processing.py",
+      "sha256": "f91600e9b6b34e1906fd99bab69d35c51dcdfdb7c1dc7777529559721c5b3b31"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_semantic_mapping.py",
+      "sha256": "f54e3f9eb3f559b3d919b9371d633842ca39b17252d2e0f9a6e8cf341b795dc5"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/remittance_service_line_matching.py",
+      "sha256": "d4f65cd6ee50ffb9fa0249b5630ce0077efc4462d6bf9a2fac6a5944e72ceee6"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/x12_835_reader.py",
+      "sha256": "7d3f09ee849744fb7b998241b725b3468bd80b1571217563ce302ed65e9f9823"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/business_validator.py",
+      "sha256": "e42059064b183f7ce64994fd19d27cf4efb2a4614d3e8b53ed65cb9b272dbae5"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/claim_intake_service.py",
+      "sha256": "2915fec0ddf52ebb1b01a29f928221401273d31360d6d676cba293ef7f74416f"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/claim_normalizer.py",
+      "sha256": "295f20820b601ced46f9bf74c44a18abf489f6c8cb6a4fa3af3de8aaa145cdff"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/claim_persistence.py",
+      "sha256": "dd773482ce9ed5e7ba558415bca18ced096963c67ad194597b1d20123b5d858a"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/dispute_claim_intake_service.py",
+      "sha256": "70685214549172dbdddd118afaae577551f2d51c25699ee3564adfea50d2605c"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/dispute_claim_persistence.py",
+      "sha256": "36f06e05790caeed3c7b0041accb9d0afc1f06d27e3c4715ffe4af210c063f69"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/duplicate_detector.py",
+      "sha256": "e28a9612fb0839773629a31b3d29862b466961d058664080a60ef9e99a15189f"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/r4_policy.py",
+      "sha256": "239a11ad66217955cd4f045548ed08f324b3c1d1afa0149077e55bd4e9719a5a"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/reference_directory.py",
+      "sha256": "02047a03d3f31fd47253d82f5854a52aadcbaa4f13eb86429ad7e14df7d6df68"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/reference_validator.py",
+      "sha256": "5df4f04fb80bbadf40d73321d68b196004bb6615160acdfc03b00b73136a8c9c"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/__init__.py",
+      "sha256": "d3526ad60b8bb721b42d1dcb7d5ab64ff87f60ca6e47e415ff15b24e88a87211"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/analysis_orchestrator.py",
+      "sha256": "3af3104181b5f189b3155323b1ef21fb3efd0168e262bfd12adfedb1fcdb735e"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/analysis_persistence.py",
+      "sha256": "c6ba5e11c46df2a35b6404859560d4e7f2665d4aec64554d01b71c103a2a522b"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/analysis_queries.py",
+      "sha256": "596140846c2cd36129bf110953ead39c8e99e895813719012928258a2e57e4fb"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/anomaly_detector.py",
+      "sha256": "2505711d1489f66e6629eac06d106e4f01b958a4846f8b3b8b04008e25dd62c2"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/claim_segmenter.py",
+      "sha256": "669f34068b949fe4a32a430ff2d72375dd383c731c2ab04d8e0a2c88f1338436"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/consistency_checker.py",
+      "sha256": "8d4794ebbc1da69a5ba80da79cc2697563b507a40bf7bd312986eb9b032117f2"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/financial_calculator.py",
+      "sha256": "595fe29e7589dfbdea011ce23c8cb36967707a937823ed001fd387c05e5fc250"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/payment_anomaly_benchmark.py",
+      "sha256": "3321071e8c4202dcb8ab149e05d9f4309f2e1438b19de0cb6944c265056d40aa"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/payment_anomaly_ml.py",
+      "sha256": "52e191ca26efaef8985e449e088d4aa773fd01433a1860f9cdf5b640c4adc089"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/remittance_financial_projection.py",
+      "sha256": "1359566ce6e9f18711345abdd72ca9a16b814bda532e2cf496649b096e5b65ed"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/remittance_reconciler.py",
+      "sha256": "ea6574797ea3bdb530110829a8ab7aaa4e86bf80f7ff89bf4a1b9d332a9025af"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/service_code_taxonomy.py",
+      "sha256": "ecd3307fa8156214964e24383d0d5c1052348826b8e2b8d73deba7834e0e0b44"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/source_adapter.py",
+      "sha256": "50d6f7a7bc83058c64b1830d1d9e99904b44d65e511cd3c7173f857882d2d5b2"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a02_claim_analysis/__init__.py",
+      "sha256": "33f46c3c2b52a0f3560d79e5c43bb1658c6d59b9bf2069fd51f9835d4c50d038"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/a02_snapshot_repository.py",
+      "sha256": "c171457ac6612b72ae65dff87f5f05cc988db23a22e14edf4ec38c0b7e557b92"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/a03_puf_reference_adapter.py",
+      "sha256": "32590c60ec072d679c247c4d77a796577a0009f3ca253ef502f4dca76f2f6512"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/benchmark_resolver.py",
+      "sha256": "04ed90782df14eb0c8b1c5275b296f258c64f17521e42abb9b424bdcda5226e6"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/contractual_benchmark_db_repository.py",
+      "sha256": "d1ecd4651711d9262d0443890165ae6a0c84f044a67cfa59cb7fc55ebe29f701"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/contractual_benchmark_repository.py",
+      "sha256": "38e424126931d4f4932ab5e50ea72a7638fd1e529b1d6d0adb1f27eeb006653d"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/detection_engine.py",
+      "sha256": "163e0f11f9a1ffa8cfab84b652582d55c022027331758c8a333d1c99b1b3a616"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/evidence_validator.py",
+      "sha256": "018ec2ad4892a3c66bfd2f571562419262557b4b54623ae22c758dca4181df97"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/finding_builder.py",
+      "sha256": "28327a9994fd4997175834d5d64510aa3a6b334c6e2732915ba14e463979d798"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/service_line_evidence_adapter.py",
+      "sha256": "9f7e095b124b43268ab76a68c39520880bb105de6334f8249eef41e9965a51b8"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/underpayment_orchestrator.py",
+      "sha256": "b4ecf73cf67bb3159d1a0ee843cdc42fd26783ac1f00c40918dea390c5c96cef"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/underpayment_persistence.py",
+      "sha256": "e2fab93fc52a3f8d05be4311ba97da32689bc2485632b3761982cdc2767326ac"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/underpayment_service.py",
+      "sha256": "28d5f11e9dce6d20859f3c4b12f8bfe8ea5fa5ba426b83fde8daa926b2552384"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/__init__.py",
+      "sha256": "3b4be179c036ac6a9c2d51d8dc6dac4065837792b447d711191484ff33217149"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a04_carc_rarc_intelligence/__init__.py",
+      "sha256": "552423b5562f3d3b04481ce9c9efa6b6c841e47157216d9d811e445775aa13d2"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a05_federal_idr_eligibility/__init__.py",
+      "sha256": "dd71cb7f74193e8f08b39dd25f6ad0b9bd4ceed6d00ed3d7b3a400d5cefce0dd"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a06_deadline_intelligence/__init__.py",
+      "sha256": "7a71688daf8524028d313379fb5bfd3e12bfe7643de957e2fc54dd39207b37e6"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a07_batching_intelligence/__init__.py",
+      "sha256": "b1ead0bfc815d8255578f033a72ecc292f286f869b0a3db143daf5b388f96b91"
+    },
+    {
+      "path": "tests/__init__.py",
+      "sha256": "d61dd108a89607064a9f0cdb2a30bd0a8c3d4e2d55aaef9fb621d1103636c30f"
+    },
+    {
+      "path": "tests/support/a02_db_bootstrap.py",
+      "sha256": "a7dbbf4774ccc5123f858ed628733fbfd8b5cbc6ecd24e917915fb831b131ea0"
+    },
+    {
+      "path": "tests/support/a02_existing_schema.py",
+      "sha256": "5b68cfbf7cb40c55b8a208bdc764d8d279d3f39120bc9c3b45860a7a80f7bdeb"
+    },
+    {
+      "path": "tests/support/a03_db_bootstrap.py",
+      "sha256": "a4bb383fc1e3338835611591a1c4dd59866074baa6a3b35804a5ee1ab734da6a"
+    },
+    {
+      "path": "tests/support/postgres_isolation.py",
+      "sha256": "eaf85588a7fea9892ed75d77c5551b8f791e9be5461e49ac3ec02d7089c334a7"
+    },
+    {
+      "path": "tests/support/__init__.py",
+      "sha256": "f6ca6552668db191bb72df88a0e4d87a867ea01db63fa28c0c8ee1254ec6475f"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a01_approval_handoff.py",
+      "sha256": "7a753ba1443c281dd7226a62a5a7e93828abf1f4ea67de7acc13c7eb56b17fbc"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a01_fhir_r4.py",
+      "sha256": "f290405c3841a43612364ecf8f820de03d943c311994e087acc48503299c2131"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a01_intake_normalization.py",
+      "sha256": "2fbee625ae3e2e49af936f476cea71a9d57ca89451b5e001a450a2f86f7bf556"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a01_release_fixes.py",
+      "sha256": "e9519bfa2f58eba5c0464df612e2f7cafc889ddf9559120714298628078c10e8"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_api.py",
+      "sha256": "09cb4ff8a8188348c3ca270af09e185ea3bfb82fefb1bea34affeba075752e94"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_authorization.py",
+      "sha256": "b894e47061fccb3c9ce70dadb795b4ec0c6502adbb2c5dd695062d4f33394131"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_canonical_approval.py",
+      "sha256": "a2d89576c6554a9fbd8d511efa0cf6a539047557f500105cb08ee1fc863c36a3"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_cohort_reproducibility.py",
+      "sha256": "7d52047728d77bb75edf460e1af389848fd6034001147209e987816911531b4d"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_ddl_parity.py",
+      "sha256": "0155928696943c16d506ff62a6bd5472a65e764e9ab90cd11008eb9446caf331"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_execution_audit.py",
+      "sha256": "ddc5716939f258f510070f4a594401a29bbc0ab644bba6e4099aca35e7544727"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_existing_schema.py",
+      "sha256": "502a007fb06613a90205a63cafcd5ff404017506847dff9aaa19317a34850ba9"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_financial_hydration.py",
+      "sha256": "0c462343843d3e78f916a1773e1cbfacd2b0640dc39e25e4d5e6f4c9443c4570"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_human_authorization.py",
+      "sha256": "209af0cf5796082e12d93edf4199b5252a0f57522b8aba3bcfd9963bc1181505"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_latest_empty.py",
+      "sha256": "bbabf89cf2741710d5d13d734536b6df50a38266c8b48e02e42244841ef0708d"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_orchestrator.py",
+      "sha256": "e42e6c18e1c58caeb21e210168f5966ee793aadfe8fc2687074324390a4a0a97"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_payment_anomaly_ml.py",
+      "sha256": "41b3fcddb30906b149bd05c99cf8175c098ac03ff30e79e29888dae7cb2d37b1"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_persistence.py",
+      "sha256": "0d3ad6d7b66944d0e4e261aeea1f17bfee723908b43e09fcdc74dfd0d45d5645"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_remittance_financial_projection.py",
+      "sha256": "bd0cbfd23394331839c88f37317862bff9c696e6884abc28286d9ac708bc85bf"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_snapshot_integrity.py",
+      "sha256": "f0b4d2755d81a76e5ec51542f6bfd734acf5e34470b6a54a411b5dcfc3cfc8b0"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a02_warning_architecture.py",
+      "sha256": "5a384b0bf5a72bfcecfa833a6a592911804d20123000ba5a96627f1bce37658d"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_a02_snapshot_repository.py",
+      "sha256": "5c58017c19b632344bd25f9bd8d456dde9600a36b37d727840cba814b5671fbc"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_api.py",
+      "sha256": "b7ff136ee266445403662d5daf8d1e120f85c44954ba4b7aa8744a48dfd8f1cb"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_contractual_benchmark_db_repository.py",
+      "sha256": "17bc4e8d2a595ec44179ee4b9bbf2da72f49833ab412afc89b4be010b7aa0148"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_contractual_benchmark_repository.py",
+      "sha256": "798f4d63a10d6d215406d4818eb7d018558c8957bdde1b969756d5d881bead36"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_finding_builder.py",
+      "sha256": "4b90b54f12d8a66eb59029478e394d98bab4edf71c24cb3cdc17edb47adfc1a6"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_membership_authorization.py",
+      "sha256": "51cf9e47d50ea6a0d6adbf79884f6a7fd7afda8e89ba7687847f3a4b5a5b8f27"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_persistence.py",
+      "sha256": "bee01bd91bf3ea0386dcc9893bf338a016d9951eaea0ce9bc2ea6086f991ae05"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_puf_reference_adapter.py",
+      "sha256": "d33ca1eaab18ebf890dd2727206f85f51e52f714333dcca75e849588afda21b9"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_service_line_evidence_adapter.py",
+      "sha256": "ba0970f24d42a2dbed9299ded242eab0aba8f39003dc744ced63e09a363ad1e2"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_source_binding.py",
+      "sha256": "b7fe673229ea3ee7057a0ba0777de60b825aa2647bf7929217106d6401dc73b1"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_underpayment_orchestrator.py",
+      "sha256": "68431c39357346463f89dea41f57545cd01c148f213604ec0d8a6bbbcf95093a"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a03_underpayment_service.py",
+      "sha256": "65fd3cea014960133e5866f2b0b7a49a820164fa8e4c1ac1d29487545d1d2900"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_analysis_execute_permission_migration.py",
+      "sha256": "180c69922f8e640cd051bb392df0eb0e17450d168d76e31c45ecbf519f38d6bc"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_anomaly_detector.py",
+      "sha256": "94a8f7a26c6d45056dc9d287cabf9e5791aa5a8fbfd91f034a6ee6e2925b137d"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_app_auth_audit_metadata.py",
+      "sha256": "f3277998268156ff6c972d8ce37503095e195b129443f2649c3dae1b4479ee8d"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_business_audit_service.py",
+      "sha256": "0a4887672fea8ad0e3b952e61ed0f2e233fb7a50b963f3fa3e74d203165421dd"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_canonical_claim_architecture.py",
+      "sha256": "c6e4b85dec114393ebe6073fdc15136deb85646ca9909d160de1f32346da32e7"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_claim_owner_resolution.py",
+      "sha256": "657d74eaa8b8271acdd2f27534852856e2076b8b82110eb7f9ed89147e991451"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_claim_segmenter.py",
+      "sha256": "531ec07ac26c4e3d4b2600997ef864cad524bea46db1fdcc443de04b8e06bcb7"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_consistency_checker.py",
+      "sha256": "dd07c49910792a14235fd4c3527dec9269b19f6c6b981a581ac6fe3ee2ed6843"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_financial_calculator.py",
+      "sha256": "55a852e51e6722760c9396fd99ffde84d135ed71d13781dff096e3952f993d17"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_human_auth.py",
+      "sha256": "6bf31283dabdac50648ad993458500650c11e59a5a5da066d978a762dfccbd22"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_human_auth_api.py",
+      "sha256": "bd7e2f80767d6b7dd6b8ae1a5af74e93c78619a4e8b465fdafb12f70e08a25d4"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_organization_membership_authorization.py",
+      "sha256": "60f696b3b82499eea24ea9e3bc22a3ff4b7450843a56217c9a63d25cb4bff8cf"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_organization_membership_metadata.py",
+      "sha256": "661bdd9d02d1739e45cfbba813ebec55b3e73df208adcd88a61f413c4eb9684e"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_postgres_isolation.py",
+      "sha256": "e597855b3194911b042e6b0c55faf0df8730c93b02f856697411aad8a31a9a5c"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_puf_benchmark_service.py",
+      "sha256": "45e3e90153b1898b125e31d431efea43644af57ff4a0c41685c4df79f6a2cfa4"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_allowed_amount_mapping.py",
+      "sha256": "d0a534244044ae6ee274b62c5d1ce85faa07465a0279e629713e42d6c0b57706"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_api.py",
+      "sha256": "6ea2b5838e3c1f6cec6195eedc3dc2440edc5cf43c2ed75824b6b7b896b7c1a7"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_artifact_store.py",
+      "sha256": "4a0f41feea545815ea71bd95bab76ec0fb8ea404646cd6f74644f1fb3a719c5c"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_canonical_integration.py",
+      "sha256": "9f1f4d3b2d164506c36f75f7f4ec66219a473d52b9aeb76ee13825daa15959a8"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_contract.py",
+      "sha256": "4352e8b434eeab7b907fc462b6ecbad7a8ad41df08ddf28d332bf4402fe5a7a0"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_correction_chain.py",
+      "sha256": "acf69f4b23363b0b76d7c9dd51a8232459958f6165319265d4edb335daacd864"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_eligibility.py",
+      "sha256": "83045fc1036f918c3557e00f254cce969c762d3e522c4ed85346d0ca6ee9c939"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_identity_resolution.py",
+      "sha256": "6a0b318c857b68c09b05b3f6714bd82fa8ef8d93e63bc206cee465226900092f"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_identity_reviewer_integration.py",
+      "sha256": "22ec3aa0bc624a3a220831109debcebf35191a87663700a42e1792ccd7aed22c"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_lifecycle.py",
+      "sha256": "08b70b6ad769354d1ea87ec72fec82da14a3fa2e9062688872c2fa9e75de46c8"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_matching.py",
+      "sha256": "cba5921ef8134592fc22b6145369f7ece467ad6df8ed0acdc78c05ae53a46d48"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_persistence.py",
+      "sha256": "112b9867cf2463cb5b7005c4df206103af8186a404662dd6a2c56dccef99c814"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_processing.py",
+      "sha256": "6f6499188cfa6b9db5d63736531dc0293107dd0e5597667c2d0149b6eaab1b7c"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_reconciler.py",
+      "sha256": "02a4845ea46d89de72886982dbf512dcbe6cd669976cd6085f3faab6601e115a"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_reviewer_association.py",
+      "sha256": "1f1dc1521c99c2685402c0bd0530580fec7fafe16393a16ce81a89535dcf0f3d"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_remittance_semantic_mapping.py",
+      "sha256": "7f68750b6e2ee4e1abb222cc2587ee5362120c368b775c2cc2fbc73870c411e9"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_service_line_evidence_adapter.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_system_wide_matrix.py",
+      "sha256": "3a3841f0b1669d55ad4beae4a41920f9c08d1954602e9d71725bfdc8ad0ddec8"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_x12_835_reader.py",
+      "sha256": "ec59a5fdd3dbcbdd63bac17a808be6e6c152479c60e20aa7483da67435f5b294"
+    },
+    {
+      "path": "tests/integration/provider_preidr/test_a03_postgres_integration.py",
+      "sha256": "9ab8c70f8ac0b11a29bff5b933e8e9c272879924631246cd45a34d597398f1b8"
+    },
+    {
+      "path": "tests/fixtures/provider_preidr/a01_fhir_r4_synthetic/01-source-complete.json",
+      "sha256": "84e17db0ddb74845477b028861106275659ce0fe3ad477e880f44c0de7df3db0"
+    },
+    {
+      "path": "tests/fixtures/provider_preidr/a01_fhir_r4_synthetic/02-multiple-concepts-and-timestamp.json",
+      "sha256": "d83e3794c3a46f9bfc2de4bfcc72624f081e86793384b8651d2cf6d59f265c49"
+    },
+    {
+      "path": "tests/fixtures/provider_preidr/a01_fhir_r4_synthetic/03-missing-net-and-quantity.json",
+      "sha256": "c22da04d5d54b3c8fef7082f469953804adf9625f93444f8d4e828c9aaa174d9"
+    },
+    {
+      "path": "tests/fixtures/provider_preidr/a01_fhir_r4_synthetic/04-invalid-sequence-and-choice.json",
+      "sha256": "23319836ebef833a29e34e989dff4b5e5b0a8e33c14c1b3d2f3420b182f4846f"
+    },
+    {
+      "path": "tests/fixtures/provider_preidr/a01_fhir_r4_synthetic/manifest.json",
+      "sha256": "62bae957ce9954f989c10735762b99edfd5900478d61aca63b185270ebabb0e8"
+    },
+    {
+      "path": "docs/a01-a02-a03-verification.md",
+      "sha256": "1e20520748a52b8983570b0acc927dba166bcdcb9c00571fab5d61f07abf6030"
+    },
+    {
+      "path": "docs/a01-a02-independent-canonical-claims.md",
+      "sha256": "76e9f2f8320712284f6905715354a94e5f3ef2e98f222d5660bf045976de9fb0"
+    },
+    {
+      "path": "docs/a01-deployment.synthetic.example.json",
+      "sha256": "858fe0e6b1eccd35628bf3e101530f719482a719dda88fee93b93c85ac8902b1"
+    },
+    {
+      "path": "docs/a01-fhir-r4-preparation.md",
+      "sha256": "1e34952bfb2347abfcbd135f9dd32df9df351cfff73bf9fa6a33bf818a2aa213"
+    },
+    {
+      "path": "docs/a01-migration-0013-proposal.md",
+      "sha256": "78c94b9337ae3f8a2dc03352214ccf8d7df7e08d436ac7f40b78c73245cb3de3"
+    },
+    {
+      "path": "docs/a01-release-remediation.md",
+      "sha256": "19b4e658b6274ffef9e2ccd519b1adfd82da93843982cdbb59fc88574277885a"
+    },
+    {
+      "path": "docs/a02-financial-evidence-contract.md",
+      "sha256": "2d5053c2730b3bd17a0d42da7d992365a0e9a518729ed7feb72e7416d971cd12"
+    },
+    {
+      "path": "docs/a02-implementation-checklist.md",
+      "sha256": "156502887f3d391830dbc118476441f28257bedc90c1b6ed61b69be36c097b0f"
+    },
+    {
+      "path": "docs/a02-payment-anomaly-ml.md",
+      "sha256": "9037918e528c65292e11eef095232ffe7d747abcbc78c605e21bb5e4cc57cafd"
+    },
+    {
+      "path": "docs/application-human-auth.md",
+      "sha256": "990de75c88567ad26e6b11db96668b66dffdeaf80ca7531f7bc60fbfe6e4f92c"
+    },
+    {
+      "path": "docs/remittance-hardening.md",
+      "sha256": "2f4b7e61226859e5ba23f356e1ce17316ba4e220aeb01f311c2b8ed23d2952f1"
+    },
+    {
+      "path": "apps/provider-portal/src/main.tsx",
+      "sha256": "162377f5488d54aec511afa79bdc9e99eaeb757f860fd3273b7b7dd709ddd9f8"
+    },
+    {
+      "path": "apps/provider-portal/src/vite-env.d.ts",
+      "sha256": "bf144e3cdae616e27b064c8c2b94b14525e220fb3facc4cb4884d21b65eb5aa5"
+    },
+    {
+      "path": "apps/provider-portal/src/app/App.tsx",
+      "sha256": "3c02669a523de12cf7ffabf5921e7d50decfc42786947196abe09e98c3ba1ec8"
+    },
+    {
+      "path": "apps/provider-portal/src/auth/AuthContext.tsx",
+      "sha256": "397dedf56bd6b69f6c6d81aa2dd0099406c720221d5da1f3d04c05575ed3408f"
+    },
+    {
+      "path": "apps/provider-portal/src/auth/authState.ts",
+      "sha256": "87e3c7ebebac687f5c7b83d9f8270023935652144144950455d643dc7ae6ca99"
+    },
+    {
+      "path": "apps/provider-portal/src/auth/LoginPage.tsx",
+      "sha256": "2aa3ef4f7c4c68727dc888ebe385d3e7d706d1b1bb57e77e5c56ec2d8b05f146"
+    },
+    {
+      "path": "apps/provider-portal/src/data/deadlineTaskDemo.ts",
+      "sha256": "ca49eb4448dcbb27dc4d8d1e931eee6f62947b77a359496d319bd33522e02ae1"
+    },
+    {
+      "path": "apps/provider-portal/src/data/disputeWorkspaceDemo.ts",
+      "sha256": "7aff4ec15f7689dcceea4843c3184cc036e54fda4594f7100611e5fda983ea92"
+    },
+    {
+      "path": "apps/provider-portal/src/data/evidenceDemo.ts",
+      "sha256": "e36dc275f47fd93d42f3b391998b6895edd2aee145eabbfcb7c5d9baf6f2690e"
+    },
+    {
+      "path": "apps/provider-portal/src/data/idrReadinessDemo.ts",
+      "sha256": "33e6c6e70ecbe0908360c363e70f512b20671b89139f025250787cca94d84710"
+    },
+    {
+      "path": "apps/provider-portal/src/data/integrationsDemo.ts",
+      "sha256": "bab4990c0186e522cbacf2530e5e0cfba291b95d78e41d672610bc650dd77a91"
+    },
+    {
+      "path": "apps/provider-portal/src/data/negotiationDemo.ts",
+      "sha256": "a5547416e2a83c6458f9d9c6010d7620f48e400e0a9517eaff28b65087715907"
+    },
+    {
+      "path": "apps/provider-portal/src/data/operationsDemo.ts",
+      "sha256": "97636c4a0da97b4234164b993d6c51469a243d5dbad54fc4d68378e6ba867f53"
+    },
+    {
+      "path": "apps/provider-portal/src/data/revenueIntelligenceDemo.ts",
+      "sha256": "d57ee64b8aa2c62e8b261e7777eaefb95a305b932c23103707e086cf1e5342b5"
+    },
+    {
+      "path": "apps/provider-portal/src/services/analysisService.ts",
+      "sha256": "90a1407c1873eb8bfc73550377170c090cc0d802646d6f4097115a5de4b5e444"
+    },
+    {
+      "path": "apps/provider-portal/src/services/authService.ts",
+      "sha256": "06529f4bf4b9ceb4abb99a1b2a8824b73d1440be765b9e90ebae65c8e1f7d8b8"
+    },
+    {
+      "path": "apps/provider-portal/src/services/canonicalClaimContract.ts",
+      "sha256": "fabca8eacff5da7784abaa6e333541676a2a54082dcba45e616fe552061a3a55"
+    },
+    {
+      "path": "apps/provider-portal/src/services/canonicalClaimService.ts",
+      "sha256": "fc6743097ddb52e3512b78b272d7298e839837811dd16f0f1c366817b8cca88c"
+    },
+    {
+      "path": "apps/provider-portal/src/services/claimService.ts",
+      "sha256": "db412af0c705af0ede47c5d6df5f9b8d2cd78dc28d3ee727e9f100c32eb65c19"
+    },
+    {
+      "path": "apps/provider-portal/src/services/disputeService.ts",
+      "sha256": "bd68129fe2319936451457abc5091b7c5d61359f8de838096b2e6bbab2a23bb4"
+    },
+    {
+      "path": "apps/provider-portal/src/services/underpaymentEndpoints.ts",
+      "sha256": "4ac9adff787e6c5e38e9a2c752b65f4c2d93e8f3dbe1c90b17af61df53b3c9fa"
+    },
+    {
+      "path": "apps/provider-portal/src/services/underpaymentService.ts",
+      "sha256": "195ffa2bafeb6d3c6ca5ebec6e87fa5d1c6c7fc1955ede9985500188b14ea7a3"
+    },
+    {
+      "path": "apps/provider-portal/src/types/evidence.ts",
+      "sha256": "09e73d9bd27debccecccac950aa9f5f7a97cee3ab34ea6b353b21da1f8f5f65a"
+    },
+    {
+      "path": "apps/provider-portal/src/types/providerPreidr.ts",
+      "sha256": "e887011fcad25b9a015cccc358c703a180ff3e6525ee124a9511254abf8613b7"
+    },
+    {
+      "path": "apps/provider-portal/src/types/ui.ts",
+      "sha256": "8e203d43b14ecde155c6fde5260c504e4fd1270becbccebe0d1d398bc3a9b679"
+    },
+    {
+      "path": "apps/provider-portal/src/utils/businessMapping.ts",
+      "sha256": "590119d45a497aee099085af539c3db98176c23d162542a500149ef005fe9034"
+    },
+    {
+      "path": "apps/provider-portal/src/utils/format.ts",
+      "sha256": "b4ea5bf23499fec766a7a1a600205408af75d54e4159510e4488df972f950010"
+    },
+    {
+      "path": "apps/provider-portal/src/services/api/client.ts",
+      "sha256": "314bcf17ab98378dd63946843b37dc7d803f92fe6344401e26e1dbccf9b46f4e"
+    },
+    {
+      "path": "apps/provider-portal/src/features/agent-workflows/AgentWorkflowsView.tsx",
+      "sha256": "b6867bbf68895712cf6cb07ec969e2b770f325c37555a6253e3cd6793ac96b01"
+    },
+    {
+      "path": "apps/provider-portal/src/features/analysis-history/AnalysisHistoryView.tsx",
+      "sha256": "b159f6003e737b60df90ba7094fb9ccef95b44256552d9255f322dbce96a6284"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claim-analysis/AnalysisResultsView.tsx",
+      "sha256": "19b1743a5b8c71f0c3882d9fddb89163a1304ee36496ff3b60192d8c6af810d6"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claim-analysis/ClaimAnalysisView.tsx",
+      "sha256": "6ce5c834784cb3fe1331b958be5fae01ec02afaa767ce54a1e8685f7e55b6c95"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claim-analysis/RegisteredClaimsPanel.tsx",
+      "sha256": "a861777b218b14112828f4fc455563284f5a7580ab66f6297335caeea5fca080"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/ClaimApprovalQueueView.tsx",
+      "sha256": "fc48d03dbfdbd25a9e274694218f150e7a3701d820a9806bb1b00606666a05f3"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/ClaimDetailView.tsx",
+      "sha256": "e64d3f3b8e10fff0da2d81304a83b4c138300e6b91e63be2d84b7659bc11de5b"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/ClaimImportPanel.tsx",
+      "sha256": "6954e23918846199c47d7300ab39663a12b38913db6eb55fa3188cc9dc9ef2f8"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/ClaimLifecycleStepper.tsx",
+      "sha256": "80e8db4edf81d50fb315a6b98825890bfdc540bad164f3ea17e4834895b6db17"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/ClaimsExplorerView.tsx",
+      "sha256": "326f34daece7471ae0fc048e02acf7c554a18898b8c708a6ab2170c7a192facd"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/ClaimWorkspaceContent.tsx",
+      "sha256": "e11f1ba2d7a66b0a79f8c721fcf07a063102dbd5ea1fed6239a5021f57c7691c"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/IntakeValidationPanel.tsx",
+      "sha256": "de4155ea06a4abceab91016ff78180e1a5c2907c426a6a35074f849ea15dfdaa"
+    },
+    {
+      "path": "apps/provider-portal/src/features/claims/NewClaimView.tsx",
+      "sha256": "79097747faaa29770a4d21703c3d929d8dee417814f5d914b787f28cdc85583d"
+    },
+    {
+      "path": "apps/provider-portal/src/features/dashboard/DashboardView.tsx",
+      "sha256": "1b3cfd4eebb9591deac7a399e4eed196ab049efed79150287acc7b60b5f5415d"
+    },
+    {
+      "path": "apps/provider-portal/src/features/developer-mode/DeveloperModeView.tsx",
+      "sha256": "89f51bc1b9703f2defa2811720aa4c28785b8a1225b09d55187ce2e5dc3fa4a4"
+    },
+    {
+      "path": "apps/provider-portal/src/features/disputes/DisputesView.tsx",
+      "sha256": "0fff16e94830c9275d1457c030881b3a633e27796557509f2fac6fd62711a884"
+    },
+    {
+      "path": "apps/provider-portal/src/features/disputes/DisputeWorkspaceView.tsx",
+      "sha256": "77eb95723ad4f86d93189a48528c5d1124acd3a70edfc4afb8dfeb17692bb228"
+    },
+    {
+      "path": "apps/provider-portal/src/features/evidence/EvidenceCenterView.tsx",
+      "sha256": "227d32b98bbf7c724c741fd2c299e85b01d8eb641153c79d4e48fd08bd8778fd"
+    },
+    {
+      "path": "apps/provider-portal/src/features/operations/DeadlineCenterView.tsx",
+      "sha256": "ecc6ebd5933a2f544de5a683d92da490af3726ec777df6f0f9038d591358070a"
+    },
+    {
+      "path": "apps/provider-portal/src/features/operations/IntegrationsCenterView.tsx",
+      "sha256": "53d0881747491afc98d50ae537c02d984f4bee52c6b8bef5ab2c0cf984e77687"
+    },
+    {
+      "path": "apps/provider-portal/src/features/operations/NegotiationCenterView.tsx",
+      "sha256": "ce1a885800ed9029d4831dc7673a250da85ad786681ced219ce173291a4f2355"
+    },
+    {
+      "path": "apps/provider-portal/src/features/operations/OperationsScreens.tsx",
+      "sha256": "d1a8c0e261cab82746f3bbe283e2ebb5aef4f63ab78497679f70e8465086f1e1"
+    },
+    {
+      "path": "apps/provider-portal/src/features/operations/RevenueIntelligenceView.tsx",
+      "sha256": "6b3f852e9ffd74c8d31331ace1aad6678fa1407f1e8dff2e773a389d778477b8"
+    },
+    {
+      "path": "apps/provider-portal/src/features/readiness/IdrReadinessView.tsx",
+      "sha256": "b98739be9aa25fa0fcc55adb3205237ba012e411ad33b473de0522109407d454"
+    },
+    {
+      "path": "apps/provider-portal/src/features/settings/SettingsView.tsx",
+      "sha256": "dead8e2f287d00b34584bf89b5393a065b0504ba64cb071c6e601bcd7c5bf299"
+    },
+    {
+      "path": "apps/provider-portal/src/features/underpayment/UnderpaymentActionCard.tsx",
+      "sha256": "6b06e869fb840ada7a93b055e8572658589905e7ce6db2c0511e2ffbad59d3db"
+    },
+    {
+      "path": "apps/provider-portal/src/features/underpayment/UnderpaymentAssessmentView.tsx",
+      "sha256": "ccd7ce8909a4d5b8c6c26d2321a5ece5b274b0a35f37a82934a5fe5c65314b0f"
+    },
+    {
+      "path": "apps/provider-portal/src/features/underpayment/UnderpaymentHistoryDrawer.tsx",
+      "sha256": "da0161f2446095222d2c5435e799a696fc7081d30b6f8be64c0dd119f9a7dafe"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/EmptyState.tsx",
+      "sha256": "dd54deed8b1f2f88d279401c1c7a253482167674b175f8b9a7f2c352e95f4472"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/ErrorBanner.tsx",
+      "sha256": "51bb0788b78a0ba04584a799c8f81279dd9010f3412e9dc66937530d52075a14"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/JsonViewer.tsx",
+      "sha256": "12791d91554e7b86327eb0f4e82dc57b0d3d2d303e5f01da0511290cad6b2029"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/LoadingState.tsx",
+      "sha256": "fa34e8f5aaede7425c317d8a1c9bd1afafbd2e310774f326ce8e2f5df365a545"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/MetricCard.tsx",
+      "sha256": "c93bbfe1fb2b563b23481bc831505411065b5d0743f1a1a61485930ffe26869f"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/Modal.tsx",
+      "sha256": "dd605c874a4580c74f72cfe340c68ee6574edf04306322753ddc04d41b13e392"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/OperationalUI.tsx",
+      "sha256": "6b915cac6e2ec67444a7d497659f73237b4d2e77210b76e86beeab195afd732b"
+    },
+    {
+      "path": "apps/provider-portal/src/components/common/StatusBadge.tsx",
+      "sha256": "f348fc0041480450eb93fe662a98b4f791292c227f15ec1c4b6b01f48ac17c5e"
+    },
+    {
+      "path": "apps/provider-portal/src/components/layout/AppShell.tsx",
+      "sha256": "c3f449aee3e6e3c653d067f12bfe853df120db866e123d77d08ed41dc92f2103"
+    },
+    {
+      "path": "apps/provider-portal/src/components/layout/NavConfig.ts",
+      "sha256": "ec9d5a89c1e6ed167cd9e09e6cde75f210e8d593ecc48710594a360cc4779906"
+    },
+    {
+      "path": "apps/provider-portal/src/components/tables/PaginationBar.tsx",
+      "sha256": "5f961644debecafe42992b07e7ab020ab142f14d1dae7b5ad4822de3d169bce0"
+    },
+    {
+      "path": "apps/provider-portal/src/components/workflow/AgentWorkflowDiagram.tsx",
+      "sha256": "3e4d0f324364d203d97f848311d85f9b3998aa2ca0a64d5f33a0602f0f8012c6"
+    }
+  ],
+  "remediation_changes": [
+    {
+      "path": "backend/app/modules/provider_preidr/api/a01_claim_intake.py",
+      "change": "modified_from_pre_remediation",
+      "before_sha256": "3a259bc665ed869b56c25f2c969efb9d635452d5c50d3610a449b15ca0d7faa1",
+      "after_sha256": "27e23fe6c1d7e8a4a367ba3141083d88fef5db7ea36843b6de97e8da23cecc7e"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/api/canonical_claims.py",
+      "change": "modified_from_pre_remediation",
+      "before_sha256": "bf3893d0177612a9d62b6d096fb0c9eeba6a577eb4980d976f96fb3f803253c9",
+      "after_sha256": "3f661ef152ad75dd6ae094492372ee72b0aaebc3fb5ad4febf99d04809b6c3a5"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/models/claim_intake.py",
+      "change": "modified_from_pre_remediation",
+      "before_sha256": "3636b2e40dad0cf26e8b6caee0e0c0d1080918f5984f5c588e9ecdc2e0057540",
+      "after_sha256": "0865c6a3bf9f8229e87f9f65ee80043e06d228e41712940a06e4f382e42b4c57"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/a01_fhir_r4.py",
+      "change": "modified_from_pre_remediation",
+      "before_sha256": "d04364ff895c939be7da774720e3e64174759a9205d60dbad68a54cfa5ab57c2",
+      "after_sha256": "bb0c895d6d71d6d9045fd458e2aefa3efbd17e7ca3278de319a4e0386429f4ac"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/claim.py",
+      "change": "modified_from_pre_remediation",
+      "before_sha256": "6341cfe57b5f7b43d6915235a58451e3c1db97ae73e04c7980ff630939ff13da",
+      "after_sha256": "2fd430e65dda404dee42abc1c9f86051c9bdb9799df2a7ba7c1d014be9d76109"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/schemas/validation.py",
+      "change": "modified_from_pre_remediation",
+      "before_sha256": "4d439857c69621a0a1d1b52dc341580e99c118d86a3000203f2e47e1e25ead18",
+      "after_sha256": "9822d85769036877166f6da6f2f712fa852bde840d08baa74eeacd1b321e222b"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/a01_deployment.py",
+      "change": "new_in_remediation",
+      "before_sha256": null,
+      "after_sha256": "c8c42e525b15abc637edc66a31f54553dae2524cfd5f323033b0e797449b77ab"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/services/canonical_claim_service.py",
+      "change": "modified_from_pre_remediation",
+      "before_sha256": "58a907a91fa7b114eabb37a9a33af3c0a25bc0ba411015a56f7fc6653b2ece53",
+      "after_sha256": "599d0d81dc94e077e9539555c1d3511e5bd1acae7760a299483c138af7a10ebd"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/claim_intake_service.py",
+      "change": "modified_from_pre_remediation",
+      "before_sha256": "098d10f826b9003f1a2916d0c55a9e0f0dac82d69972111b27d552a72e091ce5",
+      "after_sha256": "2915fec0ddf52ebb1b01a29f928221401273d31360d6d676cba293ef7f74416f"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/claim_normalizer.py",
+      "change": "modified_from_pre_remediation",
+      "before_sha256": "4291c173a0403a9c86a5ee03ebab0702b3a6eee699442206fbd6fb7666e9e8d6",
+      "after_sha256": "295f20820b601ced46f9bf74c44a18abf489f6c8cb6a4fa3af3de8aaa145cdff"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/claim_persistence.py",
+      "change": "modified_from_pre_remediation",
+      "before_sha256": "b1a67b07b23743f918fc8a4e0d8557319ec503b3339a18bbc222d1274a04cb2c",
+      "after_sha256": "dd773482ce9ed5e7ba558415bca18ced096963c67ad194597b1d20123b5d858a"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/dispute_claim_intake_service.py",
+      "change": "modified_from_pre_remediation",
+      "before_sha256": "e95741bfff222b8de7f7d21e9a6ecce4bdca066ac919bf8c2e4149dd830621f0",
+      "after_sha256": "70685214549172dbdddd118afaae577551f2d51c25699ee3564adfea50d2605c"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/r4_policy.py",
+      "change": "modified_from_pre_remediation",
+      "before_sha256": "443173144de255e5a45299da97fbccf8b60959ae74a58b7743b1970462a573b0",
+      "after_sha256": "239a11ad66217955cd4f045548ed08f324b3c1d1afa0149077e55bd4e9719a5a"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/reference_directory.py",
+      "change": "modified_from_pre_remediation",
+      "before_sha256": "df6126a43359110117771ccadcd78225649d1875d65ba0dad5b7d1171e06076c",
+      "after_sha256": "02047a03d3f31fd47253d82f5854a52aadcbaa4f13eb86429ad7e14df7d6df68"
+    },
+    {
+      "path": "backend/app/modules/provider_preidr/agents/a01_claim_intake/reference_validator.py",
+      "change": "modified_from_pre_remediation",
+      "before_sha256": "fa5580d645c3e7639ebac2e7f1d3bc723a7050a80f1d0c78fc9db14c52d63d33",
+      "after_sha256": "5df4f04fb80bbadf40d73321d68b196004bb6615160acdfc03b00b73136a8c9c"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a01_fhir_r4.py",
+      "change": "modified_from_pre_remediation",
+      "before_sha256": "1953f1d4811421009164c4cd057128a8f5b3ae4f973fd3dc7ebdb7019d33e172",
+      "after_sha256": "f290405c3841a43612364ecf8f820de03d943c311994e087acc48503299c2131"
+    },
+    {
+      "path": "tests/unit/provider_preidr/test_a01_release_fixes.py",
+      "change": "new_in_remediation",
+      "before_sha256": null,
+      "after_sha256": "e9519bfa2f58eba5c0464df612e2f7cafc889ddf9559120714298628078c10e8"
+    },
+    {
+      "path": "docs/a01-deployment.synthetic.example.json",
+      "change": "new_in_remediation",
+      "before_sha256": null,
+      "after_sha256": "858fe0e6b1eccd35628bf3e101530f719482a719dda88fee93b93c85ac8902b1"
+    },
+    {
+      "path": "docs/a01-migration-0013-proposal.md",
+      "change": "new_in_remediation",
+      "before_sha256": null,
+      "after_sha256": "78c94b9337ae3f8a2dc03352214ccf8d7df7e08d436ac7f40b78c73245cb3de3"
+    },
+    {
+      "path": "docs/a01-release-remediation.md",
+      "change": "new_in_remediation",
+      "before_sha256": null,
+      "after_sha256": "19b4e658b6274ffef9e2ccd519b1adfd82da93843982cdbb59fc88574277885a"
+    }
+  ],
+  "deleted_baseline_paths": [],
+  "protected_a02_a03_and_0012_unchanged": [
+    "backend/migrations/versions/20261117_0012_independent_canonical_claims.py",
+    "backend/app/modules/provider_preidr/api/a02_claim_analysis.py",
+    "backend/app/modules/provider_preidr/api/a03_underpayment.py",
+    "backend/app/modules/provider_preidr/agents/a02_claim_analysis/analysis_orchestrator.py",
+    "backend/app/modules/provider_preidr/agents/a02_claim_analysis/analysis_persistence.py",
+    "backend/app/modules/provider_preidr/agents/a02_claim_analysis/analysis_queries.py",
+    "backend/app/modules/provider_preidr/agents/a02_claim_analysis/anomaly_detector.py",
+    "backend/app/modules/provider_preidr/agents/a02_claim_analysis/claim_segmenter.py",
+    "backend/app/modules/provider_preidr/agents/a02_claim_analysis/consistency_checker.py",
+    "backend/app/modules/provider_preidr/agents/a02_claim_analysis/financial_calculator.py",
+    "backend/app/modules/provider_preidr/agents/a02_claim_analysis/payment_anomaly_benchmark.py",
+    "backend/app/modules/provider_preidr/agents/a02_claim_analysis/payment_anomaly_ml.py",
+    "backend/app/modules/provider_preidr/agents/a02_claim_analysis/remittance_financial_projection.py",
+    "backend/app/modules/provider_preidr/agents/a02_claim_analysis/remittance_reconciler.py",
+    "backend/app/modules/provider_preidr/agents/a02_claim_analysis/service_code_taxonomy.py",
+    "backend/app/modules/provider_preidr/agents/a02_claim_analysis/source_adapter.py",
+    "backend/app/modules/provider_preidr/agents/a02_claim_analysis/__init__.py",
+    "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/a02_snapshot_repository.py",
+    "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/a03_puf_reference_adapter.py",
+    "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/benchmark_resolver.py",
+    "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/contractual_benchmark_db_repository.py",
+    "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/contractual_benchmark_repository.py",
+    "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/detection_engine.py",
+    "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/evidence_validator.py",
+    "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/finding_builder.py",
+    "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/service_line_evidence_adapter.py",
+    "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/underpayment_orchestrator.py",
+    "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/underpayment_persistence.py",
+    "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/underpayment_service.py",
+    "backend/app/modules/provider_preidr/agents/a03_underpayment_detection/__init__.py"
+  ]
+}
