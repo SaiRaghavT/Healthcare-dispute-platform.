@@ -75,6 +75,12 @@ class DocumentIntelligenceService:
                 source=document["filename"],
             )
 
+            # Keep the authoritative PostgreSQL association with every page.
+            for extracted_document in extracted_documents:
+                extracted_document.metadata["dispute_id"] = document.get(
+                    "dispute_id"
+                )
+
         else:
             raise ValueError(
                 f"Unsupported document format: {mime_type}"
@@ -169,6 +175,7 @@ class DocumentIntelligenceService:
         self,
         chunks: list,
         organization_id: str,
+        dispute_id: str | None,
     ) -> int:
 
         if not chunks:
@@ -186,6 +193,7 @@ class DocumentIntelligenceService:
         stored_count = self.vector_store.store_embeddings(
             embedded_chunks=embedded_chunks,
             organization_id=organization_id,
+            dispute_id=dispute_id,
         )
 
         return stored_count
@@ -199,6 +207,8 @@ class DocumentIntelligenceService:
         query: str,
         organization_id: str,
         limit: int = 5,
+        document_id: str | None = None,
+        dispute_id: str | None = None,
     ) -> list:
 
         if not query or not query.strip():
@@ -214,6 +224,8 @@ class DocumentIntelligenceService:
             query_embedding=query_embedding,
             organization_id=organization_id,
             limit=limit,
+            document_id=document_id,
+            dispute_id=dispute_id,
         )
 
         return results
@@ -262,10 +274,21 @@ class DocumentIntelligenceService:
             extracted_documents
         )
 
+        dispute_ids = {
+            chunk.metadata.get("dispute_id")
+            for chunk in chunks
+        }
+        if len(dispute_ids) > 1:
+            raise ValueError(
+                "A document's chunks contain inconsistent dispute IDs."
+            )
+        dispute_id = next(iter(dispute_ids), None)
+
         # 6. Generate embeddings and index in Qdrant
         stored_count = self.index_document(
             chunks=chunks,
             organization_id=organization_id,
+            dispute_id=dispute_id,
         )
 
         # 7. Return consolidated processing result

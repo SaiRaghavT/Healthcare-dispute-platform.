@@ -37,6 +37,11 @@ class DocumentRetrievalService:
         return {
             "document_id": str(document["document_id"]),
             "organization_id": str(document["organization_id"]),
+            "dispute_id": (
+                str(document["dispute_id"])
+                if document.get("dispute_id") is not None
+                else None
+            ),
             "filename": document["document_name"],
             "mime_type": document["mime_type"],
             "checksum": document["content_sha256"],

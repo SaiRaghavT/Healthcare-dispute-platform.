@@ -2,7 +2,10 @@
 import os
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+
+from backend.app.modules.provider_preidr.schemas.document_intelligence import (
+    RAGQuestionRequest,
+)
 
 from backend.app.modules.provider_preidr.services.document_intelligence.document_intelligence_service import (
     DocumentIntelligenceService,
@@ -19,15 +22,10 @@ router = APIRouter(
 )
 
 
-class RAGQuestionRequest(BaseModel):
-    question: str = Field(min_length=1, max_length=2000)
-    limit: int = Field(default=2, ge=1, le=10)
-
-
 def get_provider_organization_id():
     organization_id = os.getenv("DEV_PROVIDER_ORGANIZATION_ID")
 
-    if not organization_id:
+    if not organization_id or not organization_id.strip():
         raise HTTPException(
             status_code=500,
             detail="Development provider identity is not configured.",
@@ -91,6 +89,8 @@ def ask_document_question(request: RAGQuestionRequest):
             question=request.question,
             organization_id=organization_id,
             limit=request.limit,
+            document_id=request.document_id,
+            dispute_id=request.dispute_id,
         )
 
         return {

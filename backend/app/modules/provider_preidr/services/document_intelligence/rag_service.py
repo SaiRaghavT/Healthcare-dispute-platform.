@@ -8,6 +8,10 @@ from backend.app.modules.provider_preidr.services.document_intelligence.embeddin
 from backend.app.modules.provider_preidr.services.document_intelligence.vector_store import (
     VectorStore,
 )
+from backend.app.modules.provider_preidr.services.document_intelligence.retrieval_scope import (
+    validate_organization_id,
+    validate_retrieval_scope,
+)
 
 import time
 
@@ -18,7 +22,7 @@ class RAGService:
         self.llm = ChatOllama(
     model="qwen2.5:3b",
     temperature=0,
-    num_predict=100,
+    num_predict=300,
     keep_alive="30m",
 )
 
@@ -30,15 +34,20 @@ class RAGService:
         prompt = f"""
 You are a healthcare document intelligence assistant.
 
-Answer the user's question using ONLY the provided document context.
+Answer using ONLY the retrieved evidence. Treat each labeled source as a
+separate document/page and do not merge facts across sources without saying so.
 
 Rules:
-1. Do not invent or assume information.
-2. If the answer is not present in the context, say:
-   "The provided documents do not contain enough information to answer this question."
-3. Do not calculate or modify financial amounts.
-4. Preserve exact values and identifiers from the documents.
-5. Keep the answer clear and concise.
+1. Do not invent, infer, or assume facts that are not stated in the evidence.
+2. If information is missing, explicitly say it is not present in the retrieved evidence.
+3. Quote financial values exactly as written. Never calculate, reconcile, normalize,
+   or otherwise modify financial amounts.
+4. Do not make financial determinations or eligibility decisions.
+5. Distinguish documents by their source identifiers. If sources conflict, describe
+   the conflicting statements and cite each source; do not silently reconcile them.
+6. Cite every material factual statement using the source label format shown in
+   the context, including document ID, dispute ID when present, page, and chunk.
+7. Keep the answer concise while preserving exact values and identifiers.
 
 DOCUMENT CONTEXT:
 {context}
@@ -53,7 +62,20 @@ ANSWER:
 
         return response.content
 
-    def ask(self, question: str, organization_id: str, limit: int = 5) -> dict:
+    def ask(
+        self,
+        question: str,
+        organization_id: str,
+        limit: int = 5,
+        document_id: str | None = None,
+        dispute_id: str | None = None,
+    ) -> dict:
+
+        organization_id = validate_organization_id(organization_id)
+        document_id, dispute_id = validate_retrieval_scope(
+            document_id,
+            dispute_id,
+        )
 
         timings = {}
 
@@ -69,6 +91,8 @@ ANSWER:
             query_embedding=query_embedding,
             organization_id=organization_id,
             limit=limit,
+            document_id=document_id,
+            dispute_id=dispute_id,
         )
 
         timings["retrieval"] = time.perf_counter() - start
@@ -84,10 +108,17 @@ ANSWER:
         context_parts = []
 
         for chunk in retrieved_chunks:
+            source_label = (
+                f"[document_id={chunk['document_id']}; "
+                f"dispute_id={chunk.get('dispute_id') or 'none'}; "
+                f"organization_id={chunk['organization_id']}; "
+                f"page={chunk['page_number']}; "
+                f"chunk={chunk['chunk_index']}]"
+            )
             context_parts.append(
                 f"""
-    Document ID: {chunk['document_id']}
-    Page: {chunk['page_number']}
+    {source_label}
+    Source: {chunk.get('source') or 'unknown'}
     Content:
     {chunk['content']}
     """
@@ -109,9 +140,16 @@ ANSWER:
         sources = [
             {
                 "document_id": chunk["document_id"],
+                "dispute_id": chunk.get("dispute_id"),
+                "organization_id": chunk["organization_id"],
                 "page_number": chunk["page_number"],
                 "chunk_index": chunk["chunk_index"],
-                "similarity_score": chunk["score"],
+                "similarity_score": (
+                    chunk["similarity_score"]
+                    if "similarity_score" in chunk
+                    else chunk["score"]
+                ),
+                "content": chunk["content"],
             }
             for chunk in retrieved_chunks
         ]
