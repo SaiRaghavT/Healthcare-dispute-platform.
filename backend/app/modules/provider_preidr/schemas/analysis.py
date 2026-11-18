@@ -105,6 +105,9 @@ class ClaimFinancialAnalysis(BaseModel):
 
     total_disallowed_calculated: Decimal | None = None
     total_disputed_calculated: Decimal | None = None
+    billed_minus_allowed: Decimal | None = None
+    allowed_minus_paid: Decimal | None = None
+    billed_minus_paid: Decimal | None = None
     payment_ratio_billed: Decimal | None = None
     payment_ratio_allowed: Decimal | None = None
     data_completeness: DataCompletenessStatus
@@ -183,19 +186,21 @@ RemittanceStatus = Literal[
 
 
 class RemittanceReconciliationResult(BaseModel):
-    """Outcome of reconciling claim adjustments against net reduction."""
+    """Outcome of comparing claim-record adjustments against net reduction."""
 
     model_config = ConfigDict(extra="forbid")
 
+    evidence_category: Literal["CLAIM_RECORD_ADJUSTMENTS"] = "CLAIM_RECORD_ADJUSTMENTS"
     claim_id: str
     billed_amount: Decimal | None = None
     paid_amount: Decimal | None = None
     net_reduction: Decimal | None = None
-    total_adjustments: Decimal
+    total_adjustments: Decimal | None = None
     unreconciled_delta: Decimal | None = None
     status: RemittanceStatus
     is_reconciled: bool
     carc_group_breakdown: list[CARCGroupSummary] = Field(default_factory=list)
     top_reason_codes: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+    adjustment_entries: list[ClaimAdjustmentItem] = Field(default_factory=list)
 

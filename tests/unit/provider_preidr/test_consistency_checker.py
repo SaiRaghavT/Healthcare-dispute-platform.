@@ -5,7 +5,7 @@ from backend.app.modules.provider_preidr.schemas.analysis import (
     ClaimFinancialInput,
     LineFinancialInput,
 )
-from backend.app.modules.provider_preidr.services.consistency_checker import (
+from backend.app.modules.provider_preidr.agents.a02_claim_analysis.consistency_checker import (
     check_claim_consistency,
 )
 

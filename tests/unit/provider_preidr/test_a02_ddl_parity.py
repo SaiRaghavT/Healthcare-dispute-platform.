@@ -2,14 +2,40 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from pathlib import Path
+
+from alembic import command as alembic_command
+from alembic.config import Config as AlembicConfig
 import pytest
 from sqlalchemy import Boolean, Double, Integer, Numeric, String, Text, DateTime, Uuid
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.schema import CheckConstraint, ForeignKeyConstraint, Index
 from sqlalchemy import text
 
-from backend.app.core.database import engine
 from backend.app.modules.provider_preidr.models import ClaimAnalysis, ClaimLineAnalysis
+from sqlalchemy.engine import Engine
+from tests.support.postgres_isolation import create_verified_test_engine
+from tests.support.a02_db_bootstrap import bootstrap_legacy_app_user
+from tests.unit.provider_preidr.test_a02_api import _bootstrap_isolated_a01_tables
+
+
+@pytest.fixture(scope="module")
+def test_engine() -> Generator[Engine, None, None]:
+    engine = create_verified_test_engine("a02_ddl_parity")
+    try:
+        with engine.begin() as connection:
+            _bootstrap_isolated_a01_tables(connection)
+            bootstrap_legacy_app_user(connection)
+        cfg_path = Path(__file__).resolve().parents[3] / "alembic.ini"
+        with engine.connect() as connection:
+            cfg = AlembicConfig(str(cfg_path))
+            cfg.attributes["connection"] = connection
+            alembic_command.upgrade(cfg, "head")
+            connection.commit()
+        yield engine
+    finally:
+        engine.dispose()
 
 
 def _orm_pg_type_string(col_type: object) -> str:
@@ -36,10 +62,10 @@ def _orm_pg_type_string(col_type: object) -> str:
 
 
 @pytest.mark.parametrize("model_cls", [ClaimAnalysis, ClaimLineAnalysis])
-def test_orm_to_live_postgres_columns_nullability_and_defaults_parity(model_cls) -> None:
+def test_orm_to_live_postgres_columns_nullability_and_defaults_parity(model_cls, test_engine: Engine) -> None:
     """Verify exact 1:1 parity of columns, data types, nullability, and server defaults."""
     table = model_cls.__table__
-    with engine.connect() as conn:
+    with test_engine.connect() as conn:
         rows = conn.execute(
             text(
                 """
@@ -87,7 +113,7 @@ def test_orm_to_live_postgres_columns_nullability_and_defaults_parity(model_cls)
 
 
 @pytest.mark.parametrize("model_cls", [ClaimAnalysis, ClaimLineAnalysis])
-def test_orm_to_live_postgres_constraints_and_indexes_parity(model_cls) -> None:
+def test_orm_to_live_postgres_constraints_and_indexes_parity(model_cls, test_engine: Engine) -> None:
     """Verify exact 1:1 parity of CHECK constraints, FOREIGN KEYs, PRIMARY KEY, and INDEXes."""
     table = model_cls.__table__
     orm_checks = {
@@ -107,7 +133,7 @@ def test_orm_to_live_postgres_constraints_and_indexes_parity(model_cls) -> None:
         idx.name: bool(idx.unique) for idx in table.indexes if isinstance(idx, Index) and idx.name is not None
     }
 
-    with engine.connect() as conn:
+    with test_engine.connect() as conn:
         db_checks = {
             r[0]
             for r in conn.execute(
@@ -165,7 +191,7 @@ def test_orm_to_live_postgres_constraints_and_indexes_parity(model_cls) -> None:
     assert orm_indexes == db_indexes
 
 
-def test_a02_triggers_functions_ownership_and_grants_deployed() -> None:
+def test_a02_triggers_functions_ownership_and_grants_deployed(test_engine: Engine) -> None:
     """Verify v3.6 triggers, SECURITY DEFINER hardening, table ownership, and RBAC grants."""
     expected_triggers = {
         ("claim_analysis", "trg_validate_claim_analysis_snapshot"): "fn_validate_claim_analysis_snapshot",
@@ -180,7 +206,7 @@ def test_a02_triggers_functions_ownership_and_grants_deployed() -> None:
         ("dispute_line_item", "trg_prevent_dispute_line_reassignment"): "fn_prevent_referenced_source_line_reassignment",
     }
 
-    with engine.connect() as conn:
+    with test_engine.connect() as conn:
         trig_rows = conn.execute(
             text(
                 """

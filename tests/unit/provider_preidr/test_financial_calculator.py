@@ -5,7 +5,7 @@ from backend.app.modules.provider_preidr.schemas.analysis import (
     ClaimFinancialInput,
     LineFinancialInput,
 )
-from backend.app.modules.provider_preidr.services.financial_calculator import (
+from backend.app.modules.provider_preidr.agents.a02_claim_analysis.financial_calculator import (
     calculate_claim_financials,
     calculate_line_financials,
 )
@@ -97,6 +97,21 @@ def test_line_financials_round_half_up_precision():
     )
     result = calculate_line_financials(line)
     assert result.payment_ratio_billed == Decimal("0.3333")
+
+
+def test_claim_financials_exposes_three_independent_decimal_differences():
+    result = calculate_claim_financials(
+        ClaimFinancialInput(
+            claim_id="synthetic",
+            billed_amount=Decimal("1659.69"),
+            allowed_amount=Decimal("425.65"),
+            paid_amount=Decimal("362.54"),
+            lines=[LineFinancialInput(line_number=1)],
+        )
+    )
+    assert result.billed_minus_allowed == Decimal("1234.04")
+    assert result.allowed_minus_paid == Decimal("63.11")
+    assert result.billed_minus_paid == Decimal("1297.15")
 
 
 def test_claim_financials_multi_line_aggregation():

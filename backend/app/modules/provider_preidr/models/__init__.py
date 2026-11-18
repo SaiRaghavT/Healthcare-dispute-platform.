@@ -1,7 +1,83 @@
+
 # Register referenced canonical tables before loading staging and analysis models.
 from . import referenced_tables
 
-from .claim_intake import ClaimIntake, ClaimIntakeLine
-from .analysis import ClaimAnalysis, ClaimLineAnalysis
+from .auth import (
+    AppAuthAuditEvent,
+    AppPermission,
+    AppRole,
+    AppRolePermission,
+    AppUser,
+    AppUserRole,
+    AppUserSession,
+)
 
-__all__ = ["ClaimIntake", "ClaimIntakeLine", "ClaimAnalysis", "ClaimLineAnalysis"]
+from . import organization_membership
+
+from .claim_intake import (
+    ClaimIntake,
+    ClaimIntakeLine,
+)
+
+from .claim_approval import ClaimApprovalDecision
+from .canonical_claim import CanonicalClaim, CanonicalClaimAnalysis
+
+from .analysis import (
+    ClaimAnalysis,
+    ClaimLineAnalysis,
+)
+
+from .remittance import (
+    RemittanceArtifactRecord,
+    RemittanceAdjudicationRecord,
+    RemittanceBatchRecord,
+    RemittanceMatchDecisionRecord,
+    RemittanceReviewerResolutionRecord,
+    RemittanceReconciliationRecord,
+    RemittanceTransactionRecord,
+    RemittanceBatchReviewRecord,
+)
+
+from .underpayment import (
+    ContractualBenchmarkRecord,
+    UnderpaymentAssessment,
+    UnderpaymentFindingRecord,
+)
+
+
+__all__ = [
+    # Claim intake
+    "ClaimIntake",
+    "ClaimIntakeLine",
+    "ClaimApprovalDecision",
+    "CanonicalClaim",
+    "CanonicalClaimAnalysis",
+
+    # A02 claim analysis
+    "ClaimAnalysis",
+    "ClaimLineAnalysis",
+
+    # Remittance
+    "RemittanceArtifactRecord",
+    "RemittanceBatchRecord",
+    "RemittanceTransactionRecord",
+    "RemittanceAdjudicationRecord",
+    "RemittanceMatchDecisionRecord",
+    "RemittanceReviewerResolutionRecord",
+    "RemittanceReconciliationRecord",
+    "RemittanceBatchReviewRecord",
+
+    # Authentication and authorization
+    "AppUser",
+    "AppRole",
+    "AppPermission",
+    "AppRolePermission",
+    "AppUserRole",
+    "AppUserSession",
+    "AppAuthAuditEvent",
+
+    # A03 contractual benchmark and persistence
+    "ContractualBenchmarkRecord",
+    "UnderpaymentAssessment",
+    "UnderpaymentFindingRecord",
+]

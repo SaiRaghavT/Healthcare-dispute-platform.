@@ -17,6 +17,7 @@ from backend.app.modules.provider_preidr.schemas.anomaly import AnomalyDetection
 from backend.app.modules.provider_preidr.schemas.segmentation import (
     ClaimSegmentationResult,
 )
+from backend.app.modules.provider_preidr.schemas.warnings import AnalysisWarning
 
 SourceType = Literal["STAGED", "CANONICAL"]
 PipelineAnalysisStatus = Literal["COMPLETED", "FAILED"]
@@ -38,9 +39,11 @@ class A02PipelineResult(BaseModel):
     financial: ClaimFinancialAnalysis
     consistency: ClaimConsistencyResult
     remittance: RemittanceReconciliationResult
+    claim_record_adjustment_comparison: RemittanceReconciliationResult
     segmentation: ClaimSegmentationResult
     anomaly: AnomalyDetectionResult
     warnings: list[str] = Field(default_factory=list)
+    structured_warnings: list[AnalysisWarning] = Field(default_factory=list)
     stale_retries: int = Field(default=0, ge=0)
     deadlock_retries: int = Field(default=0, ge=0)
     details: dict[str, Any] = Field(default_factory=dict)

@@ -16,12 +16,56 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    event,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.core.base import Base
+
+# ---------------------------------------------------------------------------
+# ORM-level immutability helpers (defence-in-depth; DB triggers are primary)
+# ---------------------------------------------------------------------------
+_ANALYSIS_MUTABLE_COLUMNS: frozenset[str] = frozenset({"is_latest"})
+
+
+def _raise_if_immutable_column_modified(mapper, connection, target) -> None:  # noqa: ANN001
+    """Before-update event: allow only the controlled is_latest transition."""
+    history = target.__class__.__mapper__.attrs
+    for attr in history:
+        if attr.key in _ANALYSIS_MUTABLE_COLUMNS:
+            continue
+        hist = getattr(target.__class__, attr.key).impl.get_history(target, None)
+        if hist.deleted:
+            raise ValueError(
+                f"ClaimAnalysis record {target.analysis_id} is immutable. "
+                f"Column '{attr.key}' cannot be modified after creation. "
+                "Only the is_latest flag may be transitioned."
+            )
+
+
+def _raise_on_delete(mapper, connection, target) -> None:  # noqa: ANN001
+    """Before-delete event: analysis records must never be deleted."""
+    raise ValueError(
+        f"ClaimAnalysis record {target.analysis_id} is immutable and cannot be deleted. "
+        "Historical analysis records are preserved permanently."
+    )
+
+
+def _raise_on_line_update(mapper, connection, target) -> None:  # noqa: ANN001
+    """Before-update event for ClaimLineAnalysis — no columns are mutable."""
+    raise ValueError(
+        f"ClaimLineAnalysis record {target.line_analysis_id} is immutable. "
+        "Line analysis records cannot be modified after creation."
+    )
+
+
+def _raise_on_line_delete(mapper, connection, target) -> None:  # noqa: ANN001
+    """Before-delete event for ClaimLineAnalysis."""
+    raise ValueError(
+        f"ClaimLineAnalysis record {target.line_analysis_id} is immutable and cannot be deleted."
+    )
 
 
 class ClaimAnalysis(Base):
@@ -59,9 +103,9 @@ class ClaimAnalysis(Base):
             "AND remittance_status IS NOT NULL "
             "AND assigned_segment IS NOT NULL "
             "AND segmentation_confidence IS NOT NULL "
-            "AND anomaly_score IS NOT NULL "
             "AND anomaly_severity IS NOT NULL "
-            "AND detection_method IS NOT NULL)",
+            "AND detection_method IS NOT NULL "
+            "AND (anomaly_severity = 'INSUFFICIENT_DATA' OR anomaly_score IS NOT NULL))",
             name="chk_claim_analysis_completed_fields",
         ),
         CheckConstraint(
@@ -88,13 +132,13 @@ class ClaimAnalysis(Base):
         CheckConstraint(
             "(header_billed_amount IS NULL OR (header_billed_amount >= 0 AND header_billed_amount <> 'NaN'::numeric)) "
             "AND (header_allowed_amount IS NULL OR (header_allowed_amount >= 0 AND header_allowed_amount <> 'NaN'::numeric)) "
-            "AND (header_paid_amount IS NULL OR (header_paid_amount >= 0 AND header_paid_amount <> 'NaN'::numeric)) "
+            "AND (header_paid_amount IS NULL OR header_paid_amount NOT IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)) "
             "AND (line_total_billed_amount IS NULL OR (line_total_billed_amount >= 0 AND line_total_billed_amount <> 'NaN'::numeric)) "
             "AND (line_total_allowed_amount IS NULL OR (line_total_allowed_amount >= 0 AND line_total_allowed_amount <> 'NaN'::numeric)) "
-            "AND (line_total_paid_amount IS NULL OR (line_total_paid_amount >= 0 AND line_total_paid_amount <> 'NaN'::numeric)) "
+            "AND (line_total_paid_amount IS NULL OR line_total_paid_amount NOT IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)) "
             "AND (effective_billed_amount IS NULL OR (effective_billed_amount >= 0 AND effective_billed_amount <> 'NaN'::numeric)) "
             "AND (effective_allowed_amount IS NULL OR (effective_allowed_amount >= 0 AND effective_allowed_amount <> 'NaN'::numeric)) "
-            "AND (effective_paid_amount IS NULL OR (effective_paid_amount >= 0 AND effective_paid_amount <> 'NaN'::numeric)) "
+            "AND (effective_paid_amount IS NULL OR effective_paid_amount NOT IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)) "
             "AND (total_disputed_amount IS NULL OR (total_disputed_amount >= 0 AND total_disputed_amount <> 'NaN'::numeric))",
             name="chk_claim_analysis_non_negative_amounts",
         ),
@@ -118,8 +162,8 @@ class ClaimAnalysis(Base):
             name="chk_claim_analysis_effective_amount_integrity",
         ),
         CheckConstraint(
-            "(payment_ratio_billed IS NULL OR (payment_ratio_billed >= 0 AND payment_ratio_billed <> 'NaN'::numeric)) "
-            "AND (payment_ratio_allowed IS NULL OR (payment_ratio_allowed >= 0 AND payment_ratio_allowed <> 'NaN'::numeric))",
+            "(payment_ratio_billed IS NULL OR payment_ratio_billed NOT IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)) "
+            "AND (payment_ratio_allowed IS NULL OR payment_ratio_allowed NOT IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric))",
             name="chk_claim_analysis_ratios",
         ),
         CheckConstraint(
@@ -392,7 +436,7 @@ class ClaimLineAnalysis(Base):
         CheckConstraint(
             "(billed_amount IS NULL OR (billed_amount >= 0 AND billed_amount <> 'NaN'::numeric)) "
             "AND (allowed_amount IS NULL OR (allowed_amount >= 0 AND allowed_amount <> 'NaN'::numeric)) "
-            "AND (paid_amount IS NULL OR (paid_amount >= 0 AND paid_amount <> 'NaN'::numeric)) "
+            "AND (paid_amount IS NULL OR paid_amount NOT IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)) "
             "AND (disputed_amount IS NULL OR (disputed_amount >= 0 AND disputed_amount <> 'NaN'::numeric))",
             name="chk_claim_line_analysis_amounts",
         ),
@@ -401,8 +445,8 @@ class ClaimLineAnalysis(Base):
             name="chk_claim_line_analysis_disallowed_finite",
         ),
         CheckConstraint(
-            "(payment_ratio_billed IS NULL OR (payment_ratio_billed >= 0 AND payment_ratio_billed <> 'NaN'::numeric)) "
-            "AND (payment_ratio_allowed IS NULL OR (payment_ratio_allowed >= 0 AND payment_ratio_allowed <> 'NaN'::numeric))",
+            "(payment_ratio_billed IS NULL OR payment_ratio_billed NOT IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)) "
+            "AND (payment_ratio_allowed IS NULL OR payment_ratio_allowed NOT IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric))",
             name="chk_claim_line_analysis_ratios",
         ),
         Index(
@@ -495,3 +539,14 @@ class ClaimLineAnalysis(Base):
 
     analysis: Mapped["ClaimAnalysis"] = relationship(back_populates="lines")
 
+
+# ---------------------------------------------------------------------------
+# Register ORM-level immutability guards (defence-in-depth layer)
+# The PostgreSQL triggers are the primary enforcement; these catch ORM-level
+# mutations before they hit the database, providing a faster failure and a
+# clearer Python-level error message.
+# ---------------------------------------------------------------------------
+event.listen(ClaimAnalysis, "before_update", _raise_if_immutable_column_modified)
+event.listen(ClaimAnalysis, "before_delete", _raise_on_delete)
+event.listen(ClaimLineAnalysis, "before_update", _raise_on_line_update)
+event.listen(ClaimLineAnalysis, "before_delete", _raise_on_line_delete)
