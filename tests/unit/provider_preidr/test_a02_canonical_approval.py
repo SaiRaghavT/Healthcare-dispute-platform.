@@ -9,8 +9,8 @@ from backend.app.modules.provider_preidr.api import a02_claim_analysis as api
 from backend.app.modules.provider_preidr.agents.a02_claim_analysis.source_adapter import (
     CanonicalClaimNotApprovedError,
 )
-from backend.app.modules.provider_preidr.services import a02_readiness
-from backend.app.modules.provider_preidr.services.a02_readiness import (
+from backend.app.modules.provider_preidr.services.A02_claim_analysis import a02_readiness
+from backend.app.modules.provider_preidr.services.A02_claim_analysis.a02_readiness import (
     CanonicalA02Readiness,
     evaluate_canonical_a02_readiness,
     load_canonical_a02_readiness,

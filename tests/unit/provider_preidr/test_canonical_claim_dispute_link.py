@@ -27,8 +27,8 @@ from backend.app.modules.provider_preidr.models import (
     ClaimIntake,
 )
 from backend.app.modules.provider_preidr.schemas.api import NormalizedClaimResponse
-from backend.app.modules.provider_preidr.services import canonical_claim_service as service
-from backend.app.modules.provider_preidr.services.canonical_claim_service import RegistrationConflict
+from backend.app.modules.provider_preidr.services.A01_claim_intake import canonical_claim_service as service
+from backend.app.modules.provider_preidr.services.A01_claim_intake.canonical_claim_service import RegistrationConflict
 from backend.app.modules.provider_preidr.agents.a01_claim_intake.claim_normalizer import normalize_fhir_claim
 from backend.app.modules.provider_preidr.agents.a01_claim_intake.r4_policy import lossless_json, source_digest
 from tests.unit.provider_preidr.test_a01_intake_normalization import _base_fhir_claim
