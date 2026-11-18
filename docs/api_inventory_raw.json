@@ -1,0 +1,954 @@
+[
+  {
+    "module": "System / Health",
+    "method": "GET",
+    "path": "/health",
+    "endpoint_func": "health_check",
+    "auth": "Public",
+    "summary": "Health check",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": []
+  },
+  {
+    "module": "Human Authentication",
+    "method": "POST",
+    "path": "/api/v1/auth/login",
+    "endpoint_func": "login_endpoint",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "LoginResponse",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Human Authentication",
+    "method": "GET",
+    "path": "/api/v1/auth/csrf",
+    "endpoint_func": "login_csrf",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": []
+  },
+  {
+    "module": "Human Authentication",
+    "method": "POST",
+    "path": "/api/v1/auth/refresh",
+    "endpoint_func": "refresh_endpoint",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "LoginResponse",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Human Authentication",
+    "method": "POST",
+    "path": "/api/v1/auth/logout",
+    "endpoint_func": "logout_endpoint",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Human Authentication",
+    "method": "GET",
+    "path": "/api/v1/auth/me",
+    "endpoint_func": "current_user",
+    "auth": "Authenticated Human / JWT",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "CurrentUserResponse",
+    "param_deps": [
+      "principal"
+    ]
+  },
+  {
+    "module": "Human Authentication",
+    "method": "GET",
+    "path": "/api/v1/auth/me/authorization",
+    "endpoint_func": "current_authorization",
+    "auth": "Authenticated Human / JWT",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "AuthUserResponse",
+    "param_deps": [
+      "principal"
+    ]
+  },
+  {
+    "module": "A01 Claim Intake & Staging",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/claim-approvals",
+    "endpoint_func": "claim_approval_queue",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "ClaimApprovalQueueResponse",
+    "param_deps": [
+      "db",
+      "principal"
+    ]
+  },
+  {
+    "module": "A01 Claim Intake & Staging",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/claim-intakes/{intake_id}/approval-history",
+    "endpoint_func": "claim_approval_history",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "list",
+    "param_deps": [
+      "db",
+      "principal"
+    ]
+  },
+  {
+    "module": "A01 Claim Intake & Staging",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/claim-intakes/{intake_id}/approval",
+    "endpoint_func": "decide_intake_approval",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "ClaimApprovalDecisionResponse",
+    "param_deps": [
+      "db",
+      "principal"
+    ]
+  },
+  {
+    "module": "A01 Claim Intake & Staging",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/claims",
+    "endpoint_func": "list_all_claims",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "List staged and canonical claims",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "db",
+      "principal"
+    ]
+  },
+  {
+    "module": "A01 Claim Intake & Staging",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/claims/intake",
+    "endpoint_func": "intake_claim",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "Receive and stage a FHIR Claim",
+    "req_model": null,
+    "resp_model": "ClaimIntakeProcessingResponse",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A01 Claim Intake & Staging",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/disputes/{dispute_id}/claims",
+    "endpoint_func": "intake_claim_for_dispute",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "Receive a claim for an existing dispute",
+    "req_model": null,
+    "resp_model": "DisputeClaimIntakeResponse",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A01 Claim Intake & Staging",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/claim-intakes",
+    "endpoint_func": "list_claim_intakes",
+    "auth": "Public",
+    "summary": "List staged claim intakes",
+    "req_model": null,
+    "resp_model": "ClaimIntakeListResponse",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "A01 Claim Intake & Staging",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/claim-intakes/{intake_id}",
+    "endpoint_func": "get_claim_intake",
+    "auth": "Public",
+    "summary": "Get staged claim intake details",
+    "req_model": null,
+    "resp_model": "ClaimIntakeDetailResponse",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "A01 Claim Intake & Staging",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/disputes/{dispute_id}/claims",
+    "endpoint_func": "list_dispute_claims",
+    "auth": "Public",
+    "summary": "List claims associated with a dispute",
+    "req_model": null,
+    "resp_model": "DisputeClaimListResponse",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "A01 Claim Intake & Staging",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/disputes/{dispute_id}/claims/{dispute_claim_id}",
+    "endpoint_func": "get_dispute_claim",
+    "auth": "Public",
+    "summary": "Get a specific claim associated with a dispute",
+    "req_model": null,
+    "resp_model": "DisputeClaimResponse",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Canonical Claims (A01/A02/Dispute)",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/organizations/{provider_id}/claim-submissions",
+    "endpoint_func": "submit_claim",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "Raw submission boundary: authenticate before validation/quarantine.",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "Canonical Claims (A01/A02/Dispute)",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/organizations/{provider_id}/canonical-claims/{claim_id}/dispute-link",
+    "endpoint_func": "link_dispute",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "Canonical Claims (A01/A02/Dispute)",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/organizations/{provider_id}/canonical-claims/{claim_id}/remittance-associations",
+    "endpoint_func": "associate_remittance",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "Canonical Claims (A01/A02/Dispute)",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/organizations/{provider_id}/claim-imports",
+    "endpoint_func": "import_claim",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "FHIR API and JSON-file imports share this A01 contract; no direct DB writes by connectors.",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "Canonical Claims (A01/A02/Dispute)",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/organizations/{provider_id}/claim-intakes/{intake_id}/duplicate-review",
+    "endpoint_func": "review_duplicate",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "Canonical Claims (A01/A02/Dispute)",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/organizations/{provider_id}/claim-intakes/{intake_id}/registration",
+    "endpoint_func": "register_claim",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "Canonical Claims (A01/A02/Dispute)",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/organizations/{provider_id}/claim-intakes/{intake_id}/revision-registration",
+    "endpoint_func": "register_revision",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "Canonical Claims (A01/A02/Dispute)",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/organizations/{provider_id}/claim-intakes/duplicate-review",
+    "endpoint_func": "duplicate_queue",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "Canonical Claims (A01/A02/Dispute)",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/organizations/{provider_id}/canonical-claims",
+    "endpoint_func": "list_claims",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "Canonical Claims (A01/A02/Dispute)",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/organizations/{provider_id}/claim-intakes/{intake_id}/history",
+    "endpoint_func": "intake_history",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "Canonical Claims (A01/A02/Dispute)",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/organizations/{provider_id}/canonical-claims/{claim_id}/analysis",
+    "endpoint_func": "analyze_claim",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "Canonical Claims (A01/A02/Dispute)",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/organizations/{provider_id}/canonical-claims/{claim_id}/analysis/history",
+    "endpoint_func": "analysis_history",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A02 Claim Analysis",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/claim-intakes/{intake_id}/analysis",
+    "endpoint_func": "analyze_staged_claim",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "Run DIAGNOSTIC PREVIEW analysis for a staged claim",
+    "req_model": null,
+    "resp_model": "A02PipelineResult",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A02 Claim Analysis",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/dispute-claims/{dispute_claim_id}/analysis",
+    "endpoint_func": "analyze_canonical_claim",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "Run analysis for a canonical dispute claim",
+    "req_model": null,
+    "resp_model": "A02PipelineResult",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A02 Claim Analysis",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/analysis/{analysis_id}",
+    "endpoint_func": "retrieve_analysis_by_id",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "Retrieve persisted analysis by ID",
+    "req_model": null,
+    "resp_model": "ClaimAnalysisResponse",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A02 Claim Analysis",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/claim-intakes/{intake_id}/analysis/latest",
+    "endpoint_func": "retrieve_latest_staged_analysis",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "Retrieve latest analysis for a staged claim",
+    "req_model": null,
+    "resp_model": "backend.app.modules.provider_preidr.schemas.api.ClaimAnalysisResponse | None",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A02 Claim Analysis",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/dispute-claims/{dispute_claim_id}/analysis/latest",
+    "endpoint_func": "retrieve_latest_canonical_analysis",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "Retrieve latest analysis for a canonical dispute claim",
+    "req_model": null,
+    "resp_model": "backend.app.modules.provider_preidr.schemas.api.ClaimAnalysisResponse | None",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A02 Claim Analysis",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/claim-intakes/{intake_id}/analysis/history",
+    "endpoint_func": "retrieve_staged_analysis_history",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "Retrieve analysis version history for a staged claim",
+    "req_model": null,
+    "resp_model": "ClaimAnalysisHistoryResponse",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A02 Claim Analysis",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/dispute-claims/{dispute_claim_id}/analysis/history",
+    "endpoint_func": "retrieve_canonical_analysis_history",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "Retrieve analysis version history for a canonical dispute claim",
+    "req_model": null,
+    "resp_model": "ClaimAnalysisHistoryResponse",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A03 Underpayment Detection",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/analysis/{analysis_id}/underpayment",
+    "endpoint_func": "execute_underpayment_assessment",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "Execute underpayment assessment for a persisted A02 analysis",
+    "req_model": null,
+    "resp_model": "UnderpaymentAssessmentDetailResponse",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A03 Underpayment Detection",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/underpayment/assess",
+    "endpoint_func": "execute_underpayment_assessment_by_body",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "Execute underpayment assessment via request payload",
+    "req_model": null,
+    "resp_model": "UnderpaymentAssessmentDetailResponse",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A03 Underpayment Detection",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/underpayment/{assessment_id}",
+    "endpoint_func": "retrieve_assessment_by_id",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "Retrieve persisted underpayment assessment by ID",
+    "req_model": null,
+    "resp_model": "UnderpaymentAssessmentDetailResponse",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A03 Underpayment Detection",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/analysis/{analysis_id}/underpayment/latest",
+    "endpoint_func": "retrieve_latest_assessment_for_analysis",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "Retrieve latest underpayment assessment for a claim analysis",
+    "req_model": null,
+    "resp_model": "UnderpaymentAssessmentDetailResponse",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A03 Underpayment Detection",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/analysis/{analysis_id}/underpayment/history",
+    "endpoint_func": "retrieve_assessment_history_for_analysis",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "Retrieve underpayment assessment version history for a claim analysis",
+    "req_model": null,
+    "resp_model": "UnderpaymentAssessmentHistoryResponse",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A03 Underpayment Detection",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/canonical-analysis/{analysis_id}/underpayment",
+    "endpoint_func": "execute_independent_underpayment",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A03 Underpayment Detection",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/canonical-analysis/{analysis_id}/underpayment/latest",
+    "endpoint_func": "read_independent_underpayment",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "A03 Underpayment Detection",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/canonical-analysis/{analysis_id}/underpayment/history",
+    "endpoint_func": "read_independent_underpayment",
+    "auth": "Authorized (Role / Permission Check)",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/remittance-batches",
+    "endpoint_func": "create_remittance_batch",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "client",
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/remittance-artifacts",
+    "endpoint_func": "upload_remittance_artifact",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "client",
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/remittance-artifacts/{artifact_id}/projection",
+    "endpoint_func": "get_remittance_artifact_projection",
+    "auth": "Public",
+    "summary": "Recompute an unverified projection from an immutable artifact for its uploader.",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "client",
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/remittance-artifacts/{artifact_id}",
+    "endpoint_func": "retrieve_remittance_artifact",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "client",
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/remittance-batches",
+    "endpoint_func": "list_remittance_batches",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/remittance-batches/{batch_id}",
+    "endpoint_func": "get_remittance_batch",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/remittance-transactions/{transaction_id}",
+    "endpoint_func": "get_remittance_transaction",
+    "auth": "Public",
+    "summary": "Retrieve persisted transaction and adjudication evidence without storage metadata.",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "client",
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/remittance-batches/{batch_id}/validation-findings",
+    "endpoint_func": "validation_findings",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/remittance-batches/{batch_id}/reconciliations",
+    "endpoint_func": "reconciliation_results",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/remittance-transactions/{transaction_id}/reconcile",
+    "endpoint_func": "reconcile_persisted_transaction",
+    "auth": "Public",
+    "summary": "Explicitly recalculate from persisted transaction and correction evidence.",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "client",
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/remittance-batches/{batch_id}/correction-history",
+    "endpoint_func": "correction_history",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/remittance-adjudications/{adjudication_id}/correction-history",
+    "endpoint_func": "cross_batch_correction_history",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/remittance-batches/{batch_id}/unmatched-claims",
+    "endpoint_func": "list_unmatched",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/remittance-adjudications/{record_id}/match",
+    "endpoint_func": "run_adjudication_match",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "client",
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/remittance-adjudications/{record_id}/match-candidates",
+    "endpoint_func": "get_match_candidates",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/remittance-adjudications/{record_id}/match-resolution",
+    "endpoint_func": "resolve_match",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "client",
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/remittance-batches/{batch_id}/review",
+    "endpoint_func": "review_remittance_batch",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "client",
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/claim-intakes/{intake_id}/remittance-evidence",
+    "endpoint_func": "staged_claim_evidence",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/dispute-claims/{claim_id}/remittance-evidence",
+    "endpoint_func": "canonical_claim_evidence",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/claim-intakes/{intake_id}/remittance-service-line-evidence",
+    "endpoint_func": "staged_service_line_evidence",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/dispute-claims/{claim_id}/remittance-service-line-evidence",
+    "endpoint_func": "canonical_service_line_evidence",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/remittance-batches/{batch_id}/provider-adjustments",
+    "endpoint_func": "provider_adjustments",
+    "auth": "Public",
+    "summary": "",
+    "req_model": null,
+    "resp_model": "dict",
+    "param_deps": [
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/remittance-associations/pending",
+    "endpoint_func": "get_pending_association_proposals",
+    "auth": "Authenticated Human / JWT",
+    "summary": "Retrieve pending association proposals requiring human reviewer action.",
+    "req_model": null,
+    "resp_model": "PendingProposalsListResponse",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/remittance-associations/{proposal_id}/decision",
+    "endpoint_func": "submit_association_decision",
+    "auth": "Authenticated Human / JWT",
+    "summary": "Submit an authorized review decision for an association proposal.",
+    "req_model": null,
+    "resp_model": "AssociationDecisionRecordResponse",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "GET",
+    "path": "/api/v1/provider-preidr/remittance-associations/decisions",
+    "endpoint_func": "get_reviewer_decisions",
+    "auth": "Authenticated Human / JWT",
+    "summary": "Retrieve persisted reviewer decisions for audit traceability.",
+    "req_model": null,
+    "resp_model": "DecisionListResponse",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  },
+  {
+    "module": "Remittance Evidence & Reconciliation",
+    "method": "POST",
+    "path": "/api/v1/provider-preidr/remittance-artifacts/{artifact_id}/integrate-canonical",
+    "endpoint_func": "integrate_artifact_to_canonical_remittance",
+    "auth": "Authenticated Human / JWT",
+    "summary": "Integrate reviewed and semantically verified 835 evidence into the canonical remittance pipeline.",
+    "req_model": null,
+    "resp_model": "CanonicalRemittanceIntegrationResponse",
+    "param_deps": [
+      "principal",
+      "db"
+    ]
+  }
+]
