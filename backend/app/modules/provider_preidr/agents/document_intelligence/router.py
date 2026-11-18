@@ -7,15 +7,6 @@ from backend.app.modules.provider_preidr.schemas.document_intelligence import (
     RAGQuestionRequest,
 )
 
-from backend.app.modules.provider_preidr.services.document_intelligence.document_intelligence_service import (
-    DocumentIntelligenceService,
-)
-
-from backend.app.modules.provider_preidr.services.document_intelligence.rag_service import (
-    RAGService,
-)
-
-
 router = APIRouter(
     prefix="/document-intelligence",
     tags=["Document Intelligence"],
@@ -44,6 +35,9 @@ def document_intelligence_health():
 
 @router.post("/process/{document_id}")
 def process_document(document_id: str):
+    from backend.app.modules.provider_preidr.services.document_intelligence.document_intelligence_service import (
+        DocumentIntelligenceService,
+    )
 
     organization_id = get_provider_organization_id()
 
@@ -79,6 +73,7 @@ def process_document(document_id: str):
 
 @router.post("/ask")
 def ask_document_question(request: RAGQuestionRequest):
+    from backend.app.modules.provider_preidr.services.document_intelligence.rag_service import RAGService
 
     organization_id = get_provider_organization_id()
 

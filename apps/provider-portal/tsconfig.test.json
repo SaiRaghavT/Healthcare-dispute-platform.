@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "jsx": "react-jsx",
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "outDir": ".test-dist",
+    "rootDir": "."
+  },
+  "include": ["src/utils/format.ts", "src/utils/businessMapping.ts", "src/auth/authState.ts", "src/features/claim-analysis/AnalysisResultsView.tsx", "src/features/claims/IntakeValidationPanel.tsx", "tests/**/*.d.ts", "tests/**/*.test.ts", "tests/**/*.test.tsx"]
+}
+

@@ -52,7 +52,7 @@ def build_reference_directory(
     This function does not select an arbitrary record or mutate the database.
     """
     if claim.provenance.import_profile == "R4_A01_V1":
-        from backend.app.modules.provider_preidr.services.a01_deployment import trusted_directory
+        from backend.app.modules.provider_preidr.services.A01_claim_intake.a01_deployment import trusted_directory
         directory = trusted_directory(claim.source_system)
         # Strict imports never use global, suffix-only patient/org lookups.
         return directory or ReferenceDirectory()

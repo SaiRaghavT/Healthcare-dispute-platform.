@@ -13,3 +13,24 @@ venv/
 # CMS PUF datasets
 data/cms_puf/raw/*
 data/cms_puf/processed/*
+
+*.dump
+# Playwright CLI output (may contain credentials)
+.playwright-cli/
+
+# Test runners and temporary scratch files
+.pt-*/
+.pytest-*/
+*.zip
+*.backup
+test-results/
+.pw-*/
+apps/provider-portal/.pw-*/
+apps/provider-portal/test-results/
+a02_a03_integration_inspection.txt
+check_*.py
+inspect_*.py
+seed_contractual_benchmarks.py
+update_benchmarks.py
+test_a03_live_assess.py
+

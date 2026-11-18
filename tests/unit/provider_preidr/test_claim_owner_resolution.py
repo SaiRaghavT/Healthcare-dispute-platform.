@@ -3,7 +3,7 @@ from uuid import UUID
 
 import pytest
 
-from backend.app.modules.provider_preidr.services import claim_owner_resolution as owners
+from backend.app.modules.provider_preidr.services.A03_underpayment_detection import claim_owner_resolution as owners
 
 
 INTAKE_ID = UUID("c67009da-9481-4d31-9d2a-adce347d0b01")

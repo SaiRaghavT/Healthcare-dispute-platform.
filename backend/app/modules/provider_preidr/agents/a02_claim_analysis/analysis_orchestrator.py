@@ -47,7 +47,7 @@ from backend.app.modules.provider_preidr.agents.a02_claim_analysis.source_adapte
     load_and_adapt_source,
     resolve_source_target,
 )
-from backend.app.modules.provider_preidr.services.business_audit_service import (
+from backend.app.modules.provider_preidr.services.auth_audit.business_audit_service import (
     BusinessAuditContext,
 )
 

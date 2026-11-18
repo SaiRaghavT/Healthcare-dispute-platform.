@@ -40,7 +40,7 @@ from backend.app.modules.provider_preidr.schemas.segmentation import (
     ClaimSegmentationResult,
 )
 from backend.app.modules.provider_preidr.schemas.warnings import AnalysisWarning
-from backend.app.modules.provider_preidr.services.fhir_pos_parser import (
+from backend.app.modules.provider_preidr.services.A01_claim_intake.fhir_pos_parser import (
     normalize_pos_code,
 )
 

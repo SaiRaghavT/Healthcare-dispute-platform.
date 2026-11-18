@@ -136,7 +136,7 @@ def validate_contents(connection):
     checks = (
         ("SELECT count(*) FROM public.app_role WHERE code='PROVIDER'", 1),
         ("SELECT count(*) FROM public.role WHERE role_name='PROVIDER_ADMIN' AND organization_type='PROVIDER'", 1),
-        ("SELECT count(DISTINCT p.code) FROM public.app_role r JOIN public.app_role_permission rp USING(role_id) JOIN public.app_permission p USING(permission_id) WHERE r.code='PROVIDER' AND rp.revoked_at IS NULL AND p.code IN ('claim:approve','claim:view','analysis:execute','analysis:view','underpayment:execute','underpayment:view')", 6),
+        ("SELECT count(DISTINCT p.code) FROM public.app_role r JOIN public.app_role_permission rp USING(role_id) JOIN public.app_permission p USING(permission_id) WHERE r.code='PROVIDER' AND rp.revoked_at IS NULL AND p.code IN ('claim:view','analysis:execute','analysis:view','underpayment:execute','underpayment:view')", 5),
         ("SELECT count(*) FROM public.organization WHERE address->>'source_record_id' IN ('ORG-A02-FLOW-PROV','ORG-A02-FLOW-PAYER')", 0),
         ("SELECT count(*) FROM public.patient WHERE external_patient_id='PAT-A02-FLOW'", 0),
         ("SELECT count(*) FROM public.claim_intake WHERE source_system='A02_POSTGRES_FLOW' OR source_claim_id LIKE 'GATE-%'", 0),

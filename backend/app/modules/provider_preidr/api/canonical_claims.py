@@ -15,17 +15,21 @@ from backend.app.modules.provider_preidr.schemas.api import (
     ClaimIntakeRequest, ClaimIntakeDetailResponse, ClaimIntakeSummaryResponse,
 )
 from backend.app.modules.provider_preidr.models.organization_membership import organization_role, user_organization
-from backend.app.modules.provider_preidr.services.a01_deployment import configured_sources
-from backend.app.modules.provider_preidr.services.a02_remittance_snapshot import (
+from backend.app.modules.provider_preidr.services.A01_claim_intake.a01_deployment import configured_sources
+from backend.app.modules.provider_preidr.services.A02_claim_analysis.a02_remittance_snapshot import (
     accepted_canonical_remittance_claim_ids, accepted_remittance_snapshot,
 )
 from backend.app.modules.provider_preidr.agents.a01_claim_intake.r4_policy import parse_original_request, source_is_authorized
-from backend.app.modules.provider_preidr.services import canonical_claim_service as service
-from backend.app.modules.provider_preidr.services.organization_membership_authorization import (
+from backend.app.modules.provider_preidr.services.A01_claim_intake import canonical_claim_service as service
+from backend.app.modules.provider_preidr.services.auth_audit.organization_membership_authorization import (
     organization_membership_allows_claim_approval, organization_membership_allows_a02,
 )
 
+from backend.app.modules.provider_preidr.api.canonical_storage import require_storage
+
+
 router = APIRouter(prefix="/api/v1/provider-preidr", tags=["Canonical claims"])
+association_router = APIRouter(prefix="/api/v1/provider-preidr", tags=["Canonical associations"])
 
 
 def _intake_provider_ids(principal):
@@ -252,7 +256,7 @@ async def submit_claim(provider_id: UUID, source_system: str, request: Request,
     """Authenticate a provider submission, then register eligible receipts atomically."""
     authorize(db, principal, provider_id, "claim:import")
     try:
-        allowed = source_is_authorized(principal.user_id, source_system)
+        allowed = source_is_authorized(principal.user_id, source_system, provider_id)
     except (ValueError, OSError):
         raise HTTPException(503, "A01 source configuration is unavailable.") from None
     if not allowed:
@@ -266,18 +270,23 @@ async def submit_claim(provider_id: UUID, source_system: str, request: Request,
         if parsed.source_system.strip() != source_system.strip():
             raise ValueError("Source namespace mismatch")
     except ValueError:
-        from backend.app.modules.provider_preidr.services.a01_quarantine import RejectedSubmissionStore
+        from backend.app.modules.provider_preidr.services.A01_claim_intake.a01_quarantine import RejectedSubmissionStore
         try:
             reference = RejectedSubmissionStore.configured().store(body, provider_id=provider_id,
                 principal_id=principal.user_id, source_system=source_system.strip())
         except (ValueError, OSError, SubprocessError):
             raise HTTPException(503, "Invalid submission; protected quarantine is unavailable.") from None
         raise HTTPException(422, {"code": "INVALID_FHIR_SUBMISSION", "quarantine_id": str(reference)}) from None
+    return _persist_provider_submission(db, principal, provider_id, source_system, envelope, body, request)
+
+
+def _persist_provider_submission(db, principal, provider_id, source_system, envelope, body, request):
     require_storage(db)
     try:
-        intake = service.import_external_claim(db, provider_id=provider_id, user_id=principal.user_id,
-            source_system=source_system.strip(), payload=envelope["claim"], original_body=body,
-            request=request, auto_register=True)
+        intake = service.import_external_claim(
+            db, provider_id=provider_id, user_id=principal.user_id, source_system=source_system.strip(),
+            payload=envelope["claim"], original_body=body, request=request, auto_register=True,
+        )
     except ValueError:
         raise HTTPException(422, "The source claim cannot be registered for this provider.") from None
     canonical_id = db.scalar(select(CanonicalClaim.canonical_claim_id).where(
@@ -286,11 +295,6 @@ async def submit_claim(provider_id: UUID, source_system: str, request: Request,
     )) if intake.intake_status == "APPROVED" else None
     return {"intake_id": intake.intake_id, "intake_status": intake.intake_status,
             "registration_required": canonical_id is None, "canonical_claim_id": canonical_id}
-
-
-class NoSourcePayload(BaseModel):
-    """Execution accepts no client-supplied replacement financial or source data."""
-    model_config = ConfigDict(extra="forbid")
 
 
 class RemittanceAssociationRequest(BaseModel):
@@ -304,10 +308,10 @@ class DisputeLinkRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=2000)
 
 
-@router.post("/organizations/{provider_id}/canonical-claims/{claim_id}/dispute-link")
+@association_router.post("/organizations/{provider_id}/canonical-claims/{claim_id}/dispute-link")
 def link_dispute(provider_id: UUID, claim_id: UUID, payload: DisputeLinkRequest, request: Request,
-    principal: AuthPrincipal = Depends(require_permission("claim:approve")), db: Session = Depends(get_db)):
-    authorize(db, principal, provider_id, "claim:approve")
+    principal: AuthPrincipal = Depends(require_permission("claim:import")), db: Session = Depends(get_db)):
+    authorize(db, principal, provider_id, "claim:import")
     require_storage(db)
     try:
         return service.link_registered_claim_to_dispute(db, canonical_claim_id=claim_id, provider_id=provider_id,
@@ -318,13 +322,13 @@ def link_dispute(provider_id: UUID, claim_id: UUID, payload: DisputeLinkRequest,
         raise HTTPException(409, "Linkage requires an approved claim, intact source proof and a matching provider/payer dispute.") from None
 
 
-@router.post("/organizations/{provider_id}/canonical-claims/{claim_id}/remittance-associations")
+@association_router.post("/organizations/{provider_id}/canonical-claims/{claim_id}/remittance-associations")
 def associate_remittance(provider_id: UUID, claim_id: UUID, payload: RemittanceAssociationRequest,
-    request: Request, principal: AuthPrincipal = Depends(require_permission("claim:approve")),
+    request: Request, principal: AuthPrincipal = Depends(require_permission("claim:import")),
     db: Session = Depends(get_db)):
-    authorize(db, principal, provider_id, "claim:approve")
+    authorize(db, principal, provider_id, "claim:import")
     require_storage(db)
-    from backend.app.modules.provider_preidr.services.independent_remittance import associate_adjudication
+    from backend.app.modules.provider_preidr.services.remittance.independent_remittance import associate_adjudication
     try:
         row = associate_adjudication(db, provider_id=provider_id, canonical_claim_id=claim_id,
             adjudication_record_id=payload.adjudication_record_id, user_id=principal.user_id, request=request)
@@ -350,15 +354,6 @@ class RevisionRegistrationRequest(RegistrationRequest):
     expected_previous_claim_id: UUID
 
 
-def require_storage(db):
-    deployed = db.execute(text("SELECT to_regclass('public.canonical_claim'), to_regclass('public.canonical_claim_analysis')")).one()
-    if not all(deployed):
-        raise HTTPException(503, "Dispute-independent registration requires migration 20261117_0012. No fallback registration was performed.")
-    columns = db.execute(text("SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='canonical_claim' AND column_name IN ('registration_version','supersedes_canonical_claim_id','resource_version')")).scalar_one()
-    if columns != 3:
-        raise HTTPException(503, "Versioned canonical registration requires migration 20261117_0015.")
-
-
 def authorize(db, principal, provider_id, action):
     allowed = (organization_membership_allows_claim_approval(
         db, user_id=principal.user_id, provider_organization_id=provider_id,
@@ -380,43 +375,31 @@ def serialize_claim(row):
             "resource_version": row.resource_version}
 
 
-def serialize_analysis(row):
-    return {**row.result, "analysis_id": row.analysis_id,
-            "analysis_version": row.analysis_version, "created_at": row.created_at}
-
-
 @router.post("/organizations/{provider_id}/claim-imports", status_code=201)
 async def import_claim(provider_id: UUID, payload: ClaimIntakeRequest, request: Request,
                  principal: AuthPrincipal = Depends(require_permission("claim:import")), db: Session = Depends(get_db)):
     """FHIR API and JSON-file imports share this A01 contract; no direct DB writes by connectors."""
     authorize(db, principal, provider_id, "claim:import")
     try:
-        source_allowed = source_is_authorized(principal.user_id, payload.source_system)
+        source_allowed = source_is_authorized(principal.user_id, payload.source_system, provider_id)
     except (ValueError, OSError):
         raise HTTPException(503, "A01 source configuration is unavailable.") from None
     if not source_allowed:
         raise HTTPException(403, "The import principal is not bound to this source namespace.")
-    require_storage(db)
+    original_body = await request.body()
+    if len(original_body) > 2 * 1024 * 1024:
+        raise HTTPException(413, "Claim import exceeds the supported 2 MB limit.")
     try:
-        original_body = await request.body()
-        if len(original_body) > 2 * 1024 * 1024:
-            raise HTTPException(413, "Claim import exceeds the supported 2 MB limit.")
         envelope = parse_original_request(original_body)
-        intake = service.import_external_claim(
-            db, provider_id=provider_id, user_id=principal.user_id,
-            source_system=payload.source_system,
-            payload=envelope["claim"], request=request, original_body=original_body,
-        )
-        return {"intake_id": intake.intake_id, "intake_status": intake.intake_status,
-                "registration_required": True, "canonical_claim_id": None}
     except ValueError:
-        raise HTTPException(422, "The source claim must resolve to the authorized provider and pass input validation.") from None
+        raise HTTPException(422, "Invalid claim source JSON.") from None
+    return _persist_provider_submission(db, principal, provider_id, payload.source_system, envelope, original_body, request)
 
 
 @router.post("/organizations/{provider_id}/claim-intakes/{intake_id}/duplicate-review")
 def review_duplicate(provider_id: UUID, intake_id: UUID, payload: DuplicateReviewRequest, request: Request,
-                     principal: AuthPrincipal = Depends(require_permission("claim:approve")), db: Session = Depends(get_db)):
-    authorize(db, principal, provider_id, "claim:approve")
+                     principal: AuthPrincipal = Depends(require_permission("claim:import")), db: Session = Depends(get_db)):
+    authorize(db, principal, provider_id, "claim:import")
     require_storage(db)
     try:
         intake = service.resolve_duplicate_review(db, intake_id=intake_id, provider_id=provider_id,
@@ -431,8 +414,8 @@ def review_duplicate(provider_id: UUID, intake_id: UUID, payload: DuplicateRevie
 @router.post("/organizations/{provider_id}/claim-intakes/{intake_id}/registration")
 def register_claim(provider_id: UUID, intake_id: UUID, request: Request,
                    payload: RegistrationRequest = Body(default_factory=RegistrationRequest),
-                   principal: AuthPrincipal = Depends(require_permission("claim:approve")), db: Session = Depends(get_db)):
-    authorize(db, principal, provider_id, "claim:approve")
+                   principal: AuthPrincipal = Depends(require_permission("claim:import")), db: Session = Depends(get_db)):
+    authorize(db, principal, provider_id, "claim:import")
     require_storage(db)
     try:
         return serialize_claim(service.register_canonical_claim(
@@ -447,8 +430,8 @@ def register_claim(provider_id: UUID, intake_id: UUID, request: Request,
 
 @router.post("/organizations/{provider_id}/claim-intakes/{intake_id}/revision-registration")
 def register_revision(provider_id: UUID, intake_id: UUID, payload: RevisionRegistrationRequest, request: Request,
-                      principal: AuthPrincipal = Depends(require_permission("claim:approve")), db: Session = Depends(get_db)):
-    authorize(db, principal, provider_id, "claim:approve")
+                      principal: AuthPrincipal = Depends(require_permission("claim:import")), db: Session = Depends(get_db)):
+    authorize(db, principal, provider_id, "claim:import")
     require_storage(db)
     try:
         return serialize_claim(service.register_canonical_claim(db, intake_id=intake_id, provider_id=provider_id,
@@ -500,35 +483,3 @@ def intake_history(provider_id: UUID, intake_id: UUID,
             "registration": serialize_claim(canonical) if canonical else None,
             "events": [{"event_type": event.event_type, "outcome": event.outcome,
                         "occurred_at": event.occurred_at, "metadata": event.details} for event in events]}
-
-
-@router.post("/organizations/{provider_id}/canonical-claims/{claim_id}/analysis")
-def analyze_claim(provider_id: UUID, claim_id: UUID, request: Request,
-                  payload: NoSourcePayload | None = Body(default=None),
-                  principal: AuthPrincipal = Depends(require_permission("analysis:execute")), db: Session = Depends(get_db)):
-    authorize(db, principal, provider_id, "analysis:execute")
-    require_storage(db)
-    try:
-        return serialize_analysis(service.analyze_registered_claim(
-            db, canonical_claim_id=claim_id, provider_id=provider_id, user_id=principal.user_id, request=request,
-        ))
-    except LookupError:
-        raise HTTPException(404, "Canonical claim not found.") from None
-    except service.RemittanceRequired as exc:
-        raise HTTPException(409, str(exc)) from None
-    except ValueError:
-        raise HTTPException(422, "Registered claim data is not suitable for analysis.") from None
-
-
-@router.get("/organizations/{provider_id}/canonical-claims/{claim_id}/analysis/history")
-def analysis_history(provider_id: UUID, claim_id: UUID,
-                     principal: AuthPrincipal = Depends(require_permission("analysis:view")), db: Session = Depends(get_db)):
-    authorize(db, principal, provider_id, "analysis:view")
-    require_storage(db)
-    owner = db.scalar(select(CanonicalClaim).where(CanonicalClaim.canonical_claim_id == claim_id,
-                                                   CanonicalClaim.provider_organization_id == provider_id))
-    if owner is None:
-        raise HTTPException(404, "Canonical claim not found.")
-    rows = db.scalars(select(CanonicalClaimAnalysis).where(CanonicalClaimAnalysis.canonical_claim_id == claim_id)
-                      .order_by(CanonicalClaimAnalysis.analysis_version.desc()).limit(100)).all()
-    return {"canonical_claim_id": claim_id, "items": [serialize_analysis(row) for row in rows]}

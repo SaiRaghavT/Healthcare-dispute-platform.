@@ -8,7 +8,7 @@ from backend.app.modules.provider_preidr.schemas.api import (
     ClaimAnalysisHistoryResponse,
     ClaimAnalysisResponse,
 )
-from backend.app.modules.provider_preidr.services.business_audit_service import (
+from backend.app.modules.provider_preidr.services.auth_audit.business_audit_service import (
     BusinessAuditEventType,
     BusinessAuditOutcome,
     BusinessAuditResourceType,
