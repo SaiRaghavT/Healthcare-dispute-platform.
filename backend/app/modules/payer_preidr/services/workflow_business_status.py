@@ -88,6 +88,24 @@ def derive_business_status(state: Mapping[str, Any]) -> str:
     ):
         outcomes.append("REVIEW_REQUIRED")
 
+    for output_key in (
+        "document_result",
+        "reconciliation_result",
+        "evidence_readiness_result",
+        "communication_quality_result",
+        "similar_dispute_result",
+    ):
+        agent_output = state.get(output_key)
+        if not isinstance(agent_output, Mapping):
+            continue
+        ai_enrichment = agent_output.get("ai_enrichment")
+        if (
+            isinstance(ai_enrichment, Mapping)
+            and ai_enrichment.get("available") is False
+            and ai_enrichment.get("material_review_required") is True
+        ):
+            outcomes.append("REVIEW_REQUIRED")
+
     for outcome in ("INCOMPLETE", "REVIEW_REQUIRED"):
         if outcome in outcomes:
             return outcome

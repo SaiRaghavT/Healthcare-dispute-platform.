@@ -1,31 +1,63 @@
-"""Shared LLM Provider interface, Mock implementation, and HTTP client provider."""
+"""Shared LLM Provider interface, Mock implementation, and hardened OpenAI HTTP provider."""
+
+from __future__ import annotations
 
 import abc
 import asyncio
 import json
 import logging
-import os
-import re
+import time
 from typing import Any, TypeVar
-from pydantic import BaseModel
 
 import httpx
+from pydantic import BaseModel, ValidationError
 
-from .llm_config import LLMConfig, get_llm_config
+from .llm_config import (
+    LLMConfig,
+    LLMConfigurationError,
+    get_llm_config,
+    resolve_openai_endpoint,
+    validate_llm_config,
+)
 from .llm_schemas import (
     CommunicationImprovement,
     DocumentNarrativeAnalysis,
     EvidenceNarrativeInterpretation,
     ReconciliationExplanation,
     SimilarityExplanation,
+    build_openai_response_format,
 )
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
+_SERVER_MANAGED_FIELDS = frozenset(
+    {
+        "source",
+        "llm_status",
+        "ai_enrichment_available",
+        "error_code",
+        "error_message",
+        "redaction_applied",
+    }
+)
+
 
 class LLMProviderError(Exception):
-    """Raised when an LLM provider encounters an unrecoverable error."""
+    """Raised when an LLM provider encounters an error (never includes credentials or PHI)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "LLM_ERROR",
+        retryable: bool = False,
+        http_status: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.retryable = retryable
+        self.http_status = http_status
 
 
 class BaseLLMProvider(abc.ABC):
@@ -53,7 +85,7 @@ class BaseLLMProvider(abc.ABC):
 
 
 class MockLLMProvider(BaseLLMProvider):
-    """Deterministic Mock LLM provider for automated testing and credential-free demonstration."""
+    """Deterministic Mock LLM provider for explicit mock mode and automated testing."""
 
     def __init__(self, config: LLMConfig | None = None, simulate_failure: bool = False):
         self.config = config or get_llm_config()
@@ -66,7 +98,11 @@ class MockLLMProvider(BaseLLMProvider):
         response_model: type[T] | None = None,
     ) -> T | dict[str, Any]:
         if self.simulate_failure:
-            raise LLMProviderError("Simulated LLM provider failure for testing fallback behavior.")
+            raise LLMProviderError(
+                "Simulated LLM provider failure for testing fallback behavior.",
+                code="LLM_SIMULATED_ERROR",
+                retryable=False,
+            )
 
         if response_model is DocumentNarrativeAnalysis:
             result = DocumentNarrativeAnalysis(
@@ -78,8 +114,10 @@ class MockLLMProvider(BaseLLMProvider):
                 narrative_discrepancies=[],
                 confidence=0.92,
                 source="LLM_MOCK",
+                llm_status="MOCK",
+                ai_enrichment_available=True,
             )
-            return result  # type: ignore
+            return result  # type: ignore[return-value]
 
         if response_model is ReconciliationExplanation:
             result = ReconciliationExplanation(
@@ -95,8 +133,10 @@ class MockLLMProvider(BaseLLMProvider):
                     "Check QPA methodology documentation",
                 ],
                 source="LLM_MOCK",
+                llm_status="MOCK",
+                ai_enrichment_available=True,
             )
-            return result  # type: ignore
+            return result  # type: ignore[return-value]
 
         if response_model is EvidenceNarrativeInterpretation:
             result = EvidenceNarrativeInterpretation(
@@ -107,8 +147,10 @@ class MockLLMProvider(BaseLLMProvider):
                     "Confirm primary diagnostic code matching remittance advice",
                 ],
                 source="LLM_MOCK",
+                llm_status="MOCK",
+                ai_enrichment_available=True,
             )
-            return result  # type: ignore
+            return result  # type: ignore[return-value]
 
         if response_model is CommunicationImprovement:
             result = CommunicationImprovement(
@@ -124,8 +166,10 @@ class MockLLMProvider(BaseLLMProvider):
                 grammar_corrections=[],
                 evidence_citations=["EOB Page 1", "Claim Form Item 24"],
                 source="LLM_MOCK",
+                llm_status="MOCK",
+                ai_enrichment_available=True,
             )
-            return result  # type: ignore
+            return result  # type: ignore[return-value]
 
         if response_model is SimilarityExplanation:
             result = SimilarityExplanation(
@@ -141,8 +185,10 @@ class MockLLMProvider(BaseLLMProvider):
                     "Historically, 85% of similar disputes settled at the documented QPA median amount.",
                 ],
                 source="LLM_MOCK",
+                llm_status="MOCK",
+                ai_enrichment_available=True,
             )
-            return result  # type: ignore
+            return result  # type: ignore[return-value]
 
         if response_model is not None:
             return response_model.model_validate({})
@@ -165,16 +211,206 @@ class MockLLMProvider(BaseLLMProvider):
         return self._generate_mock(prompt, system_prompt, response_model)
 
 
-class HTTPLLMProvider(BaseLLMProvider):
-    """Generic HTTP LLM provider with bounded retries, timeout, and safe logging."""
+def _retry_delay_seconds(attempt: int, retry_after_header: str | None = None) -> float:
+    base_delay = min(5.0, 0.5 * (2**attempt))
+    if retry_after_header:
+        try:
+            parsed = float(retry_after_header.strip())
+            if parsed >= 0:
+                return min(5.0, parsed)
+        except ValueError:
+            pass
+    return base_delay
 
-    def __init__(self, config: LLMConfig):
+
+class OpenAIHTTPProvider(BaseLLMProvider):
+    """Hardened OpenAI Chat Completions provider with structured outputs, auth, and bounded retries."""
+
+    def __init__(
+        self,
+        config: LLMConfig,
+        *,
+        sync_transport: httpx.BaseTransport | None = None,
+        async_transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        validate_llm_config(config)
         self.config = config
-        self._timeout = httpx.Timeout(config.timeout_seconds, connect=5.0)
+        self._endpoint = resolve_openai_endpoint(config.base_url)
+        self._timeout = httpx.Timeout(config.timeout_seconds, connect=min(5.0, config.timeout_seconds))
+        self._sync_transport = sync_transport
+        self._async_transport = async_transport
 
     def _sanitize_headers(self, headers: dict[str, str]) -> dict[str, str]:
         """Strip sensitive authorization tokens for logging."""
-        return {k: ("***" if k.lower() in ("authorization", "x-api-key") else v) for k, v in headers.items()}
+        return {
+            k: ("***" if k.lower() in ("authorization", "x-api-key", "api-key") else v)
+            for k, v in headers.items()
+        }
+
+    def _build_headers(self) -> dict[str, str]:
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self.config.api_key or ''}",
+        }
+        if self.config.openai_org_id:
+            headers["OpenAI-Organization"] = self.config.openai_org_id
+        if self.config.openai_project_id:
+            headers["OpenAI-Project"] = self.config.openai_project_id
+        return headers
+
+    def _build_payload(
+        self,
+        prompt: str,
+        system_prompt: str | None,
+        response_model: type[T] | None,
+    ) -> dict[str, Any]:
+        messages: list[dict[str, str]] = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+
+        payload: dict[str, Any] = {
+            "model": self.config.model,
+            "messages": messages,
+            "temperature": self.config.temperature,
+            "max_tokens": self.config.max_tokens,
+        }
+        response_format = build_openai_response_format(response_model)
+        if response_format is not None:
+            payload["response_format"] = response_format
+        return payload
+
+    def _classify_http_status(self, status_code: int) -> LLMProviderError:
+        if 300 <= status_code < 400:
+            return LLMProviderError(
+                f"OpenAI request redirect blocked (HTTP {status_code}).",
+                code="LLM_REDIRECT_BLOCKED",
+                retryable=False,
+                http_status=status_code,
+            )
+        if status_code in (401, 403):
+            return LLMProviderError(
+                f"OpenAI authentication or authorization failed (HTTP {status_code}).",
+                code="LLM_AUTH_ERROR",
+                retryable=False,
+                http_status=status_code,
+            )
+        if status_code == 429:
+            return LLMProviderError(
+                "OpenAI rate limit exceeded (HTTP 429).",
+                code="LLM_RATE_LIMITED",
+                retryable=True,
+                http_status=status_code,
+            )
+        if 400 <= status_code < 500:
+            return LLMProviderError(
+                f"OpenAI rejected the request (HTTP {status_code}).",
+                code="LLM_BAD_REQUEST",
+                retryable=False,
+                http_status=status_code,
+            )
+        return LLMProviderError(
+            f"OpenAI upstream service error (HTTP {status_code}).",
+            code="LLM_UPSTREAM_ERROR",
+            retryable=True,
+            http_status=status_code,
+        )
+
+    def _parse_response(
+        self,
+        response: httpx.Response,
+        response_model: type[T] | None,
+    ) -> T | dict[str, Any]:
+        try:
+            data = response.json()
+        except json.JSONDecodeError as exc:
+            raise LLMProviderError(
+                "OpenAI returned non-JSON response payload.",
+                code="LLM_SCHEMA_ERROR",
+                retryable=False,
+                http_status=response.status_code,
+            ) from exc
+
+        choices = data.get("choices") if isinstance(data, dict) else None
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            raise LLMProviderError(
+                "OpenAI response did not include a valid choices array.",
+                code="LLM_SCHEMA_ERROR",
+                retryable=False,
+                http_status=response.status_code,
+            )
+
+        message = choices[0].get("message")
+        if not isinstance(message, dict):
+            raise LLMProviderError(
+                "OpenAI response choice did not include a message object.",
+                code="LLM_SCHEMA_ERROR",
+                retryable=False,
+                http_status=response.status_code,
+            )
+
+        refusal = message.get("refusal")
+        if refusal:
+            raise LLMProviderError(
+                "OpenAI model refused the structured output request.",
+                code="LLM_REFUSAL",
+                retryable=False,
+                http_status=response.status_code,
+            )
+
+        content = message.get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise LLMProviderError(
+                "OpenAI response message content was empty.",
+                code="LLM_SCHEMA_ERROR",
+                retryable=False,
+                http_status=response.status_code,
+            )
+
+        if response_model is None:
+            return {"content": content, "source": "LLM_PROVIDER"}
+
+        try:
+            parsed_json = json.loads(content)
+        except json.JSONDecodeError as exc:
+            raise LLMProviderError(
+                "OpenAI structured content was not valid JSON.",
+                code="LLM_SCHEMA_ERROR",
+                retryable=False,
+                http_status=response.status_code,
+            ) from exc
+
+        if not isinstance(parsed_json, dict):
+            raise LLMProviderError(
+                "OpenAI structured content must be a JSON object.",
+                code="LLM_SCHEMA_ERROR",
+                retryable=False,
+                http_status=response.status_code,
+            )
+
+        cleaned = {
+            key: value
+            for key, value in parsed_json.items()
+            if key not in _SERVER_MANAGED_FIELDS
+        }
+        cleaned.update(
+            {
+                "source": "LLM_PROVIDER",
+                "llm_status": "SUCCEEDED",
+                "ai_enrichment_available": True,
+                "error_code": None,
+                "error_message": None,
+            }
+        )
+        try:
+            return response_model.model_validate(cleaned)
+        except ValidationError as exc:
+            raise LLMProviderError(
+                "OpenAI structured output failed Pydantic schema validation.",
+                code="LLM_SCHEMA_ERROR",
+                retryable=False,
+                http_status=response.status_code,
+            ) from exc
 
     async def generate_structured(
         self,
@@ -182,61 +418,76 @@ class HTTPLLMProvider(BaseLLMProvider):
         system_prompt: str | None = None,
         response_model: type[T] | None = None,
     ) -> T | dict[str, Any]:
-        if not self.config.api_key and self.config.provider != "generic_http":
-            raise LLMProviderError("API key not configured in environment variables.")
+        headers = self._build_headers()
+        payload = self._build_payload(prompt, system_prompt, response_model)
+        last_error: LLMProviderError | None = None
 
-        endpoint = self.config.base_url or "https://api.openai.com/v1/chat/completions"
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {self.config.api_key or ''}",
-        }
-
-        messages = []
-        if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
-        messages.append({"role": "user", "content": prompt})
-
-        payload: dict[str, Any] = {
-            "model": self.config.model,
-            "messages": messages,
-            "temperature": self.config.temperature,
-        }
-
-        if response_model is not None:
-            # Request JSON output
-            payload["response_format"] = {"type": "json_object"}
-
-        last_error: Exception | None = None
         for attempt in range(self.config.max_retries + 1):
             try:
-                async with httpx.AsyncClient(timeout=self._timeout) as client:
-                    response = await client.post(endpoint, json=payload, headers=headers)
-                    if response.status_code == 200:
-                        data = response.json()
-                        content = data["choices"][0]["message"]["content"]
-                        if response_model is not None:
-                            parsed_json = json.loads(content)
-                            parsed_json["source"] = "LLM_PROVIDER"
-                            return response_model.model_validate(parsed_json)
-                        return {"content": content, "source": "LLM_PROVIDER"}
-                    else:
-                        logger.warning(
-                            "LLM HTTP call returned status %s on attempt %d",
-                            response.status_code,
-                            attempt + 1,
-                        )
-                        last_error = LLMProviderError(f"HTTP {response.status_code}")
-            except (httpx.TimeoutException, httpx.NetworkError, json.JSONDecodeError) as exc:
-                logger.warning(
-                    "LLM HTTP call failed on attempt %d: %s",
-                    attempt + 1,
-                    type(exc).__name__,
-                )
-                last_error = exc
-                if attempt < self.config.max_retries:
-                    await asyncio.sleep(0.5 * (2**attempt))
+                async with httpx.AsyncClient(
+                    timeout=self._timeout,
+                    follow_redirects=False,
+                    transport=self._async_transport,
+                ) as client:
+                    response = await client.post(self._endpoint, json=payload, headers=headers)
 
-        raise LLMProviderError(f"All LLM retries exhausted: {last_error}") from last_error
+                if response.status_code == 200:
+                    return self._parse_response(response, response_model)
+
+                error = self._classify_http_status(response.status_code)
+                logger.warning(
+                    "OpenAI HTTP call failed provider=%s model=%s status=%s code=%s attempt=%d",
+                    self.config.provider,
+                    self.config.model,
+                    response.status_code,
+                    error.code,
+                    attempt + 1,
+                )
+                last_error = error
+                if not error.retryable:
+                    raise error
+                if attempt < self.config.max_retries:
+                    await asyncio.sleep(
+                        _retry_delay_seconds(attempt, response.headers.get("Retry-After"))
+                    )
+            except LLMProviderError:
+                raise
+            except httpx.TimeoutException as exc:
+                logger.warning(
+                    "OpenAI HTTP call timed out provider=%s model=%s attempt=%d",
+                    self.config.provider,
+                    self.config.model,
+                    attempt + 1,
+                )
+                last_error = LLMProviderError(
+                    "OpenAI request timed out.",
+                    code="LLM_TIMEOUT",
+                    retryable=True,
+                )
+                if attempt < self.config.max_retries:
+                    await asyncio.sleep(_retry_delay_seconds(attempt))
+                else:
+                    raise last_error from exc
+            except httpx.HTTPError as exc:
+                logger.warning(
+                    "OpenAI HTTP transport error provider=%s model=%s error_type=%s attempt=%d",
+                    self.config.provider,
+                    self.config.model,
+                    type(exc).__name__,
+                    attempt + 1,
+                )
+                last_error = LLMProviderError(
+                    "OpenAI network or transport error occurred.",
+                    code="LLM_NETWORK_ERROR",
+                    retryable=True,
+                )
+                if attempt < self.config.max_retries:
+                    await asyncio.sleep(_retry_delay_seconds(attempt))
+                else:
+                    raise last_error from exc
+
+        assert last_error is not None
+        raise last_error
 
     def generate_structured_sync(
         self,
@@ -244,56 +495,88 @@ class HTTPLLMProvider(BaseLLMProvider):
         system_prompt: str | None = None,
         response_model: type[T] | None = None,
     ) -> T | dict[str, Any]:
-        if not self.config.api_key and self.config.provider != "generic_http":
-            raise LLMProviderError("API key not configured in environment variables.")
+        headers = self._build_headers()
+        payload = self._build_payload(prompt, system_prompt, response_model)
+        last_error: LLMProviderError | None = None
 
-        endpoint = self.config.base_url or "https://api.openai.com/v1/chat/completions"
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {self.config.api_key or ''}",
-        }
-
-        messages = []
-        if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
-        messages.append({"role": "user", "content": prompt})
-
-        payload: dict[str, Any] = {
-            "model": self.config.model,
-            "messages": messages,
-            "temperature": self.config.temperature,
-        }
-
-        if response_model is not None:
-            payload["response_format"] = {"type": "json_object"}
-
-        last_error: Exception | None = None
         for attempt in range(self.config.max_retries + 1):
             try:
-                with httpx.Client(timeout=self._timeout) as client:
-                    response = client.post(endpoint, json=payload, headers=headers)
-                    if response.status_code == 200:
-                        data = response.json()
-                        content = data["choices"][0]["message"]["content"]
-                        if response_model is not None:
-                            parsed_json = json.loads(content)
-                            parsed_json["source"] = "LLM_PROVIDER"
-                            return response_model.model_validate(parsed_json)
-                        return {"content": content, "source": "LLM_PROVIDER"}
-                    else:
-                        last_error = LLMProviderError(f"HTTP {response.status_code}")
-            except (httpx.TimeoutException, httpx.NetworkError, json.JSONDecodeError) as exc:
-                last_error = exc
-                if attempt < self.config.max_retries:
-                    import time
-                    time.sleep(0.5 * (2**attempt))
+                with httpx.Client(
+                    timeout=self._timeout,
+                    follow_redirects=False,
+                    transport=self._sync_transport,
+                ) as client:
+                    response = client.post(self._endpoint, json=payload, headers=headers)
 
-        raise LLMProviderError(f"All LLM retries exhausted: {last_error}") from last_error
+                if response.status_code == 200:
+                    return self._parse_response(response, response_model)
+
+                error = self._classify_http_status(response.status_code)
+                logger.warning(
+                    "OpenAI HTTP call failed provider=%s model=%s status=%s code=%s attempt=%d",
+                    self.config.provider,
+                    self.config.model,
+                    response.status_code,
+                    error.code,
+                    attempt + 1,
+                )
+                last_error = error
+                if not error.retryable:
+                    raise error
+                if attempt < self.config.max_retries:
+                    time.sleep(
+                        _retry_delay_seconds(attempt, response.headers.get("Retry-After"))
+                    )
+            except LLMProviderError:
+                raise
+            except httpx.TimeoutException as exc:
+                logger.warning(
+                    "OpenAI HTTP call timed out provider=%s model=%s attempt=%d",
+                    self.config.provider,
+                    self.config.model,
+                    attempt + 1,
+                )
+                last_error = LLMProviderError(
+                    "OpenAI request timed out.",
+                    code="LLM_TIMEOUT",
+                    retryable=True,
+                )
+                if attempt < self.config.max_retries:
+                    time.sleep(_retry_delay_seconds(attempt))
+                else:
+                    raise last_error from exc
+            except httpx.HTTPError as exc:
+                logger.warning(
+                    "OpenAI HTTP transport error provider=%s model=%s error_type=%s attempt=%d",
+                    self.config.provider,
+                    self.config.model,
+                    type(exc).__name__,
+                    attempt + 1,
+                )
+                last_error = LLMProviderError(
+                    "OpenAI network or transport error occurred.",
+                    code="LLM_NETWORK_ERROR",
+                    retryable=True,
+                )
+                if attempt < self.config.max_retries:
+                    time.sleep(_retry_delay_seconds(attempt))
+                else:
+                    raise last_error from exc
+
+        assert last_error is not None
+        raise last_error
+
+
+# Backward-compatible alias
+HTTPLLMProvider = OpenAIHTTPProvider
 
 
 def create_llm_provider(config: LLMConfig | None = None) -> BaseLLMProvider:
-    """Factory to create appropriate LLM provider based on configuration."""
+    """Factory to create configured LLM provider without silent mock fallback in real mode."""
     cfg = config or get_llm_config()
-    if cfg.provider == "mock" or not cfg.enabled or not cfg.api_key:
+    if not cfg.enabled:
         return MockLLMProvider(cfg)
-    return HTTPLLMProvider(cfg)
+    validate_llm_config(cfg)
+    if cfg.provider == "mock":
+        return MockLLMProvider(cfg)
+    return OpenAIHTTPProvider(cfg)

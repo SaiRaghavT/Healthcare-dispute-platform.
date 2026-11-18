@@ -15,7 +15,7 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from psycopg2 import Error as PsycopgError
 
-from backend.app.core.llm import get_shared_llm_service
+from backend.app.core.llm import LLMConfigurationError, get_shared_llm_service
 from backend.app.modules.payer_preidr.services.reviewer_lifecycle_service import (
     initialize_review_lifecycle,
 )
@@ -401,6 +401,210 @@ def _checkpoint_node(agent: str, node):
     return run
 
 
+_SAFE_LLM_ERROR_MESSAGES: dict[str, str] = {
+    "LLM_CONFIGURATION_ERROR": "AI enrichment is unavailable due to an LLM configuration error.",
+    "LLM_AUTH_ERROR": "AI enrichment is unavailable due to an AI provider authentication error.",
+    "LLM_BAD_REQUEST": "AI enrichment is unavailable because the AI provider rejected the request.",
+    "LLM_RATE_LIMITED": "AI enrichment is temporarily unavailable due to AI provider rate limiting.",
+    "LLM_UPSTREAM_ERROR": "AI enrichment is temporarily unavailable due to an AI provider outage.",
+    "LLM_TIMEOUT": "AI enrichment timed out; deterministic workflow results were preserved.",
+    "LLM_NETWORK_ERROR": "AI enrichment is unavailable due to a network error.",
+    "LLM_SCHEMA_ERROR": "AI enrichment returned an invalid structured response.",
+    "LLM_REFUSAL": "AI enrichment was declined by the AI provider.",
+    "LLM_REDIRECT_BLOCKED": "AI enrichment request redirect was blocked.",
+    "LLM_SIMULATED_ERROR": "AI enrichment simulated failure occurred.",
+    "LLM_ERROR": "AI enrichment is currently unavailable.",
+}
+
+
+def _safe_llm_error(provider_error_code: str | None) -> tuple[str, str]:
+    normalized = (
+        provider_error_code
+        if isinstance(provider_error_code, str) and provider_error_code in _SAFE_LLM_ERROR_MESSAGES
+        else "LLM_ERROR"
+    )
+    return normalized, _SAFE_LLM_ERROR_MESSAGES[normalized]
+
+
+def _resolve_llm_service():
+    """Return configured SharedLLMService or a static sanitized configuration error."""
+    try:
+        return get_shared_llm_service(), None
+    except LLMConfigurationError as exc:
+        logger.warning(
+            "Shared LLM configuration invalid error_type=%s",
+            type(exc).__name__,
+        )
+        return None, _SAFE_LLM_ERROR_MESSAGES["LLM_CONFIGURATION_ERROR"]
+
+
+def _llm_error_entry(
+    agent: str,
+    provider_error_code: str,
+) -> dict[str, Any]:
+    safe_code, safe_message = _safe_llm_error(provider_error_code)
+    return {
+        "agent": agent,
+        "code": "LLM_ERROR",
+        "message": f"{safe_message} ({safe_code})",
+        "retryable": False,
+        "failure_category": "PERMANENT_PROCESSING",
+    }
+
+
+def _record_llm_unavailable(
+    state: PreIDRWorkflowState,
+    agent: str,
+    target_result: dict[str, Any],
+    *,
+    provider_error_code: str,
+    message: str | None = None,
+    materially_affects_decision: bool,
+    review_field: str | None = "review_required",
+) -> list[dict[str, Any]]:
+    del message  # Never propagate raw exception or environment text into persisted error details.
+    safe_code, safe_message = _safe_llm_error(provider_error_code)
+    target_result["ai_enrichment"] = {
+        "available": False,
+        "status": "UNAVAILABLE",
+        "source": "DETERMINISTIC_FALLBACK",
+        "error_code": "LLM_ERROR",
+        "provider_error_code": safe_code,
+        "message": safe_message,
+        "material_review_required": materially_affects_decision,
+        "redaction_applied": False,
+    }
+    if materially_affects_decision and review_field and review_field in target_result:
+        target_result[review_field] = True
+    return [
+        *state.get("errors", []),
+        _llm_error_entry(agent, safe_code),
+    ]
+
+
+def _apply_llm_enrichment(
+    state: PreIDRWorkflowState,
+    agent: str,
+    target_result: dict[str, Any],
+    field_key: str,
+    llm_output: Any,
+    *,
+    materially_affects_decision: bool,
+    review_field: str | None = "review_required",
+) -> list[dict[str, Any]] | None:
+    target_result[field_key] = llm_output.model_dump(mode="python")
+    if getattr(llm_output, "ai_enrichment_available", False) and getattr(
+        llm_output, "llm_status", None
+    ) in ("SUCCEEDED", "MOCK"):
+        target_result["ai_enrichment"] = {
+            "available": True,
+            "status": llm_output.llm_status,
+            "source": llm_output.source,
+            "redaction_applied": bool(getattr(llm_output, "redaction_applied", False)),
+        }
+        return None
+
+    safe_code, safe_message = _safe_llm_error(getattr(llm_output, "error_code", None))
+    target_result["ai_enrichment"] = {
+        "available": False,
+        "status": "UNAVAILABLE",
+        "source": getattr(llm_output, "source", "DETERMINISTIC_FALLBACK"),
+        "error_code": "LLM_ERROR",
+        "provider_error_code": safe_code,
+        "message": safe_message,
+        "material_review_required": materially_affects_decision,
+        "redaction_applied": bool(getattr(llm_output, "redaction_applied", False)),
+    }
+    if materially_affects_decision and review_field and review_field in target_result:
+        target_result[review_field] = True
+    return [
+        *state.get("errors", []),
+        _llm_error_entry(agent, safe_code),
+    ]
+
+
+def _document_narrative_text(document_result: Mapping[str, Any]) -> str:
+    ocr_result = document_result.get("ocr_result")
+    if isinstance(ocr_result, Mapping):
+        ocr_text = ocr_result.get("extracted_text")
+        if isinstance(ocr_text, str) and ocr_text.strip():
+            return ocr_text
+    snippets: list[str] = []
+    field_evidence = document_result.get("field_evidence")
+    if isinstance(field_evidence, Mapping):
+        for value in field_evidence.values():
+            if isinstance(value, str) and value.strip():
+                snippets.append(value.strip())
+    source_references = document_result.get("source_references")
+    if isinstance(source_references, list):
+        for ref in source_references:
+            if isinstance(ref, Mapping):
+                snippet = ref.get("source_snippet")
+                if isinstance(snippet, str) and snippet.strip():
+                    snippets.append(snippet.strip())
+    return "\n".join(dict.fromkeys(snippets))
+
+
+def _py02_llm_material(document_result: Mapping[str, Any]) -> bool:
+    if document_result.get("review_required") is True:
+        return True
+    if document_result.get("document_type") in (
+        "MEDICAL_RECORD",
+        "CLINICAL_NOTES",
+        "APPEAL_LETTER",
+        "UNKNOWN",
+    ):
+        return True
+    quality = document_result.get("overall_quality")
+    if isinstance(quality, (int, float)) and not isinstance(quality, bool) and quality < 0.75:
+        return True
+    return False
+
+
+async def _enrich_py02_document(
+    state: PreIDRWorkflowState,
+    primary_document: dict[str, Any],
+) -> list[dict[str, Any]] | None:
+    llm_service, config_error = _resolve_llm_service()
+    material = _py02_llm_material(primary_document)
+    if config_error is not None:
+        return _record_llm_unavailable(
+            state,
+            "PY-02",
+            primary_document,
+            provider_error_code="LLM_CONFIGURATION_ERROR",
+            message=config_error,
+            materially_affects_decision=material,
+        )
+    if llm_service is None or not llm_service.is_enabled:
+        return None
+    try:
+        narrative = await llm_service.analyze_document_narrative(
+            filename=state["filename"],
+            document_text=_document_narrative_text(primary_document),
+            extracted_fields=primary_document.get("extracted_fields", {}),
+            context_dispute=state.get("dispute"),
+        )
+        return _apply_llm_enrichment(
+            state,
+            "PY-02",
+            primary_document,
+            "narrative_analysis",
+            narrative,
+            materially_affects_decision=material,
+        )
+    except Exception as exc:
+        logger.warning("PY-02 AI enrichment unavailable error_type=%s", type(exc).__name__)
+        return _record_llm_unavailable(
+            state,
+            "PY-02",
+            primary_document,
+            provider_error_code="LLM_ERROR",
+            message=f"Document narrative enrichment failed ({type(exc).__name__}).",
+            materially_affects_decision=material,
+        )
+
+
 def run_py01(state: PreIDRWorkflowState) -> dict[str, Any]:
     payload = state["intake_payload"]
     validation_errors = validate_intake(payload)
@@ -601,12 +805,16 @@ async def run_py02(state: PreIDRWorkflowState) -> dict[str, Any]:
             result["duplicate_of"] = state["duplicate_of"]
         statuses = dict(state.get("agent_status", {}))
         statuses["PY-02"] = "COMPLETED"
-        return {
+        llm_errors = await _enrich_py02_document(state, result)
+        output: dict[str, Any] = {
             "document_result": result,
             "document_results": [result],
             "uploaded_documents": [],
             "agent_status": statuses,
         }
+        if llm_errors is not None:
+            output["errors"] = llm_errors
+        return output
 
     uploads: list[dict[str, Any]] = [
         {
@@ -785,30 +993,25 @@ async def run_py02(state: PreIDRWorkflowState) -> dict[str, Any]:
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-02"] = "COMPLETED"
 
-    llm_service = get_shared_llm_service()
-    if llm_service.is_enabled and document_results:
-        try:
-            doc_text = ""
-            if isinstance(document_results[0].get("ocr_result"), Mapping):
-                doc_text = document_results[0]["ocr_result"].get("extracted_text", "")
-            narrative = await llm_service.analyze_document_narrative(
-                filename=state["filename"],
-                document_text=doc_text,
-                extracted_fields=document_results[0].get("extracted_fields", {}),
-            )
-            document_results[0]["narrative_analysis"] = narrative.model_dump(mode="python")
-        except Exception as exc:
-            logger.warning("Optional LLM narrative analysis skipped: %s", exc)
+    llm_errors = (
+        await _enrich_py02_document(state, document_results[0])
+        if document_results
+        else None
+    )
 
-    return {
+    output: dict[str, Any] = {
         "document_result": document_results[0],
         "document_results": document_results,
         "uploaded_documents": [],
         "agent_status": statuses,
     }
+    if llm_errors is not None:
+        output["errors"] = llm_errors
+    return output
 
 
 def run_py03(state: PreIDRWorkflowState) -> dict[str, Any]:
+    llm_errors: list[dict[str, Any]] | None = None
     try:
         result = claim_reconciliation_agent.run(
             dispute=state["dispute"],
@@ -832,8 +1035,7 @@ def run_py03(state: PreIDRWorkflowState) -> dict[str, Any]:
                 "summary": Mapping,
             },
         )
-        llm_service = get_shared_llm_service()
-        if llm_service.is_enabled and result.get("status") in (
+        if result.get("status") in (
             "DISCREPANCIES_FOUND",
             "DOCUMENT_REVIEW_REQUIRED",
         ):
@@ -843,17 +1045,46 @@ def run_py03(state: PreIDRWorkflowState) -> dict[str, Any]:
                 if isinstance(c, Mapping) and c.get("status") not in ("MATCH", "AVAILABLE")
             ]
             if discrepancies:
-                try:
-                    explanation = llm_service.explain_reconciliation_discrepancies_sync(
-                        dispute_data=state.get("dispute", {}),
-                        document_fields=state.get("document_result", {}).get(
-                            "extracted_fields", {}
-                        ),
-                        discrepancies=discrepancies,
+                llm_service, config_error = _resolve_llm_service()
+                if config_error is not None:
+                    llm_errors = _record_llm_unavailable(
+                        state,
+                        "PY-03",
+                        result,
+                        provider_error_code="LLM_CONFIGURATION_ERROR",
+                        message=config_error,
+                        materially_affects_decision=True,
                     )
-                    result["discrepancy_explanation"] = explanation.model_dump(mode="python")
-                except Exception as exc:
-                    logger.warning("Optional LLM reconciliation explanation skipped: %s", exc)
+                elif llm_service is not None and llm_service.is_enabled:
+                    try:
+                        explanation = llm_service.explain_reconciliation_discrepancies_sync(
+                            dispute_data=state.get("dispute", {}),
+                            document_fields=state.get("document_result", {}).get(
+                                "extracted_fields", {}
+                            ),
+                            discrepancies=discrepancies,
+                        )
+                        llm_errors = _apply_llm_enrichment(
+                            state,
+                            "PY-03",
+                            result,
+                            "discrepancy_explanation",
+                            explanation,
+                            materially_affects_decision=True,
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "PY-03 AI enrichment unavailable error_type=%s",
+                            type(exc).__name__,
+                        )
+                        llm_errors = _record_llm_unavailable(
+                            state,
+                            "PY-03",
+                            result,
+                            provider_error_code="LLM_ERROR",
+                            message=f"Reconciliation explanation failed ({type(exc).__name__}).",
+                            materially_affects_decision=True,
+                        )
     except Exception as exc:
         category, retryable = _failure_category(exc)
         return _failed(
@@ -866,7 +1097,10 @@ def run_py03(state: PreIDRWorkflowState) -> dict[str, Any]:
         )
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-03"] = "COMPLETED"
-    return {"reconciliation_result": result, "agent_status": statuses}
+    output: dict[str, Any] = {"reconciliation_result": result, "agent_status": statuses}
+    if llm_errors is not None:
+        output["errors"] = llm_errors
+    return output
 
 
 def run_py04(state: PreIDRWorkflowState) -> dict[str, Any]:
@@ -971,6 +1205,7 @@ def run_py06(state: PreIDRWorkflowState) -> dict[str, Any]:
 
 
 def run_py09(state: PreIDRWorkflowState) -> dict[str, Any]:
+    llm_errors: list[dict[str, Any]] | None = None
     try:
         payload = {
             "dispute": state["dispute"],
@@ -993,8 +1228,23 @@ def run_py09(state: PreIDRWorkflowState) -> dict[str, Any]:
                 "missing_evidence": (list, tuple),
             },
         )
-        llm_service = get_shared_llm_service()
-        if llm_service.is_enabled:
+        material = bool(
+            result.get("review_required")
+            or result.get("readiness_status") != "READY"
+            or result.get("findings")
+            or result.get("missing_evidence")
+        )
+        llm_service, config_error = _resolve_llm_service()
+        if config_error is not None:
+            llm_errors = _record_llm_unavailable(
+                state,
+                "PY-09",
+                result,
+                provider_error_code="LLM_CONFIGURATION_ERROR",
+                message=config_error,
+                materially_affects_decision=material,
+            )
+        elif llm_service is not None and llm_service.is_enabled:
             try:
                 interp = llm_service.interpret_narrative_evidence_sync(
                     dispute_data=state.get("dispute", {}),
@@ -1002,9 +1252,27 @@ def run_py09(state: PreIDRWorkflowState) -> dict[str, Any]:
                     missing_evidence=result.get("missing_evidence", []),
                     findings=result.get("findings", []),
                 )
-                result["narrative_interpretation"] = interp.model_dump(mode="python")
+                llm_errors = _apply_llm_enrichment(
+                    state,
+                    "PY-09",
+                    result,
+                    "narrative_interpretation",
+                    interp,
+                    materially_affects_decision=material,
+                )
             except Exception as exc:
-                logger.warning("Optional LLM evidence interpretation skipped: %s", exc)
+                logger.warning(
+                    "PY-09 AI enrichment unavailable error_type=%s",
+                    type(exc).__name__,
+                )
+                llm_errors = _record_llm_unavailable(
+                    state,
+                    "PY-09",
+                    result,
+                    provider_error_code="LLM_ERROR",
+                    message=f"Evidence interpretation failed ({type(exc).__name__}).",
+                    materially_affects_decision=material,
+                )
     except Exception as exc:
         category, retryable = _failure_category(exc)
         return _failed(
@@ -1017,13 +1285,17 @@ def run_py09(state: PreIDRWorkflowState) -> dict[str, Any]:
         )
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-09"] = "COMPLETED"
-    return {
+    output: dict[str, Any] = {
         "evidence_readiness_result": result,
         "agent_status": statuses,
     }
+    if llm_errors is not None:
+        output["errors"] = llm_errors
+    return output
 
 
 def run_py10(state: PreIDRWorkflowState) -> dict[str, Any]:
+    llm_errors: list[dict[str, Any]] | None = None
     try:
         result = communication_quality_agent.evaluate(
             {
@@ -1056,23 +1328,55 @@ def run_py10(state: PreIDRWorkflowState) -> dict[str, Any]:
                 "missing_information": (list, tuple),
             },
         )
-        llm_service = get_shared_llm_service()
-        if llm_service.is_enabled and state.get("communication_draft"):
-            try:
-                comm_imp = llm_service.improve_communication_draft_sync(
-                    draft_text=state["communication_draft"],
-                    tone_findings=result.get("tone_findings", []),
-                    grammar_findings=result.get("grammar_findings", []),
-                    evidence_references=result.get("source_references", []),
+        if state.get("communication_draft"):
+            llm_service, config_error = _resolve_llm_service()
+            if config_error is not None:
+                llm_errors = _record_llm_unavailable(
+                    state,
+                    "PY-10",
+                    result,
+                    provider_error_code="LLM_CONFIGURATION_ERROR",
+                    message=config_error,
+                    materially_affects_decision=True,
+                    review_field="human_review_required",
                 )
-                if comm_imp.tone_improvements:
-                    current_improvements = list(result.get("suggested_improvements", []))
-                    result["suggested_improvements"] = list(
-                        dict.fromkeys(current_improvements + comm_imp.tone_improvements)
+            elif llm_service is not None and llm_service.is_enabled:
+                try:
+                    comm_imp = llm_service.improve_communication_draft_sync(
+                        draft_text=state["communication_draft"],
+                        tone_findings=result.get("tone_findings", []),
+                        grammar_findings=result.get("grammar_findings", []),
+                        evidence_references=result.get("source_references", []),
+                        context_dispute=state.get("dispute"),
                     )
-                result["suggested_draft_improvement"] = comm_imp.model_dump(mode="python")
-            except Exception as exc:
-                logger.warning("Optional LLM communication improvement skipped: %s", exc)
+                    if comm_imp.ai_enrichment_available and comm_imp.tone_improvements:
+                        current_improvements = list(result.get("suggested_improvements", []))
+                        result["suggested_improvements"] = list(
+                            dict.fromkeys(current_improvements + comm_imp.tone_improvements)
+                        )
+                    llm_errors = _apply_llm_enrichment(
+                        state,
+                        "PY-10",
+                        result,
+                        "suggested_draft_improvement",
+                        comm_imp,
+                        materially_affects_decision=True,
+                        review_field="human_review_required",
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "PY-10 AI enrichment unavailable error_type=%s",
+                        type(exc).__name__,
+                    )
+                    llm_errors = _record_llm_unavailable(
+                        state,
+                        "PY-10",
+                        result,
+                        provider_error_code="LLM_ERROR",
+                        message=f"Communication draft refinement failed ({type(exc).__name__}).",
+                        materially_affects_decision=True,
+                        review_field="human_review_required",
+                    )
     except Exception as exc:
         category, retryable = _failure_category(exc)
         return _failed(
@@ -1085,13 +1389,17 @@ def run_py10(state: PreIDRWorkflowState) -> dict[str, Any]:
         )
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-10"] = "COMPLETED"
-    return {
+    output: dict[str, Any] = {
         "communication_quality_result": result,
         "agent_status": statuses,
     }
+    if llm_errors is not None:
+        output["errors"] = llm_errors
+    return output
 
 
 def run_py14(state: PreIDRWorkflowState) -> dict[str, Any]:
+    llm_errors: list[dict[str, Any]] | None = None
     try:
         result = similar_dispute_agent.analyze(
             {
@@ -1118,19 +1426,54 @@ def run_py14(state: PreIDRWorkflowState) -> dict[str, Any]:
                 "matching_attributes": (list, tuple),
             },
         )
-        llm_service = get_shared_llm_service()
-        if llm_service.is_enabled and result.get("similar_disputes"):
-            try:
-                explanation = llm_service.explain_dispute_similarity_sync(
-                    current_dispute=state.get("dispute", {}),
-                    similar_matches=result.get("similar_disputes", []),
-                    matching_attributes=result.get("matching_attributes", []),
+        if result.get("similar_disputes"):
+            llm_service, config_error = _resolve_llm_service()
+            if config_error is not None:
+                llm_errors = _record_llm_unavailable(
+                    state,
+                    "PY-14",
+                    result,
+                    provider_error_code="LLM_CONFIGURATION_ERROR",
+                    message=config_error,
+                    materially_affects_decision=True,
+                    review_field=None,
                 )
-                result["similarity_explanation"] = explanation.model_dump(mode="python")
-                if not result.get("historical_resolution_summary"):
-                    result["historical_resolution_summary"] = explanation.similarity_rationale
-            except Exception as exc:
-                logger.warning("Optional LLM similarity explanation skipped: %s", exc)
+            elif llm_service is not None and llm_service.is_enabled:
+                try:
+                    explanation = llm_service.explain_dispute_similarity_sync(
+                        current_dispute=state.get("dispute", {}),
+                        similar_matches=result.get("similar_disputes", []),
+                        matching_attributes=result.get("matching_attributes", []),
+                    )
+                    llm_errors = _apply_llm_enrichment(
+                        state,
+                        "PY-14",
+                        result,
+                        "similarity_explanation",
+                        explanation,
+                        materially_affects_decision=True,
+                        review_field=None,
+                    )
+                    if explanation.ai_enrichment_available and not result.get(
+                        "historical_resolution_summary"
+                    ):
+                        result["historical_resolution_summary"] = (
+                            explanation.similarity_rationale
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        "PY-14 AI enrichment unavailable error_type=%s",
+                        type(exc).__name__,
+                    )
+                    llm_errors = _record_llm_unavailable(
+                        state,
+                        "PY-14",
+                        result,
+                        provider_error_code="LLM_ERROR",
+                        message=f"Similarity explanation failed ({type(exc).__name__}).",
+                        materially_affects_decision=True,
+                        review_field=None,
+                    )
     except Exception as exc:
         category, retryable = _failure_category(exc)
         return _failed(
@@ -1143,10 +1486,13 @@ def run_py14(state: PreIDRWorkflowState) -> dict[str, Any]:
         )
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-14"] = "COMPLETED"
-    return {
+    output: dict[str, Any] = {
         "similar_dispute_result": result,
         "agent_status": statuses,
     }
+    if llm_errors is not None:
+        output["errors"] = llm_errors
+    return output
 
 
 def finalize(state: PreIDRWorkflowState) -> dict[str, Any]:
