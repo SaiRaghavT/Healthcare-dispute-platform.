@@ -1,0 +1,353 @@
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
+
+from .evidence_checklist import get_evidence_checklist
+from .evidence_evaluator import (
+    build_document_processing_findings,
+    evaluate_checklist,
+)
+from .evidence_matcher import (
+    RetrievedEvidenceChunk,
+    match_evidence,
+)
+from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
+    DocumentProcessingStatus,
+    EvidenceDocumentInput,
+    EvidenceReadinessRequest,
+    EvidenceReadinessResponse,
+    EvidenceReadinessStatus,
+    EvidenceRequirementStatus,
+)
+from .evidence_retrieval import EvidenceRetrievalService
+
+
+class EvidenceReadinessService:
+    """
+    Coordinates the A10 Evidence Readiness assessment.
+
+    This service does not:
+    - Extract document text.
+    - Generate embeddings.
+    - Perform Federal IDR eligibility decisions.
+    - Recalculate claim financials.
+    - Make underpayment determinations.
+
+    Document retrieval is supplied by the A09 integration layer.
+    """
+    
+    def assess_dispute(
+        self,
+        *,
+        request: EvidenceReadinessRequest,
+        organization_id: UUID,
+    ) -> EvidenceReadinessResponse:
+        """
+        Retrieve dispute evidence and perform an A10 assessment.
+
+        Organization scope is supplied by the authenticated
+        application layer, not accepted from document contents.
+        """
+
+        retrieval_service = EvidenceRetrievalService()
+
+        try:
+            documents, chunks = retrieval_service.retrieve_evidence(
+                dispute_id=request.dispute_id,
+                organization_id=organization_id,
+            )
+
+            return self.assess(
+                request=request,
+                documents=documents,
+                chunks=chunks,
+            )
+
+        finally:
+            retrieval_service.close()
+
+
+    def assess(
+        self,
+        *,
+        request: EvidenceReadinessRequest,
+        documents: list[EvidenceDocumentInput],
+        chunks: list[RetrievedEvidenceChunk],
+    ) -> EvidenceReadinessResponse:
+        """
+        Evaluate the available evidence for one dispute.
+
+        The caller must provide documents and chunks scoped to the
+        requested dispute and authorized organization.
+        """
+
+        self._validate_dispute_scope(
+            dispute_id=request.dispute_id,
+            documents=documents,
+        )
+
+        checklist = get_evidence_checklist(
+            stage=request.stage,
+            service_type=request.service_type,
+            include_optional=request.include_optional_requirements,
+        )
+
+        processing_findings = build_document_processing_findings(
+            documents
+        )
+
+        if not documents:
+            return self._insufficient_data_response(
+                request=request,
+                documents=documents,
+                processing_findings=processing_findings,
+                limitation=(
+                    "No documents associated with this dispute "
+                    "were supplied for assessment."
+                ),
+            )
+
+        processed_documents = [
+            document
+            for document in documents
+            if document.processing_status
+            == DocumentProcessingStatus.PROCESSED
+        ]
+
+        if not processed_documents:
+            return self._insufficient_data_response(
+                request=request,
+                documents=documents,
+                processing_findings=processing_findings,
+                limitation=(
+                    "No associated documents have completed "
+                    "document intelligence processing."
+                ),
+            )
+
+        matches = match_evidence(
+            requirements=checklist,
+            documents=documents,
+            chunks=chunks,
+        )
+
+        findings = evaluate_checklist(
+            requirements=checklist,
+            matches=matches,
+        )
+
+        satisfied = sum(
+            finding.status == EvidenceRequirementStatus.SATISFIED
+            for finding in findings
+        )
+
+        missing = sum(
+            finding.status == EvidenceRequirementStatus.MISSING
+            for finding in findings
+        )
+
+        incomplete = sum(
+            finding.status
+            in {
+                EvidenceRequirementStatus.INCOMPLETE,
+                EvidenceRequirementStatus.UNREADABLE,
+            }
+            for finding in findings
+        )
+
+        review_required = sum(
+            finding.status
+            == EvidenceRequirementStatus.REQUIRES_REVIEW
+            for finding in findings
+        )
+
+        readiness_status = self._calculate_readiness_status(
+            findings=findings,
+            documents=documents,
+            chunks=chunks,
+        )
+
+        limitations = [
+            (
+                "Evidence matching currently uses deterministic "
+                "keyword matching. Keyword matches are candidates "
+                "and do not independently establish completeness."
+            ),
+            (
+                "This assessment does not determine Federal IDR "
+                "eligibility or calculate claim payment amounts."
+            ),
+        ]
+
+        if not chunks:
+            limitations.append(
+                "No retrieved document text chunks were supplied. "
+                "Evidence completeness could not be established."
+            )
+
+        if processing_findings:
+            limitations.append(
+                "One or more associated documents have not completed "
+                "document intelligence processing."
+            )
+
+            limitations.append(
+                "The current document schema does not persist A09 processing "
+                "states. Documents without indexed chunks are reported as "
+                "UNKNOWN, so A10 cannot distinguish failed processing from "
+                "processing that has not run or is unavailable."
+            )
+
+        return EvidenceReadinessResponse(
+            assessment_id=uuid4(),
+            dispute_id=request.dispute_id,
+            stage=request.stage,
+            dispute_type=request.dispute_type,
+            readiness_status=readiness_status,
+            total_requirements=len(findings),
+            satisfied_requirements=satisfied,
+            missing_requirements=missing,
+            incomplete_requirements=incomplete,
+            review_required_count=review_required,
+            findings=findings,
+            document_processing_findings=processing_findings,
+            evaluated_document_ids=[
+                document.document_id for document in documents
+            ],
+            checklist_version="1.0",
+            assessed_at=datetime.now(timezone.utc),
+            limitations=limitations,
+        )
+
+    @staticmethod
+    def _validate_dispute_scope(
+        *,
+        dispute_id: UUID,
+        documents: list[EvidenceDocumentInput],
+    ) -> None:
+        """
+        Reject documents associated with a different dispute.
+
+        Unassociated documents are not accepted as evidence for
+        a dispute-level assessment.
+        """
+
+        for document in documents:
+            if document.dispute_id is None:
+                raise ValueError(
+                    f"Document {document.document_id} is not "
+                    "associated with a dispute."
+                )
+
+            if document.dispute_id != dispute_id:
+                raise ValueError(
+                    f"Document {document.document_id} belongs to "
+                    "a different dispute."
+                )
+
+    @staticmethod
+    def _calculate_readiness_status(
+        *,
+        findings,
+        documents: list[EvidenceDocumentInput],
+        chunks: list[RetrievedEvidenceChunk],
+    ) -> EvidenceReadinessStatus:
+        """
+        Determine readiness using mandatory blocking requirements.
+
+        Optional requirements do not block readiness.
+
+        READY:
+            No mandatory blocking requirements remain unresolved.
+
+        PARTIALLY_READY:
+            Some blocking requirements are satisfied, but others
+            remain unresolved.
+
+        NOT_READY:
+            Blocking requirements remain unresolved and none
+            have been satisfied.
+
+        INSUFFICIENT_DATA:
+            No usable evidence content is available for assessment.
+        """
+
+        if not chunks:
+            return EvidenceReadinessStatus.INSUFFICIENT_DATA
+
+        blocking_findings = [
+            finding
+            for finding in findings
+            if finding.blocks_readiness
+            and finding.status
+            != EvidenceRequirementStatus.NOT_APPLICABLE
+        ]
+
+        if not blocking_findings:
+            return EvidenceReadinessStatus.READY
+
+        unresolved_statuses = {
+            EvidenceRequirementStatus.MISSING,
+            EvidenceRequirementStatus.INCOMPLETE,
+            EvidenceRequirementStatus.UNREADABLE,
+            EvidenceRequirementStatus.REQUIRES_REVIEW,
+        }
+
+        unresolved = [
+            finding
+            for finding in blocking_findings
+            if finding.status in unresolved_statuses
+        ]
+
+        if not unresolved:
+            return EvidenceReadinessStatus.READY
+
+        satisfied_count = sum(
+            finding.status == EvidenceRequirementStatus.SATISFIED
+            for finding in blocking_findings
+        )
+
+        if satisfied_count > 0:
+            return EvidenceReadinessStatus.PARTIALLY_READY
+
+        return EvidenceReadinessStatus.NOT_READY
+
+    @staticmethod
+    def _insufficient_data_response(
+        *,
+        request: EvidenceReadinessRequest,
+        documents: list[EvidenceDocumentInput],
+        processing_findings,
+        limitation: str,
+    ) -> EvidenceReadinessResponse:
+        return EvidenceReadinessResponse(
+            assessment_id=uuid4(),
+            dispute_id=request.dispute_id,
+            stage=request.stage,
+            dispute_type=request.dispute_type,
+            readiness_status=EvidenceReadinessStatus.INSUFFICIENT_DATA,
+            total_requirements=0,
+            satisfied_requirements=0,
+            missing_requirements=0,
+            incomplete_requirements=0,
+            review_required_count=0,
+            findings=[],
+            document_processing_findings=processing_findings,
+            evaluated_document_ids=[
+                document.document_id for document in documents
+            ],
+            checklist_version="1.0",
+            assessed_at=datetime.now(timezone.utc),
+            limitations=[
+                limitation,
+                (
+                    "No readiness conclusion can be drawn until "
+                    "sufficient document content is available."
+                ),
+            ],
+        )
+
+
+evidence_readiness_service = EvidenceReadinessService()

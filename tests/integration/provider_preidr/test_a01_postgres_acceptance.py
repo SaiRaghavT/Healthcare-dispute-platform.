@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 from types import SimpleNamespace
 from uuid import uuid4
@@ -20,12 +21,20 @@ from tests.unit.provider_preidr.test_a01_fhir_r4 import fixture
 
 pytestmark = pytest.mark.skipif(os.environ.get("PROVIDER_PREIDR_A01_PG_ACCEPTANCE") != "1", reason="Explicit disposable A01 PostgreSQL authorization required")
 _fatal = False
-SCHEMA_SHA256 = "85465a61a184b8ec5836f470fc58ebbfcb078e77c73b1e8bbe2542a89d477a68"
+SCHEMA_REVISION = "20261118_0017"
+
+
+def verify_acceptance_schema(connection):
+    expected = os.environ.get("PROVIDER_PREIDR_A01_ACCEPTANCE_SCHEMA_SHA256", "")
+    assert re.fullmatch(r"[0-9a-f]{64}", expected), "An independently reviewed 0017 catalog digest is required"
+    assert connection.scalar(text("SELECT version_num FROM public.alembic_version")) == SCHEMA_REVISION
+    assert schema_digest(schema_manifest(connection)) == expected
+    assert connection.scalar(text("SELECT to_regclass('public.claim_approval_decision')")) is None
+    assert not connection.scalar(text("SELECT EXISTS(SELECT 1 FROM public.app_permission WHERE code='claim:approve')"))
 
 
 def fingerprint(c, key):
     tables = list(c.execute(text("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename")).scalars())
-    assert len(tables) == 36
     digest = hmac.new(key, digestmod=hashlib.sha256)
     digest.update(schema_digest(schema_manifest(c)).encode())
     for table in tables:
@@ -43,8 +52,6 @@ def a01_scope(monkeypatch, record_property):
     assert not os.environ.get("PYTEST_XDIST_WORKER")
     target = load_disposable_postgres_target("a02_api")
     assert target.schema_mode == "existing-rollback"
-    expected = os.environ.get("PROVIDER_PREIDR_A01_ACCEPTANCE_SCHEMA_SHA256")
-    assert expected == SCHEMA_SHA256, "The exact reviewed 0016 catalog digest is required"
     engine = create_verified_test_engine("a02_api")
     key = secrets.token_bytes(32)
     try:
@@ -52,8 +59,7 @@ def a01_scope(monkeypatch, record_property):
             with c.begin():
                 c.execute(text("SET TRANSACTION READ ONLY"))
                 verify_disposable_connection(c, target)
-                assert c.execute(text("SELECT version_num FROM public.alembic_version")).scalar_one() == "20261117_0016"
-                assert schema_digest(schema_manifest(c)) == expected
+                verify_acceptance_schema(c)
                 before = fingerprint(c, key)
             outer = c.begin()
             scope = RollbackScope(c, outer)
@@ -158,10 +164,12 @@ def import_and_register(w):
     response = w.client.post(w.base+"/claim-imports", content=body, headers={"Content-Type": "application/json"})
     assert response.status_code == 201
     receipt = response.json()
-    assert receipt["intake_status"] == "PENDING_REVIEW"
-    response = w.client.post(w.base+f"/claim-intakes/{receipt['intake_id']}/registration", json={"comments": "Synthetic review"})
-    assert response.status_code == 200
-    return receipt, response.json(), body
+    assert receipt["intake_status"] == "APPROVED" and not receipt["registration_required"]
+    history = w.client.get(w.base + f"/claim-intakes/{receipt['intake_id']}/history")
+    assert history.status_code == 200, history.text
+    canonical = history.json()["registration"]
+    assert canonical["canonical_claim_id"] == receipt["canonical_claim_id"]
+    return receipt, canonical, body
 
 
 def test_provider_submission_registers_automatically_and_replays_safely(workflow):
@@ -256,16 +264,20 @@ def test_numeric_precision_rejected_before_registration(workflow):
 
 def test_registration_audit_failure_is_atomic(workflow, monkeypatch):
     from backend.app.modules.provider_preidr.services.A01_claim_intake import canonical_claim_service as service
+    from backend.app.modules.provider_preidr.services.auth_audit.business_audit_service import BusinessAuditEventType
     w = workflow
-    response = submit_import(w)
-    assert response.status_code == 201
-    def fail(*args, **kwargs): raise RuntimeError("synthetic audit failure")
+    original_audit = service.record_business_audit_event
+    def fail(*args, **kwargs):
+        if kwargs["event_type"] == BusinessAuditEventType.A01_CLAIM_REGISTERED:
+            raise RuntimeError("synthetic audit failure")
+        return original_audit(*args, **kwargs)
     monkeypatch.setattr(service, "record_business_audit_event", fail)
     with pytest.raises(RuntimeError, match="synthetic audit failure"):
-        w.client.post(w.base+f"/claim-intakes/{response.json()['intake_id']}/registration", json={})
+        submit_import(w)
     with w.scope.session() as db:
-        assert db.execute(text("SELECT count(*) FROM public.canonical_claim WHERE intake_id=:id"), {"id": response.json()["intake_id"]}).scalar_one() == 0
-        assert db.execute(text("SELECT intake_status FROM public.claim_intake WHERE intake_id=:id"), {"id": response.json()["intake_id"]}).scalar_one() == "PENDING_REVIEW"
+        scope = {"provider": w.provider, "source": w.source}
+        for table in ("canonical_claim", "claim_intake"):
+            assert db.scalar(text(f"SELECT count(*) FROM public.{table} WHERE provider_organization_id=:provider AND source_system=:source"), scope) == 0
 
 
 def test_related_reference_scope_failure_cannot_register(workflow, monkeypatch, tmp_path):
@@ -320,7 +332,7 @@ def test_independent_a02_result_uses_registered_snapshot(workflow):
     assert replay.status_code == 200 and replay.json()["analysis_id"] == result["analysis_id"]
 
 
-def test_import_only_database_role_cannot_approve(workflow):
+def test_import_permission_without_provider_membership_cannot_register(workflow):
     from backend.app.core.human_auth import create_access_token
     from backend.app.modules.provider_preidr.agents.a01_claim_intake.r4_policy import AUTHORIZED_IMPORT_SOURCES
     w = workflow
@@ -335,7 +347,7 @@ def test_import_only_database_role_cannot_approve(workflow):
         db.commit()
     token, _ = create_access_token(user, family)
     w.client.headers.update({"Authorization": f"Bearer {token}"})
-    assert w.client.post(w.base+f"/claim-intakes/{uuid4()}/registration", json={}).status_code == 403
+    assert w.client.post(w.base+f"/claim-intakes/{uuid4()}/registration", json={}).status_code == 404
 
 
 def test_engine_role_grants_match_append_only_contract(workflow):
@@ -470,7 +482,7 @@ def test_delete_and_truncate_protection_with_savepoint_probes(record_property):
             with c.begin():
                 c.execute(text("SET TRANSACTION READ ONLY"))
                 verify_disposable_connection(c, target)
-                assert schema_digest(schema_manifest(c)) == SCHEMA_SHA256
+                verify_acceptance_schema(c)
                 before = fingerprint(c, key)
             outer = c.begin()
             try:

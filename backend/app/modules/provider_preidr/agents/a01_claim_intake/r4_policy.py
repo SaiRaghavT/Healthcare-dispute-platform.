@@ -29,10 +29,15 @@ CONNECTOR_POLICIES: dict[str, SelectionPolicy] = {}
 AUTHORIZED_IMPORT_SOURCES: dict[str, frozenset[str]] = {}
 
 
-def source_is_authorized(user_id, source_system):
-    from backend.app.modules.provider_preidr.services.A01_claim_intake.a01_deployment import ensure_configuration
+def source_is_authorized(user_id, source_system, provider_id=None):
+    from backend.app.modules.provider_preidr.services.A01_claim_intake.a01_deployment import (
+        configured_sources, ensure_configuration,
+    )
     ensure_configuration()
-    return source_system.strip() in AUTHORIZED_IMPORT_SOURCES.get(str(user_id), frozenset())
+    namespace = source_system.strip()
+    if namespace not in AUTHORIZED_IMPORT_SOURCES.get(str(user_id), frozenset()):
+        return False
+    return provider_id is None or configured_sources().get(namespace) == provider_id
 
 
 def parse_created(value):

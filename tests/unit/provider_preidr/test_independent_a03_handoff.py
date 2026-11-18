@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy.schema import CreateTable
 from sqlalchemy.dialects import postgresql
 
-from backend.app.modules.provider_preidr.services.A01_claim_intake import canonical_claim_service as canonical
+from backend.app.modules.provider_preidr.services.A02_claim_analysis import canonical_analysis_service as canonical
 from backend.app.modules.provider_preidr.services.A02_claim_analysis import a02_remittance_snapshot as remittance
 from backend.app.modules.provider_preidr.services.A03_underpayment_detection.independent_analysis_snapshot import get_independent_snapshot
 from backend.app.modules.provider_preidr.agents.a02_claim_analysis.analysis_persistence import canonicalize_snapshot
@@ -69,6 +69,36 @@ def test_exact_independent_handoff_preserves_snapshot_and_decimal_findings(indep
     assert snapshot.lines[0].line_details["snapshot_line_ref"] == f"{c.row.analysis_id}:1"
     assert c.row.result == original
     assert response.federal_idr_eligibility_assessed is False
+
+
+def test_a02_executes_and_replays_against_a_persisted_fixture(independent):
+    provider_id = independent.claim.provider_organization_id
+    db = MagicMock()
+    db.execute.return_value.fetchall.return_value = []
+    db.scalar.side_effect = [independent.claim, None]
+    # Provider-sourced amounts must not enter the calculation as payer evidence.
+    independent.claim.normalized_claim.update(allowed_amount="777.00", paid_amount="888.00")
+    execution = dict(canonical_claim_id=independent.claim.canonical_claim_id,
+                     provider_id=provider_id, user_id=uuid4())
+    result = canonical.analyze_registered_claim(db, **execution)
+    assert result.analysis_version == 1
+    assert result.result["financial"]["allowed_amount_effective"] == "150.00"
+    assert result.result["financial"]["paid_amount_effective"] == "120.00"
+    assert result.source_snapshot_hash == result.result["source_snapshot_hash"]
+    assert db.commit.call_count == 1
+    db.scalar.side_effect = [independent.claim, result]
+    assert canonical.analyze_registered_claim(db, **execution) is result
+
+
+def test_agent_entry_points_publish_separate_operations():
+    from backend.app.a02 import app as a02
+    from backend.app.a03 import app as a03
+
+    a02_paths = a02.openapi()["paths"]
+    a03_paths = a03.openapi()["paths"]
+    assert "post" in a02_paths["/api/v1/provider-preidr/organizations/{provider_id}/canonical-claims/{claim_id}/analysis"]
+    assert "post" in a03_paths["/api/v1/provider-preidr/canonical-analysis/{analysis_id}/underpayment"]
+    assert not (a02_paths.keys() & a03_paths.keys())
 
 
 @pytest.mark.parametrize("change", ["hash", "version_contract", "owner", "claim", "target", "lines", "canonical"])

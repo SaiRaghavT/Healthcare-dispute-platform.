@@ -24,7 +24,7 @@ from backend.app.modules.provider_preidr.models.remittance import (
 from backend.app.modules.provider_preidr.schemas.reviewer_association import (
     AssociationDecisionSubmission,
 )
-from backend.app.modules.provider_preidr.services import (
+from backend.app.modules.provider_preidr.services.remittance import (
     remittance_association_review_service as review_service,
 )
 from backend.app.modules.provider_preidr.services.remittance.remittance_identity_resolution import (

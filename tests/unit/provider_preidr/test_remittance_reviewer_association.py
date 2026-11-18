@@ -36,7 +36,7 @@ from backend.app.modules.provider_preidr.repositories.organization_membership_re
 from backend.app.modules.provider_preidr.schemas.reviewer_association import (
     AssociationDecisionSubmission,
 )
-from backend.app.modules.provider_preidr.services import (
+from backend.app.modules.provider_preidr.services.remittance import (
     remittance_association_review_service as review_service,
 )
 

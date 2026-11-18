@@ -35,7 +35,7 @@ from enum import Enum
 from typing import Any, Iterable, Optional
 from uuid import UUID
 
-from backend.app.modules.provider_preidr.agents.a02_claim_analysis.analysis_persistence import (
+from backend.app.modules.provider_preidr.schemas.snapshot_integrity import (
     canonicalize_snapshot,
 )
 

@@ -21,7 +21,7 @@ def get_independent_snapshot(db, analysis_id):
     context = source.get("claim", {})
     if result.get("source_snapshot_hash") != row.source_snapshot_hash or source.get("source_type") != "CANONICAL_CLAIM" or str(context.get("canonical_claim_id")) != str(row.canonical_claim_id) or str(context.get("provider_organization_id")) != str(claim.provider_organization_id):
         raise ValueError("Independent source binding mismatch")
-    from backend.app.modules.provider_preidr.agents.a02_claim_analysis.analysis_persistence import canonicalize_snapshot
+    from backend.app.modules.provider_preidr.schemas.snapshot_integrity import canonicalize_snapshot
     normalized, canonical, digest = canonicalize_snapshot(source)
     if normalized != source or canonical != result.get("source_snapshot_canonical") or digest != row.source_snapshot_hash:
         raise ValueError("Independent snapshot integrity mismatch")

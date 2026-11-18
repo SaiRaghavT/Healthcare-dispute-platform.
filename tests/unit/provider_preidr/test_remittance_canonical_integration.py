@@ -53,7 +53,7 @@ from backend.app.modules.provider_preidr.services.remittance.remittance_canonica
     CanonicalTenantBoundaryError,
     integrate_reviewed_remittance_to_canonical,
 )
-from backend.app.modules.provider_preidr.services import (
+from backend.app.modules.provider_preidr.services.remittance import (
     remittance_canonical_integration_service,
 )
 

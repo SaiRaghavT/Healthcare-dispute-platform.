@@ -39,7 +39,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from backend.app.modules.provider_preidr.agents.a02_claim_analysis.analysis_persistence import (
+from backend.app.modules.provider_preidr.schemas.snapshot_integrity import (
     canonicalize_snapshot,
 )
 from backend.app.modules.provider_preidr.agents.a03_underpayment_detection.a02_snapshot_repository import (

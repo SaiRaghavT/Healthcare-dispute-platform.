@@ -3,7 +3,9 @@
 import re
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request, status
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db, get_session_factory
@@ -56,6 +58,11 @@ from backend.app.modules.provider_preidr.agents.a02_claim_analysis.analysis_quer
     get_latest_claim_analysis,
     list_claim_analysis_history,
 )
+
+
+from backend.app.modules.provider_preidr.api.canonical_storage import require_storage
+from backend.app.modules.provider_preidr.models import CanonicalClaim, CanonicalClaimAnalysis
+from backend.app.modules.provider_preidr.services.A02_claim_analysis import canonical_analysis_service
 
 
 router = APIRouter(
@@ -501,3 +508,52 @@ def retrieve_canonical_analysis_history(
         limit=limit,
         offset=offset,
     )
+
+
+def _authorize_registered_provider(db, principal, provider_id, action):
+    if not organization_membership_allows_a02(
+        db, user_id=principal.user_id, provider_organization_id=provider_id, action=action,
+    ):
+        raise HTTPException(404, "Provider claim resource not found.")
+
+
+class NoSourcePayload(BaseModel):
+    """Execution accepts no client-supplied replacement financial or source data."""
+    model_config = ConfigDict(extra="forbid")
+
+
+def serialize_analysis(row):
+    return {**row.result, "analysis_id": row.analysis_id,
+            "analysis_version": row.analysis_version, "created_at": row.created_at}
+
+
+@router.post("/organizations/{provider_id}/canonical-claims/{claim_id}/analysis")
+def analyze_claim(provider_id: UUID, claim_id: UUID, request: Request,
+                  payload: NoSourcePayload | None = Body(default=None),
+                  principal: AuthPrincipal = Depends(require_permission("analysis:execute")), db: Session = Depends(get_db)):
+    _authorize_registered_provider(db, principal, provider_id, "analysis:execute")
+    require_storage(db)
+    try:
+        return serialize_analysis(canonical_analysis_service.analyze_registered_claim(
+            db, canonical_claim_id=claim_id, provider_id=provider_id, user_id=principal.user_id, request=request,
+        ))
+    except LookupError:
+        raise HTTPException(404, "Canonical claim not found.") from None
+    except canonical_analysis_service.RemittanceRequired as exc:
+        raise HTTPException(409, str(exc)) from None
+    except ValueError:
+        raise HTTPException(422, "Registered claim data is not suitable for analysis.") from None
+
+
+@router.get("/organizations/{provider_id}/canonical-claims/{claim_id}/analysis/history")
+def analysis_history(provider_id: UUID, claim_id: UUID,
+                     principal: AuthPrincipal = Depends(require_permission("analysis:view")), db: Session = Depends(get_db)):
+    _authorize_registered_provider(db, principal, provider_id, "analysis:view")
+    require_storage(db)
+    owner = db.scalar(select(CanonicalClaim).where(CanonicalClaim.canonical_claim_id == claim_id,
+                                                   CanonicalClaim.provider_organization_id == provider_id))
+    if owner is None:
+        raise HTTPException(404, "Canonical claim not found.")
+    rows = db.scalars(select(CanonicalClaimAnalysis).where(CanonicalClaimAnalysis.canonical_claim_id == claim_id)
+                      .order_by(CanonicalClaimAnalysis.analysis_version.desc()).limit(100)).all()
+    return {"canonical_claim_id": claim_id, "items": [serialize_analysis(row) for row in rows]}

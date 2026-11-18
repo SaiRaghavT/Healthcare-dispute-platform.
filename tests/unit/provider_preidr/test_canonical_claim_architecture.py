@@ -1,6 +1,8 @@
 """No database/network writes: verify the dispute-independent architecture."""
 from contextlib import nullcontext
 from copy import deepcopy
+import hashlib
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -64,6 +66,64 @@ def test_provider_submission_registers_in_one_commit_without_approval_or_dispute
     audits = [row for row in c.added if hasattr(row, "event_type")]
     assert [row.event_type for row in audits] == ["A01_CLAIM_IMPORTED", "A01_CLAIM_REGISTERED"]
     assert audits[-1].details["automatic_registration"] is True
+
+
+def test_standalone_submission_and_import_share_exact_replay_and_registration(tmp_path, monkeypatch):
+    from uuid import UUID
+    from backend.app.a01 import app as a01
+    from backend.app.modules.provider_preidr.agents.a01_claim_intake import r4_policy
+    from backend.app.modules.provider_preidr.services.A01_claim_intake import a01_deployment
+    from tests.unit.provider_preidr.test_a01_fhir_r4 import fixture
+    from tests.unit.provider_preidr.test_a01_release_fixes import deployment_document
+
+    config, user_id = deployment_document()
+    connector = config["connectors"][0]
+    provider_id = UUID(connector["provider_organization_id"])
+    source = connector["source_system"]
+    path = tmp_path / "trusted-sources.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setenv("PROVIDER_PREIDR_A01_CONFIG", str(path))
+    for key in ("_directories", "_loaded_path"):
+        monkeypatch.setattr(a01_deployment, key, {} if key == "_directories" else None)
+    for key in ("CONNECTOR_POLICIES", "AUTHORIZED_IMPORT_SOURCES"):
+        isolated = {}
+        monkeypatch.setattr(a01_deployment, key, isolated)
+        monkeypatch.setattr(r4_policy, key, isolated)
+    db = MagicMock()
+    db.begin_nested.side_effect = nullcontext
+    records = {}
+    def capture(row):
+        if isinstance(row, ClaimIntake):
+            row.intake_id = uuid4()
+            records["intake"] = row
+        if isinstance(row, CanonicalClaim):
+            records["canonical"] = row
+    db.add.side_effect = capture
+    db.scalars.return_value.all.side_effect = lambda: [records["intake"]] if "intake" in records else []
+    db.scalar.side_effect = lambda statement: records["canonical"].canonical_claim_id
+    monkeypatch.setitem(a01.dependency_overrides, get_db, lambda: db)
+    monkeypatch.setitem(a01.dependency_overrides, get_current_principal,
+                        lambda: SimpleNamespace(user_id=user_id, permissions={"claim:import"}))
+    monkeypatch.setattr(api, "organization_membership_allows_claim_approval", lambda *args, **kwargs: True)
+    monkeypatch.setattr(api, "require_storage", lambda db: None)
+    body = ("\n" + r4_policy.lossless_json({"source_system": source, "claim": fixture()}) + "\n").encode()
+    prefix = f"/api/v1/provider-preidr/organizations/{provider_id}"
+    with TestClient(a01) as client:
+        first = client.post(prefix + "/claim-imports", content=body, headers={"Content-Type": "application/json"})
+        replay = client.post(prefix + "/claim-submissions", params={"source_system": source}, content=body)
+        denied = client.post(f"/api/v1/provider-preidr/organizations/{uuid4()}/claim-submissions",
+                             params={"source_system": source}, content=body)
+        routes = a01.openapi()["paths"]
+    assert first.status_code == 201, first.text
+    assert replay.status_code == 201 and replay.json() == first.json()
+    assert first.json()["intake_status"] == "APPROVED"
+    assert first.json()["registration_required"] is False
+    assert denied.status_code == 403
+    assert db.commit.call_count == 1
+    proof = records["intake"].validation_result["_a01_source"]
+    assert proof["original_request"].encode() == body
+    assert proof["original_request_sha256"] == hashlib.sha256(body).hexdigest()
+    assert all(not route.endswith(("/analysis", "/underpayment", "/dispute-link", "/remittance-associations")) for route in routes)
 
 
 def test_import_and_register_without_dispute_awaits_accepted_remittance(context):
