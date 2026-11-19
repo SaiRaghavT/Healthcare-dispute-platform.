@@ -44,28 +44,33 @@ class DeadlineIntelligenceAgent:
         """
         as_of = request.as_of_date or date.today()
 
-        # 1. Deterministic statutory milestone calculation
-        milestones, observed_holidays = self.deadline_engine.compute_federal_milestones(
+        # 1. Deterministic statutory milestone and cooling-off calculation
+        milestones, cooling_assessment, observed_holidays = self.deadline_engine.compute_federal_milestones(
             remittance_date=request.remittance_date,
             as_of_date=as_of,
-            open_neg_start=request.open_negotiation_start_date,
+            open_neg_notice_date=request.open_negotiation_notice_date,
             open_neg_end=request.open_negotiation_end_date,
             idr_init_date=request.idr_initiation_date,
             idr_entity_select_date=request.idr_entity_selection_date,
+            prior_dispute=request.prior_dispute,
+            rule_version=request.regulatory_rule_version,
         )
 
         # 2. Determine current dispute stage and next active deadline
-        # Find the earliest milestone that is not expired, or the current active one
         next_milestone = None
-        current_stage = DeadlineStage.OPEN_NEGOTIATION
+        current_stage = DeadlineStage.OPEN_NEGOTIATION_INITIATION
 
-        # If user explicitly provided downstream timestamps, advance the current stage
-        if request.idr_entity_selection_date:
+        # If cooling-off prohibition is active, it strictly overrides the stage
+        if cooling_assessment.is_prohibited:
+            current_stage = DeadlineStage.COOLING_OFF_PROHIBITION
+        elif request.idr_entity_selection_date:
             current_stage = DeadlineStage.OFFER_SUBMISSION
         elif request.idr_initiation_date:
             current_stage = DeadlineStage.ENTITY_SELECTION
         elif request.open_negotiation_end_date:
             current_stage = DeadlineStage.IDR_INITIATION
+        elif request.open_negotiation_notice_date:
+            current_stage = DeadlineStage.OPEN_NEGOTIATION_PERIOD
         else:
             # Stage based on first unexpired milestone
             for m in milestones:
@@ -73,7 +78,7 @@ class DeadlineIntelligenceAgent:
                     current_stage = m.stage
                     break
             else:
-                current_stage = DeadlineStage.COOLING_OFF_PERIOD
+                current_stage = milestones[-1].stage
 
         # Match next active milestone for current stage
         for m in milestones:
@@ -103,6 +108,9 @@ class DeadlineIntelligenceAgent:
                 business_days_remaining=business_days_remaining,
                 overall_urgency=overall_urgency.value,
                 statutory_regime=request.statutory_regime,
+                dispute_type=request.dispute_type.value,
+                cooling_off_explanation=cooling_assessment.explanation,
+                is_cooling_off_prohibited=cooling_assessment.is_prohibited,
             )
         else:
             narrative, actions, is_llm = self.llm_advisor._generate_deterministic_narrative(
@@ -112,6 +120,9 @@ class DeadlineIntelligenceAgent:
                 business_days_remaining=business_days_remaining,
                 overall_urgency=overall_urgency.value,
                 statutory_regime=request.statutory_regime,
+                dispute_type=request.dispute_type.value,
+                cooling_off_explanation=cooling_assessment.explanation,
+                is_cooling_off_prohibited=cooling_assessment.is_prohibited,
             )
 
         return A06DeadlineOutput(
@@ -121,8 +132,11 @@ class DeadlineIntelligenceAgent:
             trigger_date=request.remittance_date,
             statutory_regime=request.statutory_regime,
             state_of_service=request.state_of_service,
+            dispute_type=request.dispute_type,
+            regulatory_rule_version=request.regulatory_rule_version,
             current_dispute_stage=current_stage,
             milestones=milestones,
+            cooling_off_assessment=cooling_assessment,
             next_deadline_name=next_deadline_name,
             next_deadline_date=next_deadline_date,
             business_days_to_next_deadline=business_days_remaining,

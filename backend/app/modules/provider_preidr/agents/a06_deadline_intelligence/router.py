@@ -14,6 +14,9 @@ from backend.app.modules.provider_preidr.agents.a06_deadline_intelligence.agent 
 from backend.app.modules.provider_preidr.agents.a06_deadline_intelligence.schemas import (
     A06DeadlineOutput,
     A06DeadlineRequest,
+    DisputeType,
+    PriorDisputeReference,
+    RegulatoryRuleVersion,
 )
 
 router = APIRouter(
@@ -57,17 +60,32 @@ def get_claim_deadlines(
     claim_id: UUID,
     organization_id: UUID = Query(..., description="Provider Organization ID"),
     remittance_date: Optional[date] = Query(None, description="Payer initial payment or denial notice date (defaults to today if omitted)"),
+    dispute_type: DisputeType = Query(DisputeType.SINGLE, description="SINGLE or BATCHED"),
+    regulatory_rule_version: RegulatoryRuleVersion = Query(RegulatoryRuleVersion.NSA_2026_OPERATIONS, description="Applicable statutory rule version"),
     statutory_regime: str = Query("FEDERAL_NSA", description="FEDERAL_NSA or SPECIFIED_STATE_LAW"),
     state_of_service: Optional[str] = Query(None, description="Two-letter state code"),
+    prior_determination_date: Optional[date] = Query(None, description="Prior IDR determination date for cooling-off assessment"),
 ) -> A06DeadlineOutput:
     """Evaluate dispute deadlines for a specific claim."""
     trigger = remittance_date or date.today()
+    prior_ref = None
+    if prior_determination_date:
+        prior_ref = PriorDisputeReference(
+            prior_determination_date=prior_determination_date,
+            prior_dispute_type=dispute_type,
+            same_payer_party=True,
+            overlapping_service_code=True,
+        )
+
     req = A06DeadlineRequest(
         claim_id=claim_id,
         organization_id=organization_id,
         remittance_date=trigger,
+        dispute_type=dispute_type,
+        regulatory_rule_version=regulatory_rule_version,
         statutory_regime=statutory_regime,
         state_of_service=state_of_service,
+        prior_dispute=prior_ref,
     )
     agent = DeadlineIntelligenceAgent()
     return agent.evaluate(req)

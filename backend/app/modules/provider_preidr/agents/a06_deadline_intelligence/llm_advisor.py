@@ -176,6 +176,9 @@ class DeadlineLLMAdvisorService:
         business_days_remaining: int,
         overall_urgency: str,
         statutory_regime: str,
+        dispute_type: str = "SINGLE",
+        cooling_off_explanation: Optional[str] = None,
+        is_cooling_off_prohibited: bool = False,
     ) -> Tuple[str, List[str], bool]:
         """
         Generate procedural risk narrative and prioritized actions.
@@ -187,11 +190,14 @@ class DeadlineLLMAdvisorService:
                 payload = {
                     "claim_id": claim_id,
                     "statutory_regime": statutory_regime,
+                    "dispute_type": dispute_type,
                     "current_stage": current_stage,
                     "next_deadline_name": next_deadline_name,
                     "next_deadline_date": next_deadline_date.isoformat(),
                     "business_days_remaining": business_days_remaining,
                     "overall_urgency": overall_urgency,
+                    "is_cooling_off_prohibited": is_cooling_off_prohibited,
+                    "cooling_off_explanation": cooling_off_explanation,
                 }
                 raw_response = self._call_llm(json.dumps(payload, indent=2))
                 clean_json = raw_response.strip()
@@ -233,6 +239,9 @@ class DeadlineLLMAdvisorService:
             business_days_remaining=business_days_remaining,
             overall_urgency=overall_urgency,
             statutory_regime=statutory_regime,
+            dispute_type=dispute_type,
+            cooling_off_explanation=cooling_off_explanation,
+            is_cooling_off_prohibited=is_cooling_off_prohibited,
         )
 
     def _generate_deterministic_narrative(
@@ -244,8 +253,24 @@ class DeadlineLLMAdvisorService:
         business_days_remaining: int,
         overall_urgency: str,
         statutory_regime: str,
+        dispute_type: str = "SINGLE",
+        cooling_off_explanation: Optional[str] = None,
+        is_cooling_off_prohibited: bool = False,
     ) -> Tuple[str, List[str], bool]:
         """Craft authoritative deterministic procedural narrative based on statutory rules."""
+        if is_cooling_off_prohibited:
+            narrative = (
+                f"STATUTORY COOLING-OFF LOCKOUT: Under 45 CFR § 149.510(c)(4)(vi), a subsequent IDR dispute "
+                f"for this payer and service cannot be initiated until {next_deadline_date.isoformat()}. "
+                f"{cooling_off_explanation or ''}"
+            ).strip()
+            actions = [
+                f"Hold Federal IDR portal submission until statutory lockout expires on {next_deadline_date.isoformat()}.",
+                "Monitor cooling-off expiration calendar to prepare subsequent filing window submission.",
+                "Review item/service code specificity to confirm whether non-overlapping claims can proceed.",
+            ]
+            return narrative, actions, False
+
         if overall_urgency == "EXPIRED":
             narrative = (
                 f"Statutory dispute filing window for {next_deadline_name} expired on {next_deadline_date.isoformat()} "
