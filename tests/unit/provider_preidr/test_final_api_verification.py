@@ -59,15 +59,19 @@ def authorized_principal(provider_org_id):
 
 
 def test_api_inventory_completeness():
-    """Verify that all expected 76 routes (including document & evidence routes) are registered and discoverable."""
+    """Verify that all expected routes (including document, evidence & workflow routes) are registered and discoverable."""
     paths = app.openapi().get("paths", {})
     total_operations = sum(len(methods) for methods in paths.values())
-    assert total_operations == 76, f"Expected 76 API operations, found {total_operations}"
+    assert total_operations == 87, f"Expected 87 API operations, found {total_operations}"
     assert "/health" in paths
     assert "/api/v1/auth/csrf" in paths
     assert "/api/v1/auth/login" in paths
     assert "/api/v1/auth/me" in paths
     assert "/api/v1/provider-preidr/claims/intake" in paths
+    assert "/api/v1/provider-preidr/carc-rarc/health" in paths
+    assert "/api/v1/provider-preidr/carc-rarc/interpret" in paths
+    assert "/api/v1/provider-preidr/federal-idr/health" in paths
+    assert "/api/v1/provider-preidr/federal-idr/evaluate" in paths
     assert "/api/v1/provider-preidr/organizations/{provider_id}/claim-imports" in paths
     assert "/api/v1/provider-preidr/organizations/{provider_id}/canonical-claims/{claim_id}/analysis" in paths
     assert "/api/v1/provider-preidr/canonical-analysis/{analysis_id}/underpayment" in paths
@@ -183,24 +187,20 @@ def test_input_validation_missing_required_fields(api_client, provider_org_id, a
 
 
 def test_a04_to_a15_status_is_not_implemented():
-    """Verify that A04–A15 agents have no registered API routes and are identified as NOT IMPLEMENTED."""
+    """Verify that incomplete agents (A06–A07, A11–A15) have no registered API routes and are identified as NOT IMPLEMENTED."""
     paths = app.openapi().get("paths", {})
     
-    # Assert no routes exist for A04 through A15
+    # Assert no routes exist for incomplete agents
     for path in paths:
         path_lower = path.lower()
-        for agent_prefix in ["carc", "rarc", "federal-idr", "deadline", "batching", "a04", "a05", "a06", "a07", "a08", "a09", "a10"]:
+        for agent_prefix in ["deadline", "batching", "a06", "a07", "a11", "a12", "a13", "a14", "a15"]:
             assert agent_prefix not in path_lower, f"Unexpected route {path} found for incomplete agent {agent_prefix}"
 
-    # Verify placeholder packages
+    # Verify placeholder packages for yet-to-be-implemented agents
     from backend.app.modules.provider_preidr.agents import (
-        a04_carc_rarc_intelligence,
-        a05_federal_idr_eligibility,
         a06_deadline_intelligence,
         a07_batching_intelligence,
     )
-    assert "placeholder" in (a04_carc_rarc_intelligence.__doc__ or "").lower()
-    assert "placeholder" in (a05_federal_idr_eligibility.__doc__ or "").lower()
     assert "placeholder" in (a06_deadline_intelligence.__doc__ or "").lower()
     assert "placeholder" in (a07_batching_intelligence.__doc__ or "").lower()
 

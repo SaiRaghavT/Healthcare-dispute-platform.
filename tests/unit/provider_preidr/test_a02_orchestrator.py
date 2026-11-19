@@ -346,19 +346,23 @@ def isolated_savepoint_session(isolated_p4_engine: Engine) -> Generator[Session,
 def isolated_p4_engine() -> Generator[Engine, None, None]:
     """Use a pre-provisioned disposable DB approved by the fail-closed guard."""
     from pathlib import Path
+    from tests.support.postgres_isolation import test_schema_mode
 
-    iso_engine = create_verified_test_engine("a02_orchestrator")
+    mode = test_schema_mode()
+    suite = "a02_api" if mode == "existing-rollback" else "a02_orchestrator"
+    iso_engine = create_verified_test_engine(suite)
     try:
-        with iso_engine.begin() as conn:
-            _bootstrap_isolated_a01_tables(conn)
-            bootstrap_legacy_app_user(conn)
+        if mode != "existing-rollback":
+            with iso_engine.begin() as conn:
+                _bootstrap_isolated_a01_tables(conn)
+                bootstrap_legacy_app_user(conn)
 
-        cfg_path = Path(__file__).resolve().parents[3] / "alembic.ini"
-        with iso_engine.connect() as conn:
-            cfg = AlembicConfig(str(cfg_path))
-            cfg.attributes["connection"] = conn
-            alembic_command.upgrade(cfg, "head")
-            conn.commit()
+            cfg_path = Path(__file__).resolve().parents[3] / "alembic.ini"
+            with iso_engine.connect() as conn:
+                cfg = AlembicConfig(str(cfg_path))
+                cfg.attributes["connection"] = conn
+                alembic_command.upgrade(cfg, "head")
+                conn.commit()
 
         yield iso_engine
     finally:
@@ -803,7 +807,7 @@ def test_isolated_concurrent_orchestrator_executions_produce_clean_versions(
                 barrier.wait(timeout=10)
                 res = run_a02_analysis_pipeline(
                     wdb, dispute_claim_id=dcid, lock_timeout_ms=5000,
-                    idempotency_key=f"concurrent-identical-a02-request-{repeat}",
+                    extra_details={"idempotency_key": f"concurrent-identical-a02-request-{repeat}"},
                 )
                 with lock:
                     results.append(res)
@@ -850,7 +854,7 @@ def test_isolated_concurrent_orchestrator_executions_produce_clean_versions(
         explicit_new_run = run_a02_analysis_pipeline(
             db,
             dispute_claim_id=dcid,
-            idempotency_key=f"intentional-new-a02-run-{repeat}",
+            extra_details={"idempotency_key": f"intentional-new-a02-run-{repeat}"},
         )
         assert explicit_new_run.analysis_version == 2
         assert explicit_new_run.analysis_id != results[0].analysis_id

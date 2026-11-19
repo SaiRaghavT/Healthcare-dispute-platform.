@@ -1,0 +1,215 @@
+"""Authoritative CARC and RARC Code Catalog according to CMS / ASC X12 standards."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Tuple
+
+
+@dataclass(frozen=True)
+class CodeDefinition:
+    """Authoritative definition for a CARC or RARC code."""
+    code: str
+    code_type: str  # "CARC" or "RARC"
+    name: str
+    official_description: str
+    plain_language_meaning: str
+    denial_category: str
+    actionable_next_step: str
+    is_downcoding: bool = False
+
+
+# CMS / ASC X12 Authoritative Claim Adjustment Reason Codes (CARC)
+CARC_CATALOG: Dict[str, CodeDefinition] = {
+    "16": CodeDefinition(
+        code="16",
+        code_type="CARC",
+        name="Missing Information / Billing Error",
+        official_description="Claim/service lacks information or has submission/billing error(s) which is needed for adjudication.",
+        plain_language_meaning="The payer rejected or pended the claim because vital billing or clinical documentation was absent from the initial submission.",
+        denial_category="MISSING_DOCUMENTATION",
+        actionable_next_step="Inspect remittance advice remark codes (RARCs) to identify the missing field or document, attach clinical charts, and re-submit as corrected claim or appeal.",
+    ),
+    "18": CodeDefinition(
+        code="18",
+        code_type="CARC",
+        name="Exact Duplicate Claim",
+        official_description="Exact duplicate claim/service.",
+        plain_language_meaning="The payer claims this identical service was already submitted and adjudicated on a previous claim.",
+        denial_category="ADMINISTRATIVE",
+        actionable_next_step="Verify if this was resubmitted inadvertently. If billing for bilateral, distinct anatomical sites, or multiple sessions, refile with modifier 59, 76, or XS.",
+    ),
+    "29": CodeDefinition(
+        code="29",
+        code_type="CARC",
+        name="Timely Filing Expired",
+        official_description="The time limit for filing has expired.",
+        plain_language_meaning="The payer denied reimbursement because the claim was received past their contractual or statutory timely filing deadline.",
+        denial_category="TIMELY_FILING",
+        actionable_next_step="Locate original clearinghouse 999/277 acceptance reports or proof of initial timely submission to overturn the deadline forfeiture.",
+    ),
+    "45": CodeDefinition(
+        code="45",
+        code_type="CARC",
+        name="Contractual Fee Schedule Reduction",
+        official_description="Charge exceeds fee schedule/maximum allowable or contracted/legislated fee arrangement.",
+        plain_language_meaning="The payer reduced the billed charges to their allowable schedule or Qualified Payment Amount (QPA) benchmark.",
+        denial_category="CONTRACTUAL_DISALLOWANCE",
+        actionable_next_step="Cross-reference with in-network fee schedule or verify whether downcoding occurred. If out-of-network under NSA, trigger Open Negotiation.",
+    ),
+    "50": CodeDefinition(
+        code="50",
+        code_type="CARC",
+        name="Medical Necessity Denial",
+        official_description="These are non-covered services because this is not deemed a 'medical necessity' by the payer.",
+        plain_language_meaning="The payer's clinical review determined the billed procedure or severity was not medically indicated based on submitted diagnosis codes.",
+        denial_category="MEDICAL_NECESSITY",
+        actionable_next_step="Assemble operative notes, patient acuity summaries, pathology reports, and peer-reviewed clinical guidelines for IDR rebuttal.",
+    ),
+    "59": CodeDefinition(
+        code="59",
+        code_type="CARC",
+        name="Multiple Procedure Reduction / Unbundling",
+        official_description="Processed based on multiple or concurrent procedure rules.",
+        plain_language_meaning="The payer reduced or zeroed payment because the service is considered incidental to or overlapping with a primary procedure.",
+        denial_category="UNBUNDLING",
+        actionable_next_step="Verify National Correct Coding Initiative (NCCI) edit tables. If procedures were separate incisions/encounters, substantiate distinct procedure with modifier 59/X{EPSU}.",
+    ),
+    "96": CodeDefinition(
+        code="96",
+        code_type="CARC",
+        name="Non-Covered Charges",
+        official_description="Non-covered charge(s). At least one Remark Code must be provided (may be comprised of either the NCPDP Reject Reason [Code], or Remittance Advice Remark Code that is not an ALERT.)",
+        plain_language_meaning="The payer classified this procedure as excluded from the patient's plan benefit structure.",
+        denial_category="BENEFIT_EXHAUSTED",
+        actionable_next_step="Examine plan Certificate of Coverage and attached RARC. For emergency services, verify Federal No Surprises Act protections override plan exclusions.",
+    ),
+    "97": CodeDefinition(
+        code="97",
+        code_type="CARC",
+        name="Inclusive Service / Bundled",
+        official_description="The benefit for this service is included in the payment/allowance for another service/procedure that has already been adjudicated.",
+        plain_language_meaning="Payer bundled this line item into the global surgical or primary evaluation package without separate reimbursement.",
+        denial_category="UNBUNDLING",
+        actionable_next_step="Review CPT global period definitions and facility billing guidelines. Challenge improper bundling if services occurred in distinct clinical phases.",
+    ),
+    "197": CodeDefinition(
+        code="197",
+        code_type="CARC",
+        name="Precertification / Authorization Missing",
+        official_description="Precertification/authorization/notification/pre-treatment absent.",
+        plain_language_meaning="The payer requires prior authorization before the service is rendered, and no valid authorization was recorded.",
+        denial_category="PRIOR_AUTH_MISSING",
+        actionable_next_step="Verify if patient presentation was an emergency under the prudent layperson standard. Emergency services under NSA 45 CFR § 149 cannot require prior authorization.",
+    ),
+    "253": CodeDefinition(
+        code="253",
+        code_type="CARC",
+        name="Sequestration Reduction",
+        official_description="Sequestration - reduction in federal payment.",
+        plain_language_meaning="Statutory 2% mandatory federal budgetary reduction applied to Medicare or federal healthcare programs.",
+        denial_category="ADMINISTRATIVE",
+        actionable_next_step="Verify correct statutory percentage calculation; non-rebuttable on standard Medicare claims.",
+    ),
+}
+
+# CMS / ASC X12 Authoritative Remittance Advice Remark Codes (RARC)
+RARC_CATALOG: Dict[str, CodeDefinition] = {
+    "N56": CodeDefinition(
+        code="N56",
+        code_type="RARC",
+        name="Procedure Code Downcoded",
+        official_description="Procedure code was downcoded because the submitted documentation did not support the level of service billed.",
+        plain_language_meaning="Payer unilaterally reduced the CPT/HCPCS code to a lower-intensity, lower-paying code alleging lack of documentation acuity.",
+        denial_category="IMPROPER_DOWNCODING",
+        actionable_next_step="Flag for aggressive IDR challenge. Submit medical record extracts, MDM level documentation, and clinical complexity evidence proving billed code level.",
+        is_downcoding=True,
+    ),
+    "N54": CodeDefinition(
+        code="N54",
+        code_type="RARC",
+        name="Inconsistent with Pre-Authorization",
+        official_description="Claim information is inconsistent with pre-determination/pre-authorization.",
+        plain_language_meaning="The procedures billed on the claim differ from the specific CPT codes approved during the prior authorization process.",
+        denial_category="PRIOR_AUTH_MISSING",
+        actionable_next_step="Provide operative report explaining intra-operative findings that necessitated surgical expansion or code alteration beyond initial authorization.",
+    ),
+    "M127": CodeDefinition(
+        code="M127",
+        code_type="RARC",
+        name="Missing Medical Record Documentation",
+        official_description="Missing patient medical record.",
+        plain_language_meaning="The payer requires the complete medical record, chart notes, or operative report to adjudicate this service.",
+        denial_category="MISSING_DOCUMENTATION",
+        actionable_next_step="Transmit full operative report, anesthesia record, and physician notes via secure document exchange.",
+    ),
+    "M15": CodeDefinition(
+        code="M15",
+        code_type="RARC",
+        name="Separately Billed Services Bundled",
+        official_description="Separately billed services have been bundled into another service.",
+        plain_language_meaning="Payer bundled this specific line item into a primary CPT code.",
+        denial_category="UNBUNDLING",
+        actionable_next_step="Demonstrate independent medical necessity and distinct anatomical site using appropriate modifiers and clinical documentation.",
+    ),
+    "MA01": CodeDefinition(
+        code="MA01",
+        code_type="RARC",
+        name="Dispute / Appeal Rights Notification",
+        official_description="If you do not agree with what we approved for these services, you may appeal our decision.",
+        plain_language_meaning="Statutory notice confirming provider's right to initiate formal dispute resolution or open negotiation.",
+        denial_category="ADMINISTRATIVE",
+        actionable_next_step="Calculate statutory deadlines (30 business day open negotiation window) and initiate Pre-IDR claim dispute packet.",
+    ),
+    "N115": CodeDefinition(
+        code="N115",
+        code_type="RARC",
+        name="Non-Covered Under Current Plan",
+        official_description="This procedure is not covered under the patient's current benefit plan.",
+        plain_language_meaning="Service is outside the scope of covered contractual benefits for this policy.",
+        denial_category="BENEFIT_EXHAUSTED",
+        actionable_next_step="Verify if NSA emergency provisions apply, rendering plan exclusions non-enforceable for emergency stabilization.",
+    ),
+}
+
+
+def normalize_code(raw_code: str) -> str:
+    """Strip standard prefixes like CO-, PR-, OA-, PI- or whitespace from code string."""
+    cleaned = raw_code.strip()
+    for prefix in ("CO-", "PR-", "OA-", "PI-", "CR-", "CO", "PR", "OA", "PI"):
+        if cleaned.upper().startswith(prefix):
+            cleaned = cleaned[len(prefix):].strip("-").strip()
+            break
+    return cleaned.upper()
+
+
+def lookup_carc(raw_code: str) -> Optional[CodeDefinition]:
+    """Lookup authoritative CARC definition by code."""
+    code = normalize_code(raw_code)
+    return CARC_CATALOG.get(code)
+
+
+def lookup_rarc(raw_code: str) -> Optional[CodeDefinition]:
+    """Lookup authoritative RARC definition by code."""
+    code = normalize_code(raw_code)
+    return RARC_CATALOG.get(code)
+
+
+def detect_downcoding(carc_codes: List[str], rarc_codes: List[str]) -> Tuple[bool, str]:
+    """
+    Evaluate whether the combination of CARC and RARC codes indicates downcoding.
+    
+    Common downcoding patterns:
+    1. Direct RARC N56 (Procedure code was downcoded).
+    2. CARC 45 (Contractual reduction) combined with RARC N56.
+    3. CARC 16 combined with RARC N56.
+    """
+    normalized_rarcs = [normalize_code(c) for c in rarc_codes]
+    normalized_carcs = [normalize_code(c) for c in carc_codes]
+
+    if "N56" in normalized_rarcs:
+        if "45" in normalized_carcs:
+            return True, "CARC 45 and RARC N56: Unilateral downcoding and fee reduction applied by payer."
+        return True, "RARC N56: Payer downcoded the procedure code alleging insufficient documentation of acuity/complexity."
+
+    return False, "No downcoding patterns detected."

@@ -22,6 +22,15 @@ from backend.app.modules.provider_preidr.agents.document_intelligence.router imp
 from backend.app.modules.provider_preidr.agents.evidence_readiness.router import (
     router as evidence_readiness_router,
 )
+from backend.app.modules.provider_preidr.agents.a04_carc_rarc_intelligence.router import (
+    router as carc_rarc_router,
+)
+from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.router import (
+    router as federal_idr_router,
+)
+from backend.app.modules.provider_preidr.api.workflow import (
+    router as workflow_router,
+)
 from backend.app.modules.provider_preidr.agents.contract_pricing.router import (
     router as contract_pricing_router,
 )
@@ -55,6 +64,18 @@ app.include_router(
     prefix="/api/v1/provider-preidr",
 )
 app.include_router(
+    carc_rarc_router,
+    prefix="/api/v1/provider-preidr",
+)
+app.include_router(
+    federal_idr_router,
+    prefix="/api/v1/provider-preidr",
+)
+app.include_router(
+    workflow_router,
+    prefix="/api/v1/provider-preidr",
+)
+app.include_router(
     contract_pricing_router,
     prefix="/api/v1/provider-preidr",
 )
@@ -63,3 +84,4 @@ app.include_router(
 @app.get("/health", tags=["System"], summary="Health check")
 def health_check():
     return {"status": "healthy", "service": "provider-preidr-engine"}
+

@@ -1,17 +1,19 @@
+"""FastAPI router for Agent A10: Evidence Readiness."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from uuid import UUID
 
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from backend.app.modules.provider_preidr.agents.evidence_readiness.agent import (
+    EvidenceReadinessAgent,
+)
 from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
     EvidenceReadinessRequest,
     EvidenceReadinessResponse,
+    EvidenceStage,
 )
-
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_service import (
-    EvidenceReadinessService,
-)
-
 from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_retrieval import (
     EvidenceRetrievalError,
 )
@@ -20,7 +22,6 @@ from backend.app.modules.provider_preidr.services.provider_context import (
     get_provider_context,
     require_active_dispute_party,
 )
-
 
 router = APIRouter(
     prefix="/evidence-readiness",
@@ -36,43 +37,67 @@ def evidence_readiness_health():
     }
 
 
-@router.post(
-    "/assess",
-    response_model=EvidenceReadinessResponse,
-)
+@router.post("/assess", response_model=EvidenceReadinessResponse)
 def assess_evidence_readiness(
     request: EvidenceReadinessRequest,
     provider: ProviderContext = Depends(get_provider_context),
 ):
+    """Assess dispute evidence for an authenticated active dispute party."""
     require_active_dispute_party(
         dispute_id=request.dispute_id,
         organization_id=provider.organization_id,
     )
-
-    service = EvidenceReadinessService()
-
+    agent = EvidenceReadinessAgent()
     try:
-        result = service.assess_dispute(
+        return agent.assess_dispute(
             request=request,
             organization_id=provider.organization_id,
         )
-
-        return result
-
     except EvidenceRetrievalError:
         raise HTTPException(
             status_code=500,
             detail="Unable to retrieve evidence for assessment.",
         )
-
     except ValueError as error:
-        raise HTTPException(
-            status_code=400,
-            detail=str(error),
-        )
-
-    except Exception:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
         raise HTTPException(
             status_code=500,
-            detail="Evidence readiness assessment failed.",
+            detail=f"Evidence readiness evaluation failed: {error}",
         )
+
+
+@router.post(
+    "/assess/claim/{claim_id}",
+    response_model=EvidenceReadinessResponse,
+)
+def assess_claim_evidence_readiness(
+    claim_id: str,
+    provider: ProviderContext = Depends(get_provider_context),
+    stage: EvidenceStage = Query(EvidenceStage.INITIATION),
+    service_type: str | None = Query(None),
+    include_optional: bool = Query(True),
+):
+    """Assess evidence for a canonical claim within the authenticated org scope."""
+    try:
+        clean_claim_id = UUID(claim_id.strip())
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid claim ID format.")
+
+    agent = EvidenceReadinessAgent()
+    try:
+        return agent.assess_claim(
+            claim_id=clean_claim_id,
+            organization_id=provider.organization_id,
+            stage=stage,
+            service_type=service_type,
+            include_optional=include_optional,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Claim evidence readiness evaluation failed: {error}",
+        )
+

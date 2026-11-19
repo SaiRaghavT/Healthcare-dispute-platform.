@@ -1,14 +1,17 @@
+"""FastAPI router for Agent A09: Document Intelligence."""
+
+from __future__ import annotations
+
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from backend.app.modules.provider_preidr.agents.document_intelligence.agent import (
+    DocumentIntelligenceAgent,
+)
 from backend.app.modules.provider_preidr.schemas.document_intelligence import (
     RAGQuestionRequest,
 )
-
-from backend.app.modules.provider_preidr.services.document_intelligence.document_intelligence_service import (
-    DocumentIntelligenceService,
-)
-
 from backend.app.modules.provider_preidr.services.document_intelligence.rag_service import (
     RAGService,
 )
@@ -17,6 +20,7 @@ from backend.app.modules.provider_preidr.services.provider_context import (
     get_provider_context,
     require_active_dispute_party,
 )
+
 router = APIRouter(
     prefix="/document-intelligence",
     tags=["Document Intelligence"],
@@ -36,69 +40,93 @@ def process_document(
     document_id: str,
     provider: ProviderContext = Depends(get_provider_context),
 ):
-
-    service = DocumentIntelligenceService()
-
+    """Process a document through the A09 pipeline in the authenticated org scope."""
     try:
-        result = service.process_document(
-            document_id=document_id,
-            organization_id=str(provider.organization_id),
-        )
+        clean_document_id = UUID(document_id.strip())
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid document ID format.")
 
+    agent = DocumentIntelligenceAgent()
+    try:
+        result = agent.process_document(
+            document_id=clean_document_id,
+            organization_id=provider.organization_id,
+        )
         return {
             "success": True,
             "message": "Document processed successfully.",
-            "result": result,
+            "result": result.model_dump(mode="json"),
         }
-
     except ValueError as error:
-        raise HTTPException(
-            status_code=400,
-            detail=str(error),
-        )
-
-    except Exception:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
         raise HTTPException(
             status_code=500,
-            detail="Document intelligence processing failed.",
+            detail=f"Document intelligence processing failed: {error}",
         )
 
-    finally:
-        service.close()
+
+@router.post("/claim/{claim_id}")
+def process_claim_documents(
+    claim_id: str,
+    provider: ProviderContext = Depends(get_provider_context),
+):
+    """Process all documents associated with a canonical claim."""
+    try:
+        clean_claim_id = UUID(claim_id.strip())
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid claim ID format.")
+
+    agent = DocumentIntelligenceAgent()
+    try:
+        output = agent.process_claim_documents(
+            claim_id=clean_claim_id,
+            organization_id=provider.organization_id,
+        )
+        return output.model_dump(mode="json")
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Claim document processing failed: {error}",
+        )
 
 
-@router.post("/ask")
-def ask_document_question(
+@router.post("/rag/ask")
+def ask_question(
     request: RAGQuestionRequest,
     provider: ProviderContext = Depends(get_provider_context),
 ):
+    """Ask a question using A09 chunks scoped to the authenticated organization."""
     if request.dispute_id is not None:
+        try:
+            dispute_id = UUID(request.dispute_id)
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="Invalid dispute ID format.")
         require_active_dispute_party(
-            dispute_id=request.dispute_id,
+            dispute_id=dispute_id,
             organization_id=provider.organization_id,
         )
 
-    rag_service = RAGService()
-
+    service = RAGService()
     try:
-        result = rag_service.ask(
+        answer = service.ask(
             question=request.question,
             organization_id=str(provider.organization_id),
             limit=request.limit,
             document_id=request.document_id,
             dispute_id=request.dispute_id,
         )
-
         return {
             "success": True,
-            "result": result,
+            "question": request.question,
+            "answer": answer,
         }
-
-    except Exception:
-        raise HTTPException(
-            status_code=500,
-            detail="Document question answering failed.",
-        )
-
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=f"RAG query failed: {error}")
     finally:
-        rag_service.close()
+        service.close()
+

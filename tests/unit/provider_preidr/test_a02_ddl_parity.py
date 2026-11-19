@@ -22,17 +22,21 @@ from tests.unit.provider_preidr.test_a02_api import _bootstrap_isolated_a01_tabl
 
 @pytest.fixture(scope="module")
 def test_engine() -> Generator[Engine, None, None]:
-    engine = create_verified_test_engine("a02_ddl_parity")
+    from tests.support.postgres_isolation import test_schema_mode
+    mode = test_schema_mode()
+    suite = "a02_api" if mode == "existing-rollback" else "a02_ddl_parity"
+    engine = create_verified_test_engine(suite)
     try:
-        with engine.begin() as connection:
-            _bootstrap_isolated_a01_tables(connection)
-            bootstrap_legacy_app_user(connection)
-        cfg_path = Path(__file__).resolve().parents[3] / "alembic.ini"
-        with engine.connect() as connection:
-            cfg = AlembicConfig(str(cfg_path))
-            cfg.attributes["connection"] = connection
-            alembic_command.upgrade(cfg, "head")
-            connection.commit()
+        if mode != "existing-rollback":
+            with engine.begin() as connection:
+                _bootstrap_isolated_a01_tables(connection)
+                bootstrap_legacy_app_user(connection)
+            cfg_path = Path(__file__).resolve().parents[3] / "alembic.ini"
+            with engine.connect() as connection:
+                cfg = AlembicConfig(str(cfg_path))
+                cfg.attributes["connection"] = connection
+                alembic_command.upgrade(cfg, "head")
+                connection.commit()
         yield engine
     finally:
         engine.dispose()

@@ -159,6 +159,7 @@ class DocumentRepository:
         mime_type: str,
         uploaded_by: str | None = None,
         dispute_id: str | None = None,
+        metadata: dict | None = None,
     ):
         """Save the document and its first version
         in a single database transaction."""
@@ -174,6 +175,7 @@ class DocumentRepository:
             "mime_type": mime_type,
             "visibility": "ORGANIZATION_PRIVATE",
             "dispute_id": UUID(str(dispute_id)) if dispute_id else None,
+            "metadata": metadata or {},
         }
 
         if uploaded_by:
@@ -194,6 +196,7 @@ class DocumentRepository:
                 "content_sha256": checksum,
                 "file_size_bytes": file_size,
                 "mime_type": mime_type,
+                "metadata": metadata or {},
             }
 
             if uploaded_by:
@@ -227,4 +230,41 @@ class DocumentRepository:
             results = connection.execute(query).mappings().all()
 
         return [dict(result) for result in results]
+
+    def find_by_claim_id(
+        self,
+        claim_id: str,
+        organization_id: str,
+    ) -> list[dict]:
+        """Retrieve documents associated with a canonical claim ID stored in metadata."""
+        query = (
+            select(document_table)
+            .where(
+                document_table.c.organization_id == UUID(str(organization_id)),
+                document_table.c.metadata["claim_id"].astext == str(claim_id),
+            )
+            .order_by(document_table.c.created_at.desc())
+        )
+
+        with engine.connect() as connection:
+            results = connection.execute(query).mappings().all()
+
+        return [dict(result) for result in results]
+
+    def find_by_id(
+        self,
+        document_id: str,
+        organization_id: str,
+    ) -> dict | None:
+        """Find a document by ID with organization-level isolation."""
+        query = (
+            select(document_table)
+            .where(
+                document_table.c.document_id == UUID(str(document_id)),
+                document_table.c.organization_id == UUID(str(organization_id)),
+            )
+        )
+        with engine.connect() as connection:
+            result = connection.execute(query).mappings().first()
+        return dict(result) if result else None
 

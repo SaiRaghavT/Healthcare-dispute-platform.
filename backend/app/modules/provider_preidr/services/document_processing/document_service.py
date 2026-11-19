@@ -129,9 +129,15 @@ class DocumentService:
         file_bytes: bytes,
         uploaded_by: str | None = None,
         dispute_id: str | None = None,
+        claim_id: str | None = None,
+        metadata: dict | None = None,
     ):
+        doc_metadata = dict(metadata or {})
+        if claim_id is not None:
+            doc_metadata["claim_id"] = str(claim_id)
+            doc_metadata["canonical_claim_id"] = str(claim_id)
 
-        # 1. Validate dispute access before storing the file
+        # 1. Validate dispute access before storing the file (if dispute_id given)
         if dispute_id is not None:
             dispute_id = self._validate_dispute_access(
                 dispute_id=dispute_id,
@@ -179,6 +185,7 @@ class DocumentService:
                 mime_type=validation["mime_type"],
                 uploaded_by=uploaded_by,
                 dispute_id=dispute_id,
+                metadata=doc_metadata,
             )
 
         except IntegrityError as error:
@@ -217,5 +224,28 @@ class DocumentService:
             "checksum": checksum,
             "storage_uri": storage_uri,
             "dispute_id": dispute_id,
+            "claim_id": claim_id,
             "validation": validation,
         }
+
+    def list_claim_documents(
+        self,
+        claim_id: str,
+        organization_id: str,
+    ) -> list[dict]:
+        """List all documents associated with a canonical claim."""
+        return self.repository.find_by_claim_id(
+            claim_id=claim_id,
+            organization_id=organization_id,
+        )
+
+    def get_document(
+        self,
+        document_id: str,
+        organization_id: str,
+    ) -> dict | None:
+        """Retrieve single document metadata."""
+        return self.repository.find_by_id(
+            document_id=document_id,
+            organization_id=organization_id,
+        )

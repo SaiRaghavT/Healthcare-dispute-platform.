@@ -300,7 +300,7 @@ def test_fingerprint_detects_changed_rows_and_duplicates_without_returning_value
 
         def execute(self, query):
             if "pg_tables" in str(query):
-                return SimpleNamespace(scalars=lambda: iter(f"t{i}" for i in range(34)))
+                return SimpleNamespace(scalars=lambda: iter(f"t{i}" for i in range(35)))
             return iter((row,) for row in self.rows)
 
     connection = Connection()
