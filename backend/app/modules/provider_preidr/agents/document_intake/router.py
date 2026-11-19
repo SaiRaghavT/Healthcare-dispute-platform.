@@ -1,14 +1,17 @@
 
-import os
 from uuid import UUID
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from backend.app.modules.provider_preidr.services.document_processing.document_service import (
     DocumentService,
     DocumentNotFoundError,
     DocumentAccessDeniedError,
     DocumentConflictError,
+)
+from backend.app.modules.provider_preidr.services.provider_context import (
+    ProviderContext,
+    get_provider_context,
 )
 
 router = APIRouter(prefix="/documents", tags=["Document Intake"])
@@ -18,19 +21,11 @@ document_service = DocumentService()
 
 @router.post("/upload")
 async def upload_document(
+    provider: ProviderContext = Depends(get_provider_context),
     file: UploadFile = File(...),
     document_type: str = Form("CASE_PACKET"),
     dispute_id: str | None = Form(None),
 ):
-    organization_id = os.getenv("DEV_PROVIDER_ORGANIZATION_ID")
-    uploaded_by = os.getenv("DEV_PROVIDER_USER_ID")
-
-    if not organization_id or not uploaded_by:
-        raise HTTPException(
-            status_code=500,
-            detail="Development provider identity is not configured.",
-        )
-    
     # Normalize and validate dispute ID before reading the file
     if dispute_id is not None:
         dispute_id = dispute_id.strip()
@@ -50,11 +45,11 @@ async def upload_document(
 
     try:
         return document_service.upload_document(
-            organization_id=organization_id,
+            organization_id=str(provider.organization_id),
             document_type=document_type,
             filename=file.filename or "",
             file_bytes=file_bytes,
-            uploaded_by=uploaded_by,
+            uploaded_by=str(provider.user_id),
             dispute_id=str(dispute_id) if dispute_id else None,
         )
 

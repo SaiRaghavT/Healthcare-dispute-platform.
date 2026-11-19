@@ -16,6 +16,9 @@ from backend.app.modules.provider_preidr.agents.document_intelligence.router imp
 from backend.app.modules.provider_preidr.agents.evidence_readiness.router import (
     router as evidence_readiness_router,
 )
+from backend.app.modules.provider_preidr.agents.contract_pricing.router import (
+    router as contract_pricing_router,
+)
 
 app = FastAPI(
     title="Provider Pre-IDR Engine API",
@@ -39,6 +42,10 @@ app.include_router(
 )
 app.include_router(
     evidence_readiness_router,
+    prefix="/api/v1/provider-preidr",
+)
+app.include_router(
+    contract_pricing_router,
     prefix="/api/v1/provider-preidr",
 )
 

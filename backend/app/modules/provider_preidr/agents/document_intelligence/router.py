@@ -1,7 +1,5 @@
 
-import os
-
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from backend.app.modules.provider_preidr.schemas.document_intelligence import (
     RAGQuestionRequest,
@@ -14,24 +12,17 @@ from backend.app.modules.provider_preidr.services.document_intelligence.document
 from backend.app.modules.provider_preidr.services.document_intelligence.rag_service import (
     RAGService,
 )
+from backend.app.modules.provider_preidr.services.provider_context import (
+    ProviderContext,
+    get_provider_context,
+    require_active_dispute_party,
+)
 
 
 router = APIRouter(
     prefix="/document-intelligence",
     tags=["Document Intelligence"],
 )
-
-
-def get_provider_organization_id():
-    organization_id = os.getenv("DEV_PROVIDER_ORGANIZATION_ID")
-
-    if not organization_id or not organization_id.strip():
-        raise HTTPException(
-            status_code=500,
-            detail="Development provider identity is not configured.",
-        )
-
-    return organization_id
 
 
 @router.get("/health")
@@ -43,16 +34,17 @@ def document_intelligence_health():
 
 
 @router.post("/process/{document_id}")
-def process_document(document_id: str):
-
-    organization_id = get_provider_organization_id()
+def process_document(
+    document_id: str,
+    provider: ProviderContext = Depends(get_provider_context),
+):
 
     service = DocumentIntelligenceService()
 
     try:
         result = service.process_document(
             document_id=document_id,
-            organization_id=organization_id,
+            organization_id=str(provider.organization_id),
         )
 
         return {
@@ -78,16 +70,22 @@ def process_document(document_id: str):
 
 
 @router.post("/ask")
-def ask_document_question(request: RAGQuestionRequest):
-
-    organization_id = get_provider_organization_id()
+def ask_document_question(
+    request: RAGQuestionRequest,
+    provider: ProviderContext = Depends(get_provider_context),
+):
+    if request.dispute_id is not None:
+        require_active_dispute_party(
+            dispute_id=request.dispute_id,
+            organization_id=provider.organization_id,
+        )
 
     rag_service = RAGService()
 
     try:
         result = rag_service.ask(
             question=request.question,
-            organization_id=organization_id,
+            organization_id=str(provider.organization_id),
             limit=request.limit,
             document_id=request.document_id,
             dispute_id=request.dispute_id,
