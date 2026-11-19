@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
@@ -34,6 +34,10 @@ from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_ch
     get_evidence_checklist,
 )
 from backend.app.modules.provider_preidr.agents.evidence_readiness import router as evidence_router
+from backend.app.modules.provider_preidr.services.provider_context import (
+    ProviderContext,
+    get_provider_context,
+)
 
 ORG_ID = UUID("33333333-3333-4333-8333-333333333333")
 OTHER_ORG_ID = UUID("44444444-4444-4444-8444-444444444444")
@@ -217,7 +221,7 @@ def test_all_supported_stages_have_versioned_checklists():
         assert {item.checklist_version for item in requirements} == {"1.0"}
 
 
-def test_assess_route_uses_configured_organization(monkeypatch):
+def test_assess_route_uses_authenticated_organization_context(monkeypatch):
     captured = {}
 
     class FakeAssessmentService:
@@ -242,14 +246,22 @@ def test_assess_route_uses_configured_organization(monkeypatch):
                 limitations=["No test evidence was supplied."],
             )
 
-    monkeypatch.setenv("DEV_PROVIDER_ORGANIZATION_ID", str(ORG_ID))
     monkeypatch.setattr(
         evidence_router,
         "EvidenceReadinessService",
         FakeAssessmentService,
     )
+    monkeypatch.setattr(
+        evidence_router,
+        "require_active_dispute_party",
+        lambda **kwargs: None,
+    )
     app = FastAPI()
     app.include_router(evidence_router.router, prefix="/api/v1/provider-preidr")
+    app.dependency_overrides[get_provider_context] = lambda: ProviderContext(
+        organization_id=ORG_ID,
+        user_id=uuid4(),
+    )
 
     response = TestClient(app).post(
         "/api/v1/provider-preidr/evidence-readiness/assess",
@@ -261,8 +273,12 @@ def test_assess_route_uses_configured_organization(monkeypatch):
     assert response.json()["readiness_status"] == "INSUFFICIENT_DATA"
 
 
-def test_invalid_configured_organization_fails_closed(monkeypatch):
-    monkeypatch.setenv("DEV_PROVIDER_ORGANIZATION_ID", "not-a-uuid")
-    with pytest.raises(HTTPException) as error:
-        evidence_router.get_provider_organization_id()
-    assert error.value.status_code == 500
+def test_assess_route_does_not_fall_back_to_development_identity(monkeypatch):
+    monkeypatch.setenv("DEV_PROVIDER_ORGANIZATION_ID", str(ORG_ID))
+    app = FastAPI()
+    app.include_router(evidence_router.router, prefix="/api/v1/provider-preidr")
+    response = TestClient(app).post(
+        "/api/v1/provider-preidr/evidence-readiness/assess",
+        json={"dispute_id": str(DISPUTE_ID), "stage": "GENERAL"},
+    )
+    assert response.status_code == 401

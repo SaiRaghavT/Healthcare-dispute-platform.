@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import os
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from backend.app.modules.provider_preidr.agents.document_intelligence.agent import (
     DocumentIntelligenceAgent,
@@ -13,23 +12,19 @@ from backend.app.modules.provider_preidr.agents.document_intelligence.agent impo
 from backend.app.modules.provider_preidr.schemas.document_intelligence import (
     RAGQuestionRequest,
 )
+from backend.app.modules.provider_preidr.services.document_intelligence.rag_service import (
+    RAGService,
+)
+from backend.app.modules.provider_preidr.services.provider_context import (
+    ProviderContext,
+    get_provider_context,
+    require_active_dispute_party,
+)
 
 router = APIRouter(
     prefix="/document-intelligence",
     tags=["Document Intelligence"],
 )
-
-
-def _resolve_provider_context() -> UUID:
-    """Resolve provider organization ID."""
-    org_str = os.getenv("DEV_PROVIDER_ORGANIZATION_ID", "11111111-1111-4111-8111-111111111111")
-    try:
-        return UUID(org_str.strip())
-    except (ValueError, TypeError):
-        raise HTTPException(
-            status_code=500,
-            detail="Configured provider organization ID is invalid.",
-        )
 
 
 @router.get("/health")
@@ -41,21 +36,21 @@ def document_intelligence_health():
 
 
 @router.post("/process/{document_id}")
-def process_document(document_id: str):
-    """Process a single document through A09 intelligence pipeline."""
-    org_id = _resolve_provider_context()
-
+def process_document(
+    document_id: str,
+    provider: ProviderContext = Depends(get_provider_context),
+):
+    """Process a document through the A09 pipeline in the authenticated org scope."""
     try:
-        clean_doc_id = UUID(document_id.strip())
+        clean_document_id = UUID(document_id.strip())
     except (ValueError, TypeError):
         raise HTTPException(status_code=400, detail="Invalid document ID format.")
 
     agent = DocumentIntelligenceAgent()
-
     try:
         result = agent.process_document(
-            document_id=clean_doc_id,
-            organization_id=org_id,
+            document_id=clean_document_id,
+            organization_id=provider.organization_id,
         )
         return {
             "success": True,
@@ -65,50 +60,63 @@ def process_document(document_id: str):
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
     except Exception as error:
-        raise HTTPException(status_code=500, detail=f"Document intelligence processing failed: {error}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Document intelligence processing failed: {error}",
+        )
 
 
 @router.post("/claim/{claim_id}")
-def process_claim_documents(claim_id: str):
+def process_claim_documents(
+    claim_id: str,
+    provider: ProviderContext = Depends(get_provider_context),
+):
     """Process all documents associated with a canonical claim."""
-    org_id = _resolve_provider_context()
-
     try:
         clean_claim_id = UUID(claim_id.strip())
     except (ValueError, TypeError):
         raise HTTPException(status_code=400, detail="Invalid claim ID format.")
 
     agent = DocumentIntelligenceAgent()
-
     try:
         output = agent.process_claim_documents(
             claim_id=clean_claim_id,
-            organization_id=org_id,
+            organization_id=provider.organization_id,
         )
         return output.model_dump(mode="json")
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
     except Exception as error:
-        raise HTTPException(status_code=500, detail=f"Claim document processing failed: {error}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Claim document processing failed: {error}",
+        )
 
 
 @router.post("/rag/ask")
-def ask_question(request: RAGQuestionRequest):
-    """Ask a question against processed document vectors."""
-    from backend.app.modules.provider_preidr.services.document_intelligence.rag_service import (
-        RAGService,
-    )
+def ask_question(
+    request: RAGQuestionRequest,
+    provider: ProviderContext = Depends(get_provider_context),
+):
+    """Ask a question using A09 chunks scoped to the authenticated organization."""
+    if request.dispute_id is not None:
+        try:
+            dispute_id = UUID(request.dispute_id)
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="Invalid dispute ID format.")
+        require_active_dispute_party(
+            dispute_id=dispute_id,
+            organization_id=provider.organization_id,
+        )
 
-    org_id = _resolve_provider_context()
     service = RAGService()
-
     try:
-        answer = service.answer_question(
+        answer = service.ask(
             question=request.question,
-            organization_id=str(org_id),
+            organization_id=str(provider.organization_id),
+            limit=request.limit,
             document_id=request.document_id,
             dispute_id=request.dispute_id,
-            limit=request.limit,
         )
         return {
             "success": True,
@@ -121,3 +129,4 @@ def ask_question(request: RAGQuestionRequest):
         raise HTTPException(status_code=500, detail=f"RAG query failed: {error}")
     finally:
         service.close()
+

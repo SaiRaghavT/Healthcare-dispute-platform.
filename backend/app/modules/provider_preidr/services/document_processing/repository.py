@@ -1,55 +1,50 @@
 
+from threading import Lock
 from uuid import UUID
 
 from sqlalchemy import MetaData, Table, insert, select
+from sqlalchemy.engine import Engine
 
-from backend.app.core.database import engine
-
-
-metadata = MetaData()
-
-# Existing document tables
-document_table = Table(
-    "document",
-    metadata,
-    autoload_with=engine,
-)
-
-document_version_table = Table(
-    "document_version",
-    metadata,
-    autoload_with=engine,
-)
-
-# Tables used for dispute and user authorization
-dispute_case_table = Table(
-    "dispute_case",
-    metadata,
-    autoload_with=engine,
-)
-
-dispute_party_table = Table(
-    "dispute_party",
-    metadata,
-    autoload_with=engine,
-)
-
-app_user_table = Table(
-    "app_user",
-    metadata,
-    autoload_with=engine,
-)
-
-user_organization_table = Table(
-    "user_organization",
-    metadata,
-    autoload_with=engine,
-)
+from backend.app.core.database import get_engine
 
 
 class DocumentRepository:
 
+    _TABLE_NAMES = (
+        "document",
+        "document_version",
+        "dispute_case",
+        "dispute_party",
+        "app_user",
+        "user_organization",
+    )
+
+    def __init__(self, engine_provider=get_engine):
+        """Defer engine creation and schema reflection until a DB method runs."""
+        self._engine_provider = engine_provider
+        self._engine: Engine | None = None
+        self._metadata = MetaData()
+        self._tables: dict[str, Table] = {}
+        self._reflection_lock = Lock()
+
+    def _database(self, table_name: str) -> tuple[Engine, Table]:
+        if table_name not in self._TABLE_NAMES:
+            raise ValueError(f"Unsupported document repository table: {table_name}")
+        if self._engine is None or table_name not in self._tables:
+            with self._reflection_lock:
+                if self._engine is None:
+                    self._engine = self._engine_provider()
+                if table_name not in self._tables:
+                    self._tables[table_name] = Table(
+                        table_name,
+                        self._metadata,
+                        autoload_with=self._engine,
+                    )
+        assert self._engine is not None
+        return self._engine, self._tables[table_name]
+
     def dispute_exists(self, dispute_id: str) -> bool:
+        engine, dispute_case_table = self._database("dispute_case")
         query = (
             select(dispute_case_table.c.dispute_id)
             .where(
@@ -67,6 +62,7 @@ class DocumentRepository:
         dispute_id: str,
         organization_id: str,
     ) -> bool:
+        engine, dispute_party_table = self._database("dispute_party")
         query = (
             select(dispute_party_table.c.dispute_id)
             .where(
@@ -82,6 +78,7 @@ class DocumentRepository:
         return result is not None
 
     def is_active_user(self, uploaded_by: str) -> bool:
+        engine, app_user_table = self._database("app_user")
         query = (
             select(app_user_table.c.user_id)
             .where(
@@ -100,6 +97,7 @@ class DocumentRepository:
         uploaded_by: str,
         organization_id: str,
     ) -> bool:
+        engine, user_organization_table = self._database("user_organization")
         query = (
             select(user_organization_table.c.user_id)
             .where(
@@ -117,6 +115,7 @@ class DocumentRepository:
     def find_by_id(self, document_id: str, organization_id: str):
         """Retrieve document metadata using document ID
         while enforcing organization-level access."""
+        engine, document_table = self._database("document")
 
         query = (
             select(document_table)
@@ -134,6 +133,7 @@ class DocumentRepository:
     def find_by_checksum(self, organization_id: str, checksum: str):
         """Find an existing document with the same checksum
         belonging to the same organization."""
+        engine, document_table = self._database("document")
 
         query = (
             select(document_table)
@@ -163,6 +163,8 @@ class DocumentRepository:
     ):
         """Save the document and its first version
         in a single database transaction."""
+        engine, document_table = self._database("document")
+        _, document_version_table = self._database("document_version")
 
         document_values = {
             "organization_id": UUID(str(organization_id)),
@@ -214,6 +216,7 @@ class DocumentRepository:
     ) -> list[dict]:
         """Retrieve documents associated with a dispute
         while enforcing organization-level access."""
+        engine, document_table = self._database("document")
 
         query = (
             select(document_table)

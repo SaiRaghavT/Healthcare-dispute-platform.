@@ -34,6 +34,9 @@ from backend.app.modules.provider_preidr.agents.a06_deadline_intelligence.router
 from backend.app.modules.provider_preidr.api.workflow import (
     router as workflow_router,
 )
+from backend.app.modules.provider_preidr.agents.contract_pricing.router import (
+    router as contract_pricing_router,
+)
 
 app = FastAPI(
     title="Provider Pre-IDR Engine API",
@@ -79,8 +82,13 @@ app.include_router(
     workflow_router,
     prefix="/api/v1/provider-preidr",
 )
+app.include_router(
+    contract_pricing_router,
+    prefix="/api/v1/provider-preidr",
+)
 
 
 @app.get("/health", tags=["System"], summary="Health check")
 def health_check():
     return {"status": "healthy", "service": "provider-preidr-engine"}
+
