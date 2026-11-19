@@ -26,16 +26,29 @@ from tests.support.postgres_isolation import (
 )
 
 TEST_FILE = "tests/unit/provider_preidr/test_a02_api.py"
-TARGETS = frozenset(TEST_FILE + "::" + name for name in (
-    "test_a01_approval_to_a02_postgres_snapshot_and_a03_exact_handoff",
-    "test_staged_claim_a02_eligibility_gate",
-))
-REVISION = "20261115_0011"
+ACCEPTANCE_FILE = "tests/integration/provider_preidr/test_a02_postgres_acceptance.py"
+TARGETS = frozenset(
+    [
+        TEST_FILE + "::" + name for name in (
+            "test_a01_approval_to_a02_postgres_snapshot_and_a03_exact_handoff",
+            "test_staged_claim_a02_eligibility_gate",
+        )
+    ]
+    + [
+        ACCEPTANCE_FILE + "::" + name for name in (
+            "test_concurrent_analysis_requests_serialize_or_deduplicate",
+            "test_version_history_when_payer_evidence_changes",
+            "test_rollback_on_failure_preserves_state",
+            "test_tenant_isolation_cross_provider_blocked",
+        )
+    ]
+)
+REVISION = "20261118_0017"
 LINE_CONSTRAINT = "public.trg_enforce_completed_analysis_line_count"
 # Pinned read-only catalog baseline of the reviewed disposable schema. This
 # includes its intentional legacy-base differences from production ORM metadata.
 # Never regenerate or accept a changed baseline automatically at test runtime.
-SCHEMA_SHA256 = "d7d1f46a2c85b7a24a60d09c9c1d101e3bbf9e31b71e0bc2f07862895ef86b9a"
+SCHEMA_SHA256 = "9738c7eeec24ee1dc869666ebe1bc0053b00db46a7ec41edde6877519de8858f"
 
 CATALOG_SQL = """
 SELECT kind, name, definition FROM (
@@ -79,7 +92,7 @@ def validate_selection(nodeids, *, worker=False, workers=0, dist="no"):
     if worker or workers not in (None, 0, "0") or dist not in (None, "no"):
         fail("Existing rollback mode prohibits parallel execution")
     if not nodeids or not set(nodeids).issubset(TARGETS):
-        fail("Existing rollback mode permits only the two reviewed A02 node IDs")
+        fail("Existing rollback mode permits only the reviewed A02 node IDs")
 
 
 def repository_heads():
@@ -160,8 +173,8 @@ def fingerprint(connection, key):
     tables = list(connection.execute(text("""
         SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename
     """)).scalars())
-    if len(tables) != 34:
-        fail("Expected exactly 34 reviewed public tables")
+    if len(tables) != 35:
+        fail("Expected exactly 35 reviewed public tables")
     result = {}
     quote = connection.dialect.identifier_preparer.quote
     for table in tables:
