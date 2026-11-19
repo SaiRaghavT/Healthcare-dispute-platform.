@@ -440,17 +440,22 @@ def isolated_savepoint_session(isolated_pg_engine: Engine) -> Generator[Session,
 @pytest.fixture(scope="module")
 def isolated_pg_engine() -> Generator[Engine, None, None]:
     """Use a pre-provisioned disposable DB approved by the fail-closed guard."""
-    iso_engine = create_verified_test_engine("a02_persistence")
+    from tests.support.postgres_isolation import test_schema_mode
+
+    mode = test_schema_mode()
+    suite = "a02_api" if mode == "existing-rollback" else "a02_persistence"
+    iso_engine = create_verified_test_engine(suite)
 
     try:
-        with iso_engine.begin() as conn:
-            _bootstrap_minimal_a01_tables(conn)
-            bootstrap_legacy_app_user(conn)
+        if mode != "existing-rollback":
+            with iso_engine.begin() as conn:
+                _bootstrap_minimal_a01_tables(conn)
+                bootstrap_legacy_app_user(conn)
 
-        with iso_engine.connect() as conn:
-            cfg = _alembic_cfg_for_connection(conn)
-            alembic_command.upgrade(cfg, "head")
-            conn.commit()
+            with iso_engine.connect() as conn:
+                cfg = _alembic_cfg_for_connection(conn)
+                alembic_command.upgrade(cfg, "head")
+                conn.commit()
 
         yield iso_engine
     finally:
@@ -1359,6 +1364,10 @@ def test_isolated_db_two_session_locking_and_deadlock_retry(
 
 @pytest.fixture(scope="module")
 def migration_pg_engine() -> Generator[Engine, None, None]:
+    from tests.support.postgres_isolation import test_schema_mode
+
+    if test_schema_mode() == "existing-rollback":
+        pytest.skip("Migration lifecycle test not applicable in existing-rollback mode")
     engine = create_verified_test_engine("a02_migration_lifecycle")
     try:
         yield engine
@@ -1377,6 +1386,9 @@ def test_migration_upgrade_downgrade_ledger_provenance_and_script_c2(
     - Pre-existing ledger aborts upgrade (55000 fail-closed)
     - Substituted ledger with mismatched oid/xmin/comment aborts downgrade (55000 fail-closed)
     """
+    from tests.support.postgres_isolation import test_schema_mode
+    if test_schema_mode() == "existing-rollback":
+        pytest.skip("Migration DDL test is prohibited in existing-rollback mode")
     mig = _get_migration_module()
     mig_engine = migration_pg_engine
     try:

@@ -59,10 +59,10 @@ def authorized_principal(provider_org_id):
 
 
 def test_api_inventory_completeness():
-    """Verify that all expected 76 routes (including document & evidence routes) are registered and discoverable."""
+    """Verify that all expected routes (including document, evidence & workflow routes) are registered and discoverable."""
     paths = app.openapi().get("paths", {})
     total_operations = sum(len(methods) for methods in paths.values())
-    assert total_operations == 76, f"Expected 76 API operations, found {total_operations}"
+    assert total_operations == 81, f"Expected 81 API operations, found {total_operations}"
     assert "/health" in paths
     assert "/api/v1/auth/csrf" in paths
     assert "/api/v1/auth/login" in paths

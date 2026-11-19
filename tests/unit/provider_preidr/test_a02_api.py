@@ -826,8 +826,13 @@ def test_a01_approval_to_a02_postgres_snapshot_and_a03_exact_handoff(
     api_client: TestClient,
     a02_session_factory,
     record_property,
+    monkeypatch,
+    tmp_path,
 ) -> None:
     """Exercise the persisted A01 approval gate through A02 and A03 snapshot loading."""
+    import json
+    from backend.app.modules.provider_preidr.services.A01_claim_intake import a01_deployment as deployment
+    from backend.app.modules.provider_preidr.agents.a01_claim_intake import r4_policy as policy
     from backend.app.modules.provider_preidr.agents.a03_underpayment_detection.a02_snapshot_repository import (
         get_a02_analysis_snapshot,
     )
@@ -837,6 +842,32 @@ def test_a01_approval_to_a02_postgres_snapshot_and_a03_exact_handoff(
 
     provider_id, payer_id, patient_id, dispute_id = uuid4(), uuid4(), uuid4(), uuid4()
     dispute_reference = f"A02-FLOW-{uuid4().hex[:10]}"
+    source_system = "A02_POSTGRES_FLOW"
+
+    connector_config = {
+        "connectors": [{
+            "source_system": source_system,
+            "provider_organization_id": str(provider_id),
+            "principal_ids": [str(_API_TEST_USER_ID)],
+            "source_base_url": "https://example.invalid/fhir",
+            "identifier_systems": [],
+            "service_systems": ["http://www.ama-assn.org/go/cpt"],
+            "policy_version": "reviewed-v1",
+            "references": [
+                {"reference": "Patient/PAT-A02-FLOW", "internal_id": str(patient_id), "is_active": True},
+                {"reference": "Organization/ORG-A02-FLOW-PROV", "internal_id": str(provider_id), "organization_type": "PROVIDER", "is_active": True},
+                {"reference": "Organization/ORG-A02-FLOW-PAYER", "internal_id": str(payer_id), "organization_type": "PAYER", "is_active": True},
+                {"reference": "Coverage/SYNTH-COVERAGE-001", "internal_id": str(uuid4()), "patient_id": str(patient_id), "payer_organization_id": str(payer_id), "is_active": True, "period_start": "2026-01-01", "period_end": "2026-12-31"},
+                {"reference": "DocumentReference/SYNTH-DOCUMENT-001", "internal_id": str(uuid4()), "patient_id": str(patient_id), "payer_organization_id": str(payer_id), "is_active": True, "period_start": "2026-01-01", "period_end": "2026-12-31"},
+            ],
+        }]
+    }
+    cfg_file = tmp_path / "a02-flow-config.json"
+    cfg_file.write_text(json.dumps(connector_config))
+    monkeypatch.setenv("PROVIDER_PREIDR_A01_CONFIG", str(cfg_file))
+    old_loaded = deployment._loaded_path
+    deployment._loaded_path = None
+    deployment.ensure_configuration()
     with a02_session_factory() as db:
         db.execute(
             text("""INSERT INTO public.organization
@@ -862,43 +893,32 @@ def test_a01_approval_to_a02_postgres_snapshot_and_a03_exact_handoff(
         )
         db.commit()
 
+    from tests.unit.provider_preidr.test_a01_fhir_r4 import fixture as fhir_fixture
+    claim_dict = fhir_fixture()
+    claim_dict["id"] = f"A02-FLOW-{uuid4().hex[:8]}"
+    claim_dict["patient"] = {"reference": "Patient/PAT-A02-FLOW"}
+    claim_dict["provider"] = {"reference": "Organization/ORG-A02-FLOW-PROV"}
+    claim_dict["insurer"] = {"reference": "Organization/ORG-A02-FLOW-PAYER"}
+    claim_dict["total"] = {"value": 250.0, "currency": "USD"}
+    claim_dict["item"][0]["net"]["value"] = 250.0
+    claim_dict["item"][0]["servicedDate"] = "2026-11-01"
     intake_payload = {
         "source_system": "A02_POSTGRES_FLOW",
-        "claim": {
-            "resourceType": "Claim", "id": f"A02-FLOW-{uuid4().hex[:8]}",
-            "status": "active", "type": {"coding": [{"code": "professional"}]},
-            "use": "claim", "created": "2026-11-01",
-            "patient": {"reference": "Patient/PAT-A02-FLOW"},
-            "provider": {"reference": "Organization/ORG-A02-FLOW-PROV"},
-            "insurer": {"reference": "Organization/ORG-A02-FLOW-PAYER"},
-            "total": {"value": 250.0, "currency": "USD"},
-            "item": [{
-                "sequence": 1,
-                "productOrService": {"coding": [{"system": "http://www.ama-assn.org/go/cpt", "code": "99213"}]},
-                "servicedDate": "2026-11-01",
-                "locationCodeableConcept": {"coding": [{"code": "11"}]},
-                "quantity": {"value": 1},
-                "net": {"value": 250.0, "currency": "USD"},
-            }],
-        },
+        "claim": claim_dict,
     }
-    intake_response = api_client.post(
-        f"/api/v1/provider-preidr/disputes/{dispute_id}/claims",
-        json=intake_payload,
+    from backend.app.modules.provider_preidr.agents.a01_claim_intake.r4_policy import lossless_json
+    import_response = api_client.post(
+        f"/api/v1/provider-preidr/organizations/{provider_id}/claim-imports",
+        content=lossless_json(intake_payload).encode(),
+        headers={"Content-Type": "application/json"},
     )
-    assert intake_response.status_code == 200, intake_response.text
-    assert intake_response.json()["status"] == "PENDING_REVIEW"
-    intake_id = UUID(intake_response.json()["intake_id"])
-
-    registration = api_client.post(
-        f"/api/v1/provider-preidr/organizations/{prov_id}/claim-intakes/{intake_id}/registration",
-        json={},
-    )
-    assert registration.status_code == 200, registration.text
-    canonical_reg_id = UUID(registration.json()["canonical_claim_id"])
+    assert import_response.status_code == 201, import_response.text
+    receipt = import_response.json()
+    assert receipt["intake_status"] == "APPROVED"
+    canonical_reg_id = UUID(receipt["canonical_claim_id"])
 
     link = api_client.post(
-        f"/api/v1/provider-preidr/organizations/{prov_id}/canonical-claims/{canonical_reg_id}/dispute-link",
+        f"/api/v1/provider-preidr/organizations/{provider_id}/canonical-claims/{canonical_reg_id}/dispute-link",
         json={"dispute_id": str(dispute_id), "reason": "PostgreSQL integration link"},
     )
     assert link.status_code == 200, link.text
