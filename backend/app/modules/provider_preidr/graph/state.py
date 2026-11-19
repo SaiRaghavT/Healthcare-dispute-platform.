@@ -26,6 +26,20 @@ class ProviderPreIdrState(TypedDict, total=False):
     duplicate_or_revision: Optional[str]
 
     # -------------------------------------------------------------------------
+    # Claim Classification & Routing Attributes (Extracted & Promoted by A01)
+    # -------------------------------------------------------------------------
+    place_of_service: Optional[str]
+    provider_specialty: Optional[str]
+    state_of_service: Optional[str]
+    claim_type: Optional[str]
+    coverage_type: Optional[str]
+    network_status: Optional[str]
+    facility_network_status: Optional[str]
+    service_category: Optional[str]
+    notice_and_consent_given: Optional[bool]
+    remittance_date: Optional[str]
+
+    # -------------------------------------------------------------------------
     # A08: Document Intake
     # -------------------------------------------------------------------------
     input_files: List[Dict[str, Any]]

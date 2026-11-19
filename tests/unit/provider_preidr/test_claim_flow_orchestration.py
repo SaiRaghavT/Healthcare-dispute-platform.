@@ -136,12 +136,15 @@ def test_workflow_executes_full_spine_to_underpayment(test_org_id, test_claim_id
     assert "carc_rarc_analysis" in result
     assert result["clinical_rebuttal"] is not None
 
-    # Assert A05 Federal IDR Eligibility executed
-    assert result["current_step"] == "a05_federal_idr_eligibility"
+    # Assert A05 Federal IDR Eligibility executed cleanly
     assert result["is_idr_eligible"] is True
     assert result["idr_statutory_regime"] == "FEDERAL_NSA"
     assert result["idr_federal_admin_fee"] == "15.00"
     assert "idr_eligibility_analysis" in result
+
+    # Assert A10 Evidence Readiness evaluated in Phase 3
+    assert result["current_step"] == "a10_evidence_readiness"
+    assert "readiness_status" in result
 
 
 def test_workflow_route_claim_execution(test_claim_id, monkeypatch):
@@ -156,4 +159,89 @@ def test_workflow_route_claim_execution(test_claim_id, monkeypatch):
     assert data["claim_id"] == str(test_claim_id)
     assert data["is_claim_registered"] is True
     assert "current_step" in data
+
+
+def test_a01_promotes_statutory_routing_fields(test_org_id, test_claim_id):
+    """A01 must promote POS, specialty, state, and claim type to top-level state."""
+    from backend.app.modules.provider_preidr.graph.nodes import node_a01_intake
+
+    state: ProviderPreIdrState = {
+        "organization_id": test_org_id,
+        "claim_id": test_claim_id,
+        "canonical_claim": {
+            "service_lines": [
+                {"line_number": 1, "place_of_service": "21"},
+            ],
+            "provider_specialty": "EMERGENCY_MEDICINE",
+            "state_of_service": "TX",
+            "claim_type": "PROFESSIONAL",
+        },
+        "raw_payload": {
+            "coverage_type": "COMMERCIAL_SELF_INSURED",
+            "network_status": "OUT_OF_NETWORK",
+        },
+    }
+
+    result = node_a01_intake(state)
+    assert result["is_claim_registered"] is True
+    assert result["place_of_service"] == "21"
+    assert result["provider_specialty"] == "EMERGENCY_MEDICINE"
+    assert result["state_of_service"] == "TX"
+    assert result["claim_type"] == "PROFESSIONAL"
+    assert result["coverage_type"] == "COMMERCIAL_SELF_INSURED"
+    assert result["network_status"] == "OUT_OF_NETWORK"
+
+
+def test_a03_treats_cms_puf_strictly_as_reference_signal(test_org_id, test_claim_id):
+    """A03 must never treat CMS PUF or peer averages as proof of underpayment."""
+    from backend.app.modules.provider_preidr.graph.nodes import node_a03_underpayment_detection
+
+    state: ProviderPreIdrState = {
+        "organization_id": test_org_id,
+        "claim_id": test_claim_id,
+        "analysis_id": uuid4(),
+        "snapshot_hash": "hash_123456",
+        "financial_analysis": {
+            "total_allowed": "1500.00",
+        },
+        "contractual_benchmark": {
+            "benchmark_id": "puf_ref_1",
+            "rate_amount": "2800.00",
+            "source": "CMS_PUF",
+        },
+    }
+
+    result = node_a03_underpayment_detection(state)
+    assert result["underpayment_status"] == "REFERENCE_SIGNAL_ONLY"
+    assert result["potential_underpayment_amount"] == "0.00"
+    assert len(result["underpayment_findings"]) == 1
+    assert result["underpayment_findings"][0]["finding_type"] == "REFERENCE_SIGNAL"
+    assert "CMS PUF and peer averages are reference signals" in result["underpayment_findings"][0]["note"]
+
+
+def test_a04_receives_clinical_narrative_from_a09(test_org_id, test_claim_id):
+    """A04 combines operative notes, acuity, and clinical summaries from A09."""
+    from backend.app.modules.provider_preidr.graph.nodes import node_a04_carc_rarc
+
+    state: ProviderPreIdrState = {
+        "organization_id": test_org_id,
+        "claim_id": test_claim_id,
+        "carc_codes": ["CO-45"],
+        "rarc_codes": ["N130"],
+        "extracted_entities": [
+            {
+                "field_name": "CLINICAL_SUMMARY",
+                "extracted_value": "Patient presented with acute trauma requiring emergency surgery.",
+            },
+            {
+                "field_name": "PATIENT_ACUITY",
+                "extracted_value": "Level 5 critical trauma.",
+            },
+        ],
+    }
+
+    result = node_a04_carc_rarc(state)
+    assert "carc_rarc_analysis" in result
+    assert result["clinical_rebuttal"] is not None
+
 

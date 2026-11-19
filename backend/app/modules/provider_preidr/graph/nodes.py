@@ -27,7 +27,9 @@ def node_a01_intake(state: ProviderPreIdrState) -> Dict[str, Any]:
     """
     Agent A01: Claim Intake & Validation Node.
     
-    Verifies that the canonical claim exists and is registered.
+    Verifies that the canonical claim exists and is registered, and promotes
+    key claim classification attributes (POS, specialty, state, claim type, etc.)
+    into typed top-level state for downstream statutory engines.
     """
     claim_id = state.get("claim_id")
     if not claim_id:
@@ -38,11 +40,61 @@ def node_a01_intake(state: ProviderPreIdrState) -> Dict[str, Any]:
             "halt_reason": "CLAIM_NOT_REGISTERED",
         }
 
-    return {
+    promoted: Dict[str, Any] = {
         "current_step": "a01_intake",
         "is_claim_registered": True,
         "errors": state.get("errors", []),
     }
+
+    canonical = state.get("canonical_claim") or {}
+    raw = state.get("raw_payload") or {}
+
+    # Promote place_of_service if not already explicitly set
+    if not state.get("place_of_service"):
+        # Check canonical service lines first
+        lines = canonical.get("service_lines") or []
+        for line in lines:
+            if isinstance(line, dict) and line.get("place_of_service"):
+                promoted["place_of_service"] = str(line["place_of_service"])
+                break
+        if "place_of_service" not in promoted and raw.get("place_of_service"):
+            promoted["place_of_service"] = str(raw["place_of_service"])
+
+    # Promote provider_specialty
+    if not state.get("provider_specialty"):
+        spec = canonical.get("provider_specialty") or raw.get("provider_specialty") or raw.get("specialty")
+        if spec:
+            promoted["provider_specialty"] = str(spec)
+
+    # Promote state_of_service
+    if not state.get("state_of_service"):
+        st = canonical.get("state_of_service") or raw.get("state_of_service") or raw.get("state")
+        if st:
+            promoted["state_of_service"] = str(st)
+
+    # Promote claim_type
+    if not state.get("claim_type"):
+        ct = canonical.get("claim_type") or raw.get("claim_type") or canonical.get("use")
+        if ct:
+            promoted["claim_type"] = str(ct)
+
+    # Promote statutory routing attributes if present in payload
+    for attr in (
+        "coverage_type",
+        "network_status",
+        "facility_network_status",
+        "service_category",
+        "notice_and_consent_given",
+        "remittance_date",
+    ):
+        if not state.get(attr):
+            val = canonical.get(attr) if isinstance(canonical, dict) else None
+            if val is None and isinstance(raw, dict):
+                val = raw.get(attr)
+            if val is not None:
+                promoted[attr] = val
+
+    return promoted
 
 
 def node_a08_document_intake(state: ProviderPreIdrState) -> Dict[str, Any]:
@@ -124,9 +176,15 @@ def node_a09_document_intelligence(state: ProviderPreIdrState) -> Dict[str, Any]
 
         for doc in result.documents:
             for ent in doc.extracted_entities:
-                all_entities.append(ent.model_dump())
-                if ent.category == "FINANCIAL_AMOUNT":
-                    eob_data[ent.field_name] = ent.value
+                ent_dict = ent.model_dump() if hasattr(ent, "model_dump") else dict(ent)
+                all_entities.append(ent_dict)
+                cat = getattr(ent, "category", None) or ent_dict.get("category")
+                fn = getattr(ent, "field_name", None) or ent_dict.get("field_name", "")
+                val = getattr(ent, "extracted_value", None) or getattr(ent, "value", None) or ent_dict.get("extracted_value")
+                if cat == "FINANCIAL_AMOUNT" or fn in (
+                    "TOTAL_ALLOWED", "ALLOWED_AMOUNT", "PAID_AMOUNT", "TOTAL_PAID", "BILLED_AMOUNT"
+                ):
+                    eob_data[fn] = val
 
         return {
             "current_step": "a09_document_intelligence",
@@ -274,6 +332,24 @@ def node_a03_underpayment_detection(state: ProviderPreIdrState) -> Dict[str, Any
     # Deterministic Decimal math check
     from decimal import Decimal
     try:
+        benchmark_source = benchmark.get("source", "CONTRACT_FEE_SCHEDULE")
+        # CMS PUF and peer averages are strictly reference signals, not proof of contractual underpayment
+        if benchmark_source in ("CMS_PUF", "PEER_AVERAGE", "HISTORICAL_REFERENCE"):
+            return {
+                "current_step": "a03_underpayment_detection",
+                "underpayment_status": "REFERENCE_SIGNAL_ONLY",
+                "potential_underpayment_amount": "0.00",
+                "underpayment_findings": [
+                    {
+                        "finding_type": "REFERENCE_SIGNAL",
+                        "source": benchmark_source,
+                        "rate_amount": str(benchmark.get("rate_amount", "0.00")),
+                        "provenance_snapshot_hash": snapshot_hash,
+                        "note": "CMS PUF and peer averages are reference signals, not proof of underpayment.",
+                    }
+                ],
+            }
+
         benchmark_amount = Decimal(str(benchmark.get("rate_amount", "0.00")))
         allowed_amount = Decimal(str(state.get("financial_analysis", {}).get("total_allowed", "0.00")))
         diff = benchmark_amount - allowed_amount
@@ -344,11 +420,15 @@ def node_a04_carc_rarc(state: ProviderPreIdrState) -> Dict[str, Any]:
                 rarc_codes.append(ent.get("extracted_value"))
 
     # Extract clinical context from A09
-    clinical_summary = None
+    clinical_pieces: List[str] = []
+    if state.get("clinical_summary"):
+        clinical_pieces.append(str(state["clinical_summary"]))
     for ent in state.get("extracted_entities", []):
-        if ent.get("field_name") in ("CLINICAL_SUMMARY", "MEDICAL_NECESSITY", "DOCUMENT_SUMMARY"):
-            clinical_summary = ent.get("extracted_value")
-            break
+        fn = ent.get("field_name")
+        val = ent.get("extracted_value") or ent.get("value")
+        if fn in ("CLINICAL_SUMMARY", "MEDICAL_NECESSITY", "DOCUMENT_SUMMARY", "PATIENT_ACUITY", "OPERATIVE_NOTE") and val:
+            clinical_pieces.append(f"{fn}: {val}")
+    clinical_summary = "\n".join(clinical_pieces) if clinical_pieces else None
 
     # Extract financial amounts
     financials = state.get("financial_analysis", {})
