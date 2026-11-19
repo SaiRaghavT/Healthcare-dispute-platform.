@@ -70,6 +70,17 @@ class ProviderPreIdrState(TypedDict, total=False):
     underpayment_findings: List[Dict[str, Any]]
 
     # -------------------------------------------------------------------------
+    # A04: CARC/RARC Intelligence & Clinical Rebuttal
+    # -------------------------------------------------------------------------
+    carc_codes: List[str]
+    rarc_codes: List[str]
+    carc_rarc_analysis: Optional[Dict[str, Any]]
+    is_downcoded: Optional[bool]
+    denial_category: Optional[str]
+    clinical_rebuttal: Optional[str]
+    recommended_dispute_arguments: List[str]
+
+    # -------------------------------------------------------------------------
     # Execution Metadata & Control
     # -------------------------------------------------------------------------
     current_step: str

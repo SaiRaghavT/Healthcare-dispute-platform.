@@ -12,6 +12,7 @@ from backend.app.modules.provider_preidr.graph.nodes import (
     node_bridge_remittance,
     node_a02_claim_analysis,
     node_a03_underpayment_detection,
+    node_a04_carc_rarc,
 )
 from backend.app.modules.provider_preidr.graph.state import ProviderPreIdrState
 
@@ -31,10 +32,10 @@ def route_after_remittance_bridge(state: ProviderPreIdrState) -> str:
 
 
 def route_after_a02(state: ProviderPreIdrState) -> str:
-    """A03 requires both an exact A02 snapshot hash and contractual benchmarks."""
+    """If contractual benchmark is present, run A03; otherwise proceed directly to A04."""
     if state.get("snapshot_hash") and state.get("contractual_benchmark"):
         return "a03_underpayment_detection"
-    return END
+    return "a04_carc_rarc"
 
 
 def build_provider_preidr_graph() -> StateGraph:
@@ -49,6 +50,7 @@ def build_provider_preidr_graph() -> StateGraph:
     workflow.add_node("bridge_remittance", node_bridge_remittance)
     workflow.add_node("a02_claim_analysis", node_a02_claim_analysis)
     workflow.add_node("a03_underpayment_detection", node_a03_underpayment_detection)
+    workflow.add_node("a04_carc_rarc", node_a04_carc_rarc)
 
     # Entry point
     workflow.set_entry_point("a01_intake")
@@ -78,16 +80,17 @@ def build_provider_preidr_graph() -> StateGraph:
         },
     )
 
-    # Conditional checkpoint for A03
+    # Conditional checkpoint for A03 or A04
     workflow.add_conditional_edges(
         "a02_claim_analysis",
         route_after_a02,
         {
             "a03_underpayment_detection": "a03_underpayment_detection",
-            END: END,
+            "a04_carc_rarc": "a04_carc_rarc",
         },
     )
 
-    workflow.add_edge("a03_underpayment_detection", END)
+    workflow.add_edge("a03_underpayment_detection", "a04_carc_rarc")
+    workflow.add_edge("a04_carc_rarc", END)
 
     return workflow.compile()

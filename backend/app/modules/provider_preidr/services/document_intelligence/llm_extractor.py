@@ -14,6 +14,12 @@ import re
 from typing import Any, Callable, Dict, List, Optional
 from decimal import Decimal
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 from pydantic import BaseModel, Field
 
 from backend.app.modules.provider_preidr.agents.document_intelligence.schemas import (

@@ -126,12 +126,16 @@ def test_workflow_executes_full_spine_to_underpayment(test_org_id, test_claim_id
     assert result["snapshot_hash"] == snapshot_hash
 
     # Assert A03 deterministic underpayment calculation
-    assert result["current_step"] == "a03_underpayment_detection"
     assert result["underpayment_status"] == "POTENTIAL_UNDERPAYMENT_DETECTED"
     # 4850.00 - 1800.00 = 3050.00
     assert result["potential_underpayment_amount"] == "3050.00"
     assert len(result["underpayment_findings"]) == 1
     assert result["underpayment_findings"][0]["provenance_snapshot_hash"] == snapshot_hash
+
+    # Assert A04 CARC/RARC Intelligence executed
+    assert result["current_step"] == "a04_carc_rarc_intelligence"
+    assert "carc_rarc_analysis" in result
+    assert result["clinical_rebuttal"] is not None
 
 
 def test_workflow_route_claim_execution(test_claim_id, monkeypatch):

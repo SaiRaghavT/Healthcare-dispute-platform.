@@ -298,3 +298,101 @@ def node_a03_underpayment_detection(state: ProviderPreIdrState) -> Dict[str, Any
             "current_step": "a03_underpayment_detection",
             "errors": state.get("errors", []) + [f"A03 Detection error: {exc}"],
         }
+
+
+def node_a04_carc_rarc(state: ProviderPreIdrState) -> Dict[str, Any]:
+    """
+    Agent A04: CARC/RARC Intelligence Node.
+    
+    Interprets remittance denial and adjustment codes, detects downcoding/unbundling,
+    and synthesizes audit-ready clinical and statutory rebuttals.
+    """
+    from decimal import Decimal
+    from backend.app.modules.provider_preidr.agents.a04_carc_rarc_intelligence.agent import (
+        CarcRarcIntelligenceAgent,
+    )
+    from backend.app.modules.provider_preidr.agents.a04_carc_rarc_intelligence.schemas import (
+        CarcRarcInterpretationRequest,
+    )
+
+    claim_id = state.get("claim_id")
+    org_id = state.get("organization_id")
+
+    if not claim_id:
+        return {
+            "current_step": "a04_carc_rarc_intelligence",
+            "errors": state.get("errors", []) + ["Missing claim_id for A04 CARC/RARC analysis."],
+        }
+
+    # Extract CARC/RARC codes from state or remittance context
+    carc_codes = list(state.get("carc_codes", []))
+    rarc_codes = list(state.get("rarc_codes", []))
+
+    # Pull codes from extracted EOB or remittance data if available
+    remit_data = state.get("remittance_data") or state.get("extracted_eob") or {}
+    if not carc_codes and "carc_codes" in remit_data:
+        carc_codes.extend(remit_data["carc_codes"])
+    if not rarc_codes and "rarc_codes" in remit_data:
+        rarc_codes.extend(remit_data["rarc_codes"])
+
+    # If still empty, check extracted entities
+    if not carc_codes:
+        for ent in state.get("extracted_entities", []):
+            if ent.get("field_name") == "CARC_CODE":
+                carc_codes.append(ent.get("extracted_value"))
+            elif ent.get("field_name") == "RARC_CODE":
+                rarc_codes.append(ent.get("extracted_value"))
+
+    # Extract clinical context from A09
+    clinical_summary = None
+    for ent in state.get("extracted_entities", []):
+        if ent.get("field_name") in ("CLINICAL_SUMMARY", "MEDICAL_NECESSITY", "DOCUMENT_SUMMARY"):
+            clinical_summary = ent.get("extracted_value")
+            break
+
+    # Extract financial amounts
+    financials = state.get("financial_analysis", {})
+    billed_amt = None
+    allowed_amt = None
+    paid_amt = None
+    if financials:
+        try:
+            if "total_billed" in financials:
+                billed_amt = Decimal(str(financials["total_billed"]))
+            if "total_allowed" in financials:
+                allowed_amt = Decimal(str(financials["total_allowed"]))
+            if "total_paid" in financials:
+                paid_amt = Decimal(str(financials["total_paid"]))
+        except Exception:
+            pass
+
+    req = CarcRarcInterpretationRequest(
+        claim_id=claim_id,
+        organization_id=org_id,
+        carc_codes=carc_codes,
+        rarc_codes=rarc_codes,
+        billed_amount=billed_amt,
+        allowed_amount=allowed_amt,
+        paid_amount=paid_amt,
+        clinical_summary=clinical_summary,
+    )
+
+    agent = CarcRarcIntelligenceAgent()
+    try:
+        output = agent.interpret(req)
+        return {
+            "current_step": "a04_carc_rarc_intelligence",
+            "carc_codes": carc_codes,
+            "rarc_codes": rarc_codes,
+            "carc_rarc_analysis": output.model_dump(mode="json"),
+            "is_downcoded": output.is_downcoded,
+            "denial_category": output.overall_denial_category,
+            "clinical_rebuttal": output.clinical_rebuttal,
+            "recommended_dispute_arguments": output.recommended_dispute_arguments,
+        }
+    except Exception as exc:
+        logger.warning(f"A04 failed to interpret CARC/RARC codes: {exc}")
+        return {
+            "current_step": "a04_carc_rarc_intelligence",
+            "errors": state.get("errors", []) + [f"A04 Error: {exc}"],
+        }
