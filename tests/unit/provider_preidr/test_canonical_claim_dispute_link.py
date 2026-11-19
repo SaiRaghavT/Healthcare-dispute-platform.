@@ -24,12 +24,11 @@ from backend.app.core.human_auth import AuthPrincipal, get_current_principal
 from backend.app.modules.provider_preidr.models import (
     CanonicalClaim,
     CanonicalClaimAnalysis,
-    ClaimApprovalDecision,
     ClaimIntake,
 )
 from backend.app.modules.provider_preidr.schemas.api import NormalizedClaimResponse
-from backend.app.modules.provider_preidr.services import canonical_claim_service as service
-from backend.app.modules.provider_preidr.services.canonical_claim_service import RegistrationConflict
+from backend.app.modules.provider_preidr.services.A01_claim_intake import canonical_claim_service as service
+from backend.app.modules.provider_preidr.services.A01_claim_intake.canonical_claim_service import RegistrationConflict
 from backend.app.modules.provider_preidr.agents.a01_claim_intake.claim_normalizer import normalize_fhir_claim
 from backend.app.modules.provider_preidr.agents.a01_claim_intake.r4_policy import lossless_json, source_digest
 from tests.unit.provider_preidr.test_a01_intake_normalization import _base_fhir_claim
@@ -188,7 +187,7 @@ def test_dispute_link_requires_intact_source_provenance(base_context, monkeypatc
         },
     )
 
-    with pytest.raises(RegistrationConflict, match="Original approved source provenance is required"):
+    with pytest.raises(RegistrationConflict, match="Original registered source provenance is required"):
         service.link_registered_claim_to_dispute(
             ctx.db,
             canonical_claim_id=ctx.canonical.canonical_claim_id,
@@ -247,16 +246,6 @@ def test_dispute_link_success_and_immutability(base_context, monkeypatch):
     assert ctx.canonical.registration_version == original_version
     assert ctx.canonical.canonical_claim_id == original_canonical_id
 
-    # Check ClaimApprovalDecision record appended
-    approval_records = [r for r in ctx.added if isinstance(r, ClaimApprovalDecision)]
-    assert len(approval_records) == 1
-    approval = approval_records[0]
-    assert approval.intake_id == ctx.intake.intake_id
-    assert approval.canonical_dispute_claim_id == legacy_dispute_claim_id
-    assert approval.canonical_dispute_id == ctx.dispute_id
-    assert approval.comments == "Open IDR filing for unbundled charges."
-    assert approval.audit_metadata["request_source"] == "EXPLICIT_CANONICAL_DISPUTE_LINK"
-
     ctx.db.commit.assert_called_once()
 
 
@@ -290,8 +279,6 @@ def test_dispute_link_idempotent_replay(base_context, monkeypatch):
     assert result["idempotent"] is True
     assert result["dispute_id"] == ctx.dispute_id
     assert result["dispute_claim_id"] == existing_legacy_id
-    # No new ClaimApprovalDecision added
-    assert len([r for r in ctx.added if isinstance(r, ClaimApprovalDecision)]) == 0
 
 
 def test_dispute_link_rejects_relinking_to_different_dispute(base_context, monkeypatch):
@@ -384,15 +371,14 @@ def test_ordinary_operations_never_create_disputes(base_context):
     assert not hasattr(canonical, "dispute_id")
     assert not hasattr(canonical, "linked_dispute_id")
 
-    # 3. A02 Analysis
+    # 3. A02 Analysis (awaits accepted remittance)
     ctx.db.scalar.side_effect = [canonical, None]
-    analysis = service.analyze_registered_claim(
-        ctx.db,
-        canonical_claim_id=canonical.canonical_claim_id,
-        provider_id=ctx.provider_id,
-        user_id=ctx.user_id,
-    )
-    assert analysis.result["source_type"] == "CANONICAL_CLAIM"
-    assert "dispute_claim_id" not in analysis.result or analysis.result.get("dispute_claim_id") is None
+    with pytest.raises(service.RemittanceRequired):
+        service.analyze_registered_claim(
+            ctx.db,
+            canonical_claim_id=canonical.canonical_claim_id,
+            provider_id=ctx.provider_id,
+            user_id=ctx.user_id,
+        )
     assert intake.linked_dispute_id is None
     assert intake.linked_dispute_claim_id is None

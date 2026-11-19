@@ -19,7 +19,6 @@ from .claim_intake import (
     ClaimIntakeLine,
 )
 
-from .claim_approval import ClaimApprovalDecision
 from .canonical_claim import CanonicalClaim, CanonicalClaimAnalysis
 
 from .analysis import (
@@ -49,7 +48,6 @@ __all__ = [
     # Claim intake
     "ClaimIntake",
     "ClaimIntakeLine",
-    "ClaimApprovalDecision",
     "CanonicalClaim",
     "CanonicalClaimAnalysis",
 

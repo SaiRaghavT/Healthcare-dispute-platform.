@@ -4,7 +4,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from backend.app.modules.provider_preidr.services.document_processing.document_service import (
-    DocumentService,
     DocumentNotFoundError,
     DocumentAccessDeniedError,
     DocumentConflictError,
@@ -13,10 +12,7 @@ from backend.app.modules.provider_preidr.services.provider_context import (
     ProviderContext,
     get_provider_context,
 )
-
 router = APIRouter(prefix="/documents", tags=["Document Intake"])
-
-document_service = DocumentService()
 
 
 @router.post("/upload")
@@ -42,9 +38,12 @@ async def upload_document(
                 )
 
     file_bytes = await file.read()
+    from backend.app.modules.provider_preidr.services.document_processing.document_service import (
+        DocumentAccessDeniedError, DocumentConflictError, DocumentNotFoundError, DocumentService,
+    )
 
     try:
-        return document_service.upload_document(
+        return DocumentService().upload_document(
             organization_id=str(provider.organization_id),
             document_type=document_type,
             filename=file.filename or "",

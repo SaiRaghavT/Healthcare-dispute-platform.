@@ -2,7 +2,7 @@ from backend.app.modules.provider_preidr.schemas.segmentation import (
     ClaimSegmentationInput,
     ClaimSegmentationResult,
 )
-from backend.app.modules.provider_preidr.services.fhir_pos_parser import (
+from backend.app.modules.provider_preidr.services.A01_claim_intake.fhir_pos_parser import (
     VALID_CMS_POS_CODES,
     normalize_pos_code,
 )

@@ -1,6 +1,8 @@
 from logging.config import fileConfig
 
-from backend.app.core.database import Base, engine
+from backend.app.core.base import Base
+from backend.app.core.database import get_database_url, get_engine
+from backend.app.modules.provider_preidr import models as _registered_models  # noqa: F401
 
 from alembic import context
 
@@ -38,7 +40,7 @@ def run_migrations_offline() -> None:
     script output.
 
     """
-    url = config.get_main_option("sqlalchemy.url")
+    url = str(get_database_url())
     context.configure(
         url=url,
         target_metadata=target_metadata,
@@ -53,7 +55,7 @@ def run_migrations_offline() -> None:
 def run_migrations_online() -> None:
     """Run migrations using the application's database engine."""
 
-    with engine.connect() as connection:
+    with get_engine().connect() as connection:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,

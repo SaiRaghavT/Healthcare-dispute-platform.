@@ -10,7 +10,7 @@ from backend.app.modules.provider_preidr.repositories.organization_membership_re
     OrganizationMembership,
     find_organization_membership,
 )
-from backend.app.modules.provider_preidr.services.organization_membership_authorization import (
+from backend.app.modules.provider_preidr.services.auth_audit.organization_membership_authorization import (
     membership_allows,
     organization_membership_allows_a02,
     permissions_for_membership,

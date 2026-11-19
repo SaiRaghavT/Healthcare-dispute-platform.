@@ -1,5 +1,4 @@
 import os
-from pathlib import Path
 from collections.abc import Generator
 from functools import lru_cache
 from pathlib import Path
@@ -74,3 +73,10 @@ def get_db() -> Generator[Session, None, None]:
         yield db
     finally:
         db.close()
+
+
+def __getattr__(name: str):
+    if name == "engine":
+        return get_engine()
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+

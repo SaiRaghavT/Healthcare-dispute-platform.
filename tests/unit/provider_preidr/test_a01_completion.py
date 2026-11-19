@@ -12,8 +12,8 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from fastapi.testclient import TestClient
 
-from backend.app.modules.provider_preidr.services.a01_quarantine import RejectedSubmissionStore
-from backend.app.modules.provider_preidr.services.protected_artifact_store import LocalProtectedArtifactStore
+from backend.app.modules.provider_preidr.services.A01_claim_intake.a01_quarantine import RejectedSubmissionStore
+from backend.app.modules.provider_preidr.services.remittance.protected_artifact_store import LocalProtectedArtifactStore
 
 
 def test_quarantine_restricts_storage_before_writing_original_bytes(tmp_path, monkeypatch):
@@ -106,7 +106,7 @@ def test_explicit_revision_appends_without_mutating_previous(monkeypatch):
     from copy import deepcopy
     from tests.unit.provider_preidr.test_a01_fhir_r4 import fixture, normalize, trusted_directory, SOURCE
     from backend.app.modules.provider_preidr.models import CanonicalClaim, ClaimIntake
-    from backend.app.modules.provider_preidr.services import canonical_claim_service as service
+    from backend.app.modules.provider_preidr.services.A01_claim_intake import canonical_claim_service as service
     payload = fixture(); payload["meta"]["versionId"] = "synthetic-vB"
     claim = normalize(payload); directory = trusted_directory(claim)
     previous_id = uuid4()

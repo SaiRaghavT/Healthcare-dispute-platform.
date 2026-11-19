@@ -31,12 +31,12 @@ from backend.app.modules.provider_preidr.agents.a02_claim_analysis.analysis_pers
     build_staged_source_snapshot,
     canonicalize_snapshot,
 )
-from backend.app.modules.provider_preidr.services.fhir_pos_parser import (
+from backend.app.modules.provider_preidr.services.A01_claim_intake.fhir_pos_parser import (
     ExtractedPOSResult,
     extract_pos_from_item_dict,
     normalize_pos_code,
 )
-from backend.app.modules.provider_preidr.services.a02_remittance_snapshot import (
+from backend.app.modules.provider_preidr.services.A02_claim_analysis.a02_remittance_snapshot import (
     accepted_remittance_snapshot,
 )
 

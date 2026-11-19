@@ -1,74 +1,17 @@
-"""FastAPI routers for the Provider Pre-IDR Engine module."""
+"""Provider Pre-IDR API package.
 
-from fastapi import FastAPI
+Load the full application only when requested. Importing an individual router
+does not initialize unrelated agents or their infrastructure.
+"""
+from typing import TYPE_CHECKING
 
-from backend.app.modules.provider_preidr.api.a01_claim_intake import (
-    router as provider_preidr_router,
-)
-from backend.app.modules.provider_preidr.api.auth import router as auth_router
-from backend.app.modules.provider_preidr.api.canonical_claims import router as canonical_claim_router
-from backend.app.modules.provider_preidr.agents.document_intake.router import (
-    router as document_router,
-)
-from backend.app.modules.provider_preidr.agents.document_intelligence.router import (
-    router as document_intelligence_router,
-)
-from backend.app.modules.provider_preidr.agents.evidence_readiness.router import (
-    router as evidence_readiness_router,
-)
-from backend.app.modules.provider_preidr.agents.contract_pricing.router import (
-    router as contract_pricing_router,
-)
-
-app = FastAPI(
-    title="Provider Pre-IDR Engine API",
-    description="API layer for the Provider Pre-IDR Engine.",
-    version="1.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/openapi.json",
-)
-
-app.include_router(provider_preidr_router)
-app.include_router(auth_router)
-app.include_router(canonical_claim_router)
-app.include_router(
-    document_router,
-    prefix="/api/v1/provider-preidr",
-)
-app.include_router(
-    document_intelligence_router,
-    prefix="/api/v1/provider-preidr",
-)
-app.include_router(
-    evidence_readiness_router,
-    prefix="/api/v1/provider-preidr",
-)
-app.include_router(
-    contract_pricing_router,
-    prefix="/api/v1/provider-preidr",
-)
-
-# Optional routers if present
-try:
-    from backend.app.modules.provider_preidr.api.a02_claim_analysis import router as a02_claim_analysis_router
-    app.include_router(a02_claim_analysis_router)
-except ImportError:
-    pass
-
-try:
-    from backend.app.modules.provider_preidr.api.remittance import router as remittance_router
-    app.include_router(remittance_router)
-except ImportError:
-    pass
-
-try:
-    from backend.app.modules.provider_preidr.api.a03_underpayment import router as a03_underpayment_router
-    app.include_router(a03_underpayment_router)
-except ImportError:
-    pass
+if TYPE_CHECKING:
+    from .application import app, health_check
 
 
-@app.get("/health", tags=["System"], summary="Health check")
-def health_check():
-    return {"status": "healthy", "service": "provider-preidr-engine"}
+def __getattr__(name: str):
+    if name in {"app", "health_check"}:
+        from . import application
+
+        return getattr(application, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

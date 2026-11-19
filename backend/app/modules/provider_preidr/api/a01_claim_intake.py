@@ -49,30 +49,15 @@ from backend.app.modules.provider_preidr.agents.a01_claim_intake.dispute_claim_i
     process_existing_dispute_claim,
 )
 from backend.app.core.human_auth import AuthPrincipal, get_current_principal, require_permission
-from backend.app.modules.provider_preidr.services.claim_approval_service import (
-    ClaimApprovalConflictError,
-    ClaimApprovalNotFoundError,
-    ClaimApprovalValidationError,
-    decide_claim_approval,
-    get_approval_history,
-    list_pending_claim_approvals,
-)
-from backend.app.modules.provider_preidr.services.organization_membership_authorization import (
+from backend.app.modules.provider_preidr.services.auth_audit.organization_membership_authorization import (
     organization_membership_allows_claim_approval,
 )
 from backend.app.modules.provider_preidr.models.organization_membership import (
     organization_role,
     user_organization,
 )
-from backend.app.modules.provider_preidr.services.a02_readiness import (
+from backend.app.modules.provider_preidr.services.A02_claim_analysis.a02_readiness import (
     load_canonical_a02_readiness,
-)
-from backend.app.modules.provider_preidr.schemas.approval import (
-    ClaimApprovalDecisionRequest,
-    ClaimApprovalDecisionResponse,
-    ClaimApprovalHistoryEntry,
-    ClaimApprovalQueueResponse,
-    ClaimApprovalReviewResponse,
 )
 
 
@@ -89,76 +74,6 @@ router = APIRouter(
     prefix="/api/v1/provider-preidr",
     tags=["A01 - Claim Intake & Validation"],
 )
-
-
-@router.get("/claim-approvals", response_model=ClaimApprovalQueueResponse)
-def claim_approval_queue(
-    limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_db),
-    principal: AuthPrincipal = Depends(require_permission("claim:approve")),
-):
-    items, total = list_pending_claim_approvals(
-        db, user_id=principal.user_id, limit=limit, offset=offset
-    )
-    return ClaimApprovalQueueResponse(
-        items=[ClaimIntakeDetailResponse.model_validate(item) for item in items],
-        total=total,
-        limit=limit,
-        offset=offset,
-    )
-
-
-@router.get("/claim-intakes/{intake_id}/approval-history", response_model=list[ClaimApprovalHistoryEntry])
-def claim_approval_history(
-    intake_id: UUID,
-    db: Session = Depends(get_db),
-    principal: AuthPrincipal = Depends(require_permission("claim:approve")),
-):
-    intake = db.get(ClaimIntake, intake_id)
-    if intake is None or not organization_membership_allows_claim_approval(
-        db, user_id=principal.user_id,
-        provider_organization_id=intake.provider_organization_id,
-    ):
-        raise HTTPException(status_code=404, detail="Claim intake not found.")
-    return [ClaimApprovalHistoryEntry.model_validate(row) for row in get_approval_history(db, intake_id)]
-
-
-@router.post(
-    "/claim-intakes/{intake_id}/approval",
-    response_model=ClaimApprovalDecisionResponse,
-)
-def decide_intake_approval(
-    intake_id: UUID,
-    payload: ClaimApprovalDecisionRequest,
-    request: Request,
-    db: Session = Depends(get_db),
-    principal: AuthPrincipal = Depends(require_permission("claim:approve")),
-):
-    intake = db.get(ClaimIntake, intake_id)
-    if intake is None or not organization_membership_allows_claim_approval(
-        db, user_id=principal.user_id,
-        provider_organization_id=intake.provider_organization_id,
-    ):
-        raise HTTPException(status_code=404, detail="Claim intake not found.")
-    try:
-        result = decide_claim_approval(
-            db, intake_id=intake_id, actor_user_id=principal.user_id,
-            provider_organization_id=intake.provider_organization_id,
-            payload=payload, request=request,
-            request_id=request.headers.get("X-Request-ID"),
-        )
-    except ClaimApprovalNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ClaimApprovalConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ClaimApprovalValidationError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return ClaimApprovalDecisionResponse(
-        intake_id=intake_id,
-        intake_status=result.intake.intake_status,
-        decision=ClaimApprovalHistoryEntry.model_validate(result.decision),
-    )
 
 
 @router.get(
@@ -362,7 +277,7 @@ def list_all_claims(
 async def intake_claim(
     request: ClaimIntakeRequest,
     http_request: Request,
-    principal: AuthPrincipal = Depends(require_permission("claim:approve")),
+    principal: AuthPrincipal = Depends(require_permission("claim:import")),
     db: Session = Depends(get_db),
 ):
     original_body = await http_request.body()
@@ -414,8 +329,7 @@ async def intake_claim(
         "Option A: Accepts a FHIR Claim for an existing provider dispute. "
         "Validates the claim, resolves references, checks dispute/provider "
         "alignment, detects potential duplicates, and stages a valid claim "
-        "for authorized human approval. Canonical claim creation occurs only "
-        "after an explicit approval decision."
+        "for registration and analysis."
     ),
     responses={
         200: {
@@ -432,7 +346,7 @@ async def intake_claim_for_dispute(
     dispute_id: UUID,
     request: ClaimIntakeRequest,
     http_request: Request,
-    principal: AuthPrincipal = Depends(require_permission("claim:approve")),
+    principal: AuthPrincipal = Depends(require_permission("claim:import")),
     db: Session = Depends(get_db),
 ):
     original_body = await http_request.body()

@@ -17,8 +17,6 @@ from backend.app.modules.provider_preidr.services.provider_context import (
     get_provider_context,
     require_active_dispute_party,
 )
-
-
 router = APIRouter(
     prefix="/document-intelligence",
     tags=["Document Intelligence"],

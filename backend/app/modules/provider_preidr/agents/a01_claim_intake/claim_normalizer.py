@@ -7,7 +7,7 @@ from backend.app.modules.provider_preidr.schemas.claim import (
     NormalizedClaim,
     NormalizedClaimLine,
 )
-from backend.app.modules.provider_preidr.services.fhir_pos_parser import (
+from backend.app.modules.provider_preidr.services.A01_claim_intake.fhir_pos_parser import (
     extract_pos_from_item_dict,
 )
 from backend.app.modules.provider_preidr.agents.a01_claim_intake.r4_policy import (

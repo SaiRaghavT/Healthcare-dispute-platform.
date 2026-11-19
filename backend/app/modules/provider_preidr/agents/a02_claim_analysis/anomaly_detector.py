@@ -27,7 +27,7 @@ from backend.app.modules.provider_preidr.agents.a02_claim_analysis.payment_anoma
     PaymentAnomalyModel,
     extract_payment_features,
 )
-from backend.app.modules.provider_preidr.services.puf_benchmark_service import PUFBenchmarkService
+from backend.app.modules.provider_preidr.services.A03_underpayment_detection.puf_benchmark_service import PUFBenchmarkService
 
 MODEL_VERSION = "a02-mad-v1.3"
 BASELINE_CALCULATION_VERSION = "a02-mad-baseline-v1"

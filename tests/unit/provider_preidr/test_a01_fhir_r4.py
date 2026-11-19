@@ -21,7 +21,7 @@ from backend.app.modules.provider_preidr.agents.a01_claim_intake import r4_polic
 from backend.app.modules.provider_preidr.schemas.api import ClaimIntakeRequest, NormalizedClaimResponse
 from backend.app.modules.provider_preidr.schemas.validation import ReferenceCandidate, ReferenceDirectory, RelatedResourceCandidate
 from backend.app.modules.provider_preidr.models import ClaimIntake
-from backend.app.modules.provider_preidr.services import canonical_claim_service as service
+from backend.app.modules.provider_preidr.services.A01_claim_intake import canonical_claim_service as service
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures/provider_preidr/a01_fhir_r4_synthetic"
 SOURCE = "SYNTHETIC_HOSPITAL_EHR"
@@ -211,12 +211,14 @@ def test_import_endpoint_captures_original_body_and_does_not_create_dispute(monk
     from backend.app.core.database import get_db
     from backend.app.core.human_auth import get_current_principal
     from backend.app.modules.provider_preidr.api import canonical_claims as api
+    from backend.app.modules.provider_preidr.services.A01_claim_intake import a01_deployment
     original = dict(app.dependency_overrides)
     db = MagicMock(); captured = {}
     app.dependency_overrides[get_db] = lambda: db
-    user = uuid4()
+    user, provider = uuid4(), uuid4()
     app.dependency_overrides[get_current_principal] = lambda: SimpleNamespace(user_id=user, permissions={"claim:import"})
     monkeypatch.setitem(policy.AUTHORIZED_IMPORT_SOURCES, str(user), frozenset({SOURCE}))
+    monkeypatch.setattr(a01_deployment, "configured_sources", lambda: {SOURCE: provider})
     monkeypatch.setattr(api, "authorize", lambda *args: None)
     monkeypatch.setattr(api, "require_storage", lambda *args: None)
     def import_claim(db, **kwargs):
@@ -226,10 +228,11 @@ def test_import_endpoint_captures_original_body_and_does_not_create_dispute(monk
     body = ('{"source_system":"' + SOURCE + '","claim":' + policy.lossless_json(fixture(2)) + '}').encode()
     try:
         with TestClient(app) as client:
-            response = client.post(f"/api/v1/provider-preidr/organizations/{uuid4()}/claim-imports", content=body, headers={"Content-Type": "application/json"})
+            response = client.post(f"/api/v1/provider-preidr/organizations/{provider}/claim-imports", content=body, headers={"Content-Type": "application/json"})
         assert response.status_code == 201
         assert captured["original_body"] == body
         assert captured["payload"] == policy.parse_original_request(body)["claim"]
+        assert captured["auto_register"] is True
         db.add.assert_not_called()
     finally:
         app.dependency_overrides.clear(); app.dependency_overrides.update(original)

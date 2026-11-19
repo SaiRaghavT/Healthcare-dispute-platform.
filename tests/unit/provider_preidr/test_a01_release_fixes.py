@@ -12,7 +12,7 @@ from backend.app.modules.provider_preidr.agents.a01_claim_intake import r4_polic
 from backend.app.modules.provider_preidr.agents.a01_claim_intake.business_validator import validate_claim_business_rules
 from backend.app.modules.provider_preidr.agents.a01_claim_intake.reference_validator import validate_claim_references
 from backend.app.modules.provider_preidr.agents.a01_claim_intake.reference_directory import build_reference_directory
-from backend.app.modules.provider_preidr.services import a01_deployment as deployment, canonical_claim_service as service
+from backend.app.modules.provider_preidr.services.A01_claim_intake import a01_deployment as deployment, canonical_claim_service as service
 from backend.app.modules.provider_preidr.models import ClaimIntake
 
 
@@ -175,7 +175,7 @@ def test_legacy_http_intake_preserves_original_request(monkeypatch):
     original = dict(app.dependency_overrides)
     db = MagicMock(); captured = {}
     app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_current_principal] = lambda: SimpleNamespace(user_id=uuid4(), permissions={"claim:approve"})
+    app.dependency_overrides[get_current_principal] = lambda: SimpleNamespace(user_id=uuid4(), permissions={"claim:import"})
     monkeypatch.setattr(api, "build_reference_directory", lambda **kwargs: object())
     monkeypatch.setattr(api, "_authorize_intake_provider", lambda *args: None)
     # Stop at the service boundary after inspecting capture, before any storage.
