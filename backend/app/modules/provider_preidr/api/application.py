@@ -25,6 +25,9 @@ from backend.app.modules.provider_preidr.agents.evidence_readiness.router import
 from backend.app.modules.provider_preidr.agents.a04_carc_rarc_intelligence.router import (
     router as carc_rarc_router,
 )
+from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.router import (
+    router as federal_idr_router,
+)
 from backend.app.modules.provider_preidr.api.workflow import (
     router as workflow_router,
 )
@@ -59,6 +62,10 @@ app.include_router(
 )
 app.include_router(
     carc_rarc_router,
+    prefix="/api/v1/provider-preidr",
+)
+app.include_router(
+    federal_idr_router,
     prefix="/api/v1/provider-preidr",
 )
 app.include_router(

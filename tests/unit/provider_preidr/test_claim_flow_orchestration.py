@@ -133,9 +133,15 @@ def test_workflow_executes_full_spine_to_underpayment(test_org_id, test_claim_id
     assert result["underpayment_findings"][0]["provenance_snapshot_hash"] == snapshot_hash
 
     # Assert A04 CARC/RARC Intelligence executed
-    assert result["current_step"] == "a04_carc_rarc_intelligence"
     assert "carc_rarc_analysis" in result
     assert result["clinical_rebuttal"] is not None
+
+    # Assert A05 Federal IDR Eligibility executed
+    assert result["current_step"] == "a05_federal_idr_eligibility"
+    assert result["is_idr_eligible"] is True
+    assert result["idr_statutory_regime"] == "FEDERAL_NSA"
+    assert result["idr_federal_admin_fee"] == "15.00"
+    assert "idr_eligibility_analysis" in result
 
 
 def test_workflow_route_claim_execution(test_claim_id, monkeypatch):

@@ -13,6 +13,7 @@ from backend.app.modules.provider_preidr.graph.nodes import (
     node_a02_claim_analysis,
     node_a03_underpayment_detection,
     node_a04_carc_rarc,
+    node_a05_federal_idr_eligibility,
 )
 from backend.app.modules.provider_preidr.graph.state import ProviderPreIdrState
 
@@ -51,6 +52,7 @@ def build_provider_preidr_graph() -> StateGraph:
     workflow.add_node("a02_claim_analysis", node_a02_claim_analysis)
     workflow.add_node("a03_underpayment_detection", node_a03_underpayment_detection)
     workflow.add_node("a04_carc_rarc", node_a04_carc_rarc)
+    workflow.add_node("a05_federal_idr_eligibility", node_a05_federal_idr_eligibility)
 
     # Entry point
     workflow.set_entry_point("a01_intake")
@@ -91,6 +93,7 @@ def build_provider_preidr_graph() -> StateGraph:
     )
 
     workflow.add_edge("a03_underpayment_detection", "a04_carc_rarc")
-    workflow.add_edge("a04_carc_rarc", END)
+    workflow.add_edge("a04_carc_rarc", "a05_federal_idr_eligibility")
+    workflow.add_edge("a05_federal_idr_eligibility", END)
 
     return workflow.compile()

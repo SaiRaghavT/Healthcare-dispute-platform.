@@ -81,6 +81,16 @@ class ProviderPreIdrState(TypedDict, total=False):
     recommended_dispute_arguments: List[str]
 
     # -------------------------------------------------------------------------
+    # A05: Federal IDR Eligibility Engine (45 CFR § 149)
+    # -------------------------------------------------------------------------
+    is_idr_eligible: Optional[bool]
+    idr_statutory_regime: Optional[str]
+    idr_service_type: Optional[str]
+    idr_coverage_type: Optional[str]
+    idr_federal_admin_fee: Optional[str]
+    idr_eligibility_analysis: Optional[Dict[str, Any]]
+
+    # -------------------------------------------------------------------------
     # Execution Metadata & Control
     # -------------------------------------------------------------------------
     current_step: str
