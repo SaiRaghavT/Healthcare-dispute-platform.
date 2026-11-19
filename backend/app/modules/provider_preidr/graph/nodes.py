@@ -551,3 +551,72 @@ def node_a05_federal_idr_eligibility(state: ProviderPreIdrState) -> Dict[str, An
             "current_step": "a05_federal_idr_eligibility",
             "errors": state.get("errors", []) + [f"A05 Error: {exc}"],
         }
+
+
+def node_a06_deadline_intelligence(state: ProviderPreIdrState) -> Dict[str, Any]:
+    """
+    Agent A06: Deadline Intelligence Node.
+    
+    Calculates statutory dispute resolution deadlines under 45 CFR § 149
+    (Open Negotiation 30 business days, IDR Initiation 4 business days, etc.)
+    with local Ollama procedural narrative generation.
+    """
+    from datetime import date
+    from backend.app.modules.provider_preidr.agents.a06_deadline_intelligence.agent import (
+        DeadlineIntelligenceAgent,
+    )
+    from backend.app.modules.provider_preidr.agents.a06_deadline_intelligence.schemas import (
+        A06DeadlineRequest,
+    )
+
+    claim_id = state.get("claim_id")
+    org_id = state.get("organization_id")
+
+    if not claim_id:
+        return {
+            "current_step": "a06_deadline_intelligence",
+            "errors": state.get("errors", []) + ["Missing claim_id for A06 Deadline Intelligence."],
+        }
+
+    # Resolve remittance / trigger date
+    remit_str = state.get("remittance_date")
+    remit_date = date.today()
+    if remit_str:
+        try:
+            remit_date = date.fromisoformat(str(remit_str).strip()[:10])
+        except Exception:
+            pass
+
+    regime = state.get("idr_statutory_regime") or "FEDERAL_NSA"
+    state_code = state.get("state_of_service")
+
+    req = A06DeadlineRequest(
+        claim_id=claim_id,
+        organization_id=org_id,
+        remittance_date=remit_date,
+        statutory_regime=regime,
+        state_of_service=state_code,
+        include_llm_narrative=True,
+    )
+
+    agent = DeadlineIntelligenceAgent()
+    try:
+        output = agent.evaluate(req)
+        return {
+            "current_step": "a06_deadline_intelligence",
+            "next_deadline_name": output.next_deadline_name,
+            "next_deadline_date": output.next_deadline_date.isoformat() if output.next_deadline_date else None,
+            "business_days_to_next_deadline": output.business_days_to_next_deadline,
+            "overall_deadline_urgency": output.overall_urgency.value,
+            "is_deadline_expired": output.is_expired,
+            "deadline_milestones": [m.model_dump(mode="json") for m in output.milestones],
+            "deadline_procedural_narrative": output.procedural_narrative,
+            "deadline_recommended_actions": output.recommended_actions,
+            "deadline_analysis": output.model_dump(mode="json"),
+        }
+    except Exception as exc:
+        logger.warning(f"A06 failed to evaluate dispute deadlines: {exc}")
+        return {
+            "current_step": "a06_deadline_intelligence",
+            "errors": state.get("errors", []) + [f"A06 Error: {exc}"],
+        }

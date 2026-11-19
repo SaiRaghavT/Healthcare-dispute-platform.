@@ -14,6 +14,7 @@ from backend.app.modules.provider_preidr.graph.nodes import (
     node_a03_underpayment_detection,
     node_a04_carc_rarc,
     node_a05_federal_idr_eligibility,
+    node_a06_deadline_intelligence,
 )
 from backend.app.modules.provider_preidr.graph.state import ProviderPreIdrState
 
@@ -53,6 +54,7 @@ def build_provider_preidr_graph() -> StateGraph:
     workflow.add_node("a03_underpayment_detection", node_a03_underpayment_detection)
     workflow.add_node("a04_carc_rarc", node_a04_carc_rarc)
     workflow.add_node("a05_federal_idr_eligibility", node_a05_federal_idr_eligibility)
+    workflow.add_node("a06_deadline_intelligence", node_a06_deadline_intelligence)
 
     # Entry point
     workflow.set_entry_point("a01_intake")
@@ -96,9 +98,10 @@ def build_provider_preidr_graph() -> StateGraph:
     workflow.add_edge("a03_underpayment_detection", "a04_carc_rarc")
 
     # Phase 3: Regulatory and Evidence Assessment
-    # Independent assessment branches: A05 (Federal IDR Eligibility) & A10 (Evidence Readiness)
+    # Assessment branches: A05 (Federal IDR Eligibility), A06 (Deadline Intelligence) & A10 (Evidence Readiness)
     workflow.add_edge("a04_carc_rarc", "a05_federal_idr_eligibility")
-    workflow.add_edge("a05_federal_idr_eligibility", "a10_evidence_readiness")
+    workflow.add_edge("a05_federal_idr_eligibility", "a06_deadline_intelligence")
+    workflow.add_edge("a06_deadline_intelligence", "a10_evidence_readiness")
     workflow.add_edge("a10_evidence_readiness", END)
 
     return workflow.compile()

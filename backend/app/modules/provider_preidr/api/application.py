@@ -28,6 +28,9 @@ from backend.app.modules.provider_preidr.agents.a04_carc_rarc_intelligence.route
 from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.router import (
     router as federal_idr_router,
 )
+from backend.app.modules.provider_preidr.agents.a06_deadline_intelligence.router import (
+    router as deadline_intelligence_router,
+)
 from backend.app.modules.provider_preidr.api.workflow import (
     router as workflow_router,
 )
@@ -66,6 +69,10 @@ app.include_router(
 )
 app.include_router(
     federal_idr_router,
+    prefix="/api/v1/provider-preidr",
+)
+app.include_router(
+    deadline_intelligence_router,
     prefix="/api/v1/provider-preidr",
 )
 app.include_router(

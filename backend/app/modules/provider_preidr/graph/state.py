@@ -105,6 +105,19 @@ class ProviderPreIdrState(TypedDict, total=False):
     idr_eligibility_analysis: Optional[Dict[str, Any]]
 
     # -------------------------------------------------------------------------
+    # A06: Deadline Intelligence Engine (45 CFR § 149.510)
+    # -------------------------------------------------------------------------
+    next_deadline_name: Optional[str]
+    next_deadline_date: Optional[str]
+    business_days_to_next_deadline: Optional[int]
+    overall_deadline_urgency: Optional[str]
+    is_deadline_expired: Optional[bool]
+    deadline_milestones: List[Dict[str, Any]]
+    deadline_procedural_narrative: Optional[str]
+    deadline_recommended_actions: List[str]
+    deadline_analysis: Optional[Dict[str, Any]]
+
+    # -------------------------------------------------------------------------
     # Execution Metadata & Control
     # -------------------------------------------------------------------------
     current_step: str

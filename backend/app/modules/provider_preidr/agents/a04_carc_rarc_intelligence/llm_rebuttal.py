@@ -44,13 +44,33 @@ class CarcRarcLLMRebuttalService:
         self,
         llm_caller: Optional[Callable[[str], str]] = None,
         model_name: Optional[str] = None,
+        ollama_base_url: Optional[str] = None,
     ) -> None:
         self.custom_caller = llm_caller
+        self.ollama_base_url = ollama_base_url or os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+        self.ollama_model = os.getenv("OLLAMA_MODEL", "llama3.2:latest")
         self.model_name = model_name or os.getenv("GROK_MODEL") or os.getenv("OPENAI_MODEL", "openai/gpt-oss-120b")
+        self._ollama_checked = False
+        self._ollama_is_online = False
+
+    def _check_ollama(self) -> bool:
+        """Ping local Ollama instance once to verify availability."""
+        if self._ollama_checked:
+            return self._ollama_is_online
+        try:
+            import httpx
+            res = httpx.get(f"{self.ollama_base_url}/api/tags", timeout=1.0)
+            self._ollama_is_online = (res.status_code == 200)
+        except Exception:
+            self._ollama_is_online = False
+        self._ollama_checked = True
+        return self._ollama_is_online
 
     def is_available(self) -> bool:
-        """Check if any LLM API provider key is available in the environment."""
+        """Check if any LLM API provider (local Ollama, Grok, Groq, OpenAI, Gemini) is available."""
         if self.custom_caller:
+            return True
+        if self._check_ollama():
             return True
         return bool(
             os.getenv("GROK_API_KEY")
@@ -61,11 +81,34 @@ class CarcRarcLLMRebuttalService:
         )
 
     def _call_llm(self, prompt: str) -> str:
-        """Execute LLM call across configured providers."""
+        """Execute LLM call across configured providers, prioritizing local Ollama."""
         if self.custom_caller:
             return self.custom_caller(prompt)
 
-        # 1. Grok / Groq Provider
+        # 1. Local Ollama Provider (System Local)
+        if self._check_ollama():
+            try:
+                import httpx
+                payload = {
+                    "model": self.ollama_model,
+                    "prompt": f"{_REBUTTAL_SYSTEM_PROMPT}\n\nTask Instructions:\n{prompt}",
+                    "format": "json",
+                    "stream": False,
+                    "options": {
+                        "num_predict": 350,
+                        "temperature": 0.1,
+                    },
+                }
+                res = httpx.post(f"{self.ollama_base_url}/api/generate", json=payload, timeout=30.0)
+                if res.status_code == 200:
+                    resp_json = res.json()
+                    response_text = resp_json.get("response")
+                    if response_text and response_text.strip():
+                        return response_text
+            except Exception as exc:
+                logger.warning(f"Local Ollama ({self.ollama_model}) call failed or timed out: {exc}, falling back to cloud providers.")
+
+        # 2. Grok / Groq Provider
         grok_key = os.getenv("GROK_API_KEY") or os.getenv("XAI_API_KEY")
         if grok_key:
             try:
@@ -91,9 +134,8 @@ class CarcRarcLLMRebuttalService:
                 return response.choices[0].message.content or "{}"
             except Exception as exc:
                 logger.warning(f"Grok/Groq LLM rebuttal call failed: {exc}")
-                raise
 
-        # 2. OpenAI Provider
+        # 3. OpenAI Provider
         openai_key = os.getenv("OPENAI_API_KEY")
         if openai_key:
             try:
@@ -111,9 +153,8 @@ class CarcRarcLLMRebuttalService:
                 return response.choices[0].message.content or "{}"
             except Exception as exc:
                 logger.warning(f"OpenAI LLM rebuttal call failed: {exc}")
-                raise
 
-        # 3. Gemini Provider
+        # 4. Gemini Provider
         gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
         if gemini_key:
             try:
@@ -126,9 +167,8 @@ class CarcRarcLLMRebuttalService:
                 return response.text or "{}"
             except Exception as exc:
                 logger.warning(f"Gemini LLM rebuttal call failed: {exc}")
-                raise
 
-        raise RuntimeError("No LLM provider configured.")
+        raise RuntimeError("No LLM provider available or reachable.")
 
     def generate_rebuttal(
         self,
@@ -172,10 +212,30 @@ class CarcRarcLLMRebuttalService:
                     clean_json = re.sub(r"^```(?:json)?\s*", "", clean_json)
                     clean_json = re.sub(r"\s*```$", "", clean_json)
 
-                data = json.loads(clean_json)
-                rebuttal_text = data.get("rebuttal_text", "").strip()
-                dispute_arguments = data.get("dispute_arguments", [])
-                conf_val = Decimal(str(round(data.get("confidence", 0.95), 2)))
+                rebuttal_text = ""
+                dispute_arguments: List[str] = []
+                conf_val = Decimal("0.95")
+
+                try:
+                    data = json.loads(clean_json)
+                    rebuttal_text = str(data.get("rebuttal_text") or data.get("rebuttal") or "").strip()
+                    raw_args = data.get("dispute_arguments") or []
+                    if isinstance(raw_args, list):
+                        for item in raw_args:
+                            if isinstance(item, dict):
+                                dispute_arguments.append(str(item.get("argument") or item.get("text") or list(item.values())[0]))
+                            elif item:
+                                dispute_arguments.append(str(item))
+                    if "confidence" in data:
+                        conf_val = Decimal(str(round(float(data["confidence"]), 2)))
+                except Exception:
+                    # Robust extraction if token output ended before closing bracket
+                    m_reb = re.search(r'"rebuttal_text"\s*:\s*"((?:[^"\\]|\\.)*)', clean_json)
+                    if m_reb:
+                        rebuttal_text = m_reb.group(1).replace(r'\"', '"').strip()
+                    if '"dispute_arguments"' in clean_json:
+                        raw_args = re.findall(r'"([^"\\]+)"', clean_json.split('"dispute_arguments"')[-1])
+                        dispute_arguments = [arg for arg in raw_args if len(arg) > 5 and arg != "dispute_arguments"]
 
                 if rebuttal_text and dispute_arguments:
                     return rebuttal_text, dispute_arguments, conf_val, True

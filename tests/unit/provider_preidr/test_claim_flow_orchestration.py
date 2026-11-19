@@ -142,6 +142,13 @@ def test_workflow_executes_full_spine_to_underpayment(test_org_id, test_claim_id
     assert result["idr_federal_admin_fee"] == "15.00"
     assert "idr_eligibility_analysis" in result
 
+    # Assert A06 Deadline Intelligence executed in Phase 3
+    assert result["next_deadline_name"] is not None
+    assert result["business_days_to_next_deadline"] is not None
+    assert len(result["deadline_milestones"]) == 5
+    assert result["overall_deadline_urgency"] in ("HEALTHY", "WARNING", "CRITICAL", "EXPIRED")
+    assert "deadline_analysis" in result
+
     # Assert A10 Evidence Readiness evaluated in Phase 3
     assert result["current_step"] == "a10_evidence_readiness"
     assert "readiness_status" in result
