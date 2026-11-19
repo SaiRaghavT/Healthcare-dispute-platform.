@@ -67,12 +67,13 @@ def build_provider_preidr_graph() -> StateGraph:
         },
     )
 
-    # A08 -> A09 -> A10 -> Remittance Bridge
+    # Phase 1: Claim Intake and Document Processing
+    # A01 -> A08 -> A09 -> Remittance Bridge
     workflow.add_edge("a08_document_intake", "a09_document_intelligence")
-    workflow.add_edge("a09_document_intelligence", "a10_evidence_readiness")
-    workflow.add_edge("a10_evidence_readiness", "bridge_remittance")
+    workflow.add_edge("a09_document_intelligence", "bridge_remittance")
 
-    # Conditional checkpoint for A02
+    # Phase 2: Claim Financial and CARC/RARC Analysis
+    # Conditional checkpoint for A02: requires active remittance evidence
     workflow.add_conditional_edges(
         "bridge_remittance",
         route_after_remittance_bridge,
@@ -93,7 +94,11 @@ def build_provider_preidr_graph() -> StateGraph:
     )
 
     workflow.add_edge("a03_underpayment_detection", "a04_carc_rarc")
+
+    # Phase 3: Regulatory and Evidence Assessment
+    # Independent assessment branches: A05 (Federal IDR Eligibility) & A10 (Evidence Readiness)
     workflow.add_edge("a04_carc_rarc", "a05_federal_idr_eligibility")
-    workflow.add_edge("a05_federal_idr_eligibility", END)
+    workflow.add_edge("a05_federal_idr_eligibility", "a10_evidence_readiness")
+    workflow.add_edge("a10_evidence_readiness", END)
 
     return workflow.compile()
