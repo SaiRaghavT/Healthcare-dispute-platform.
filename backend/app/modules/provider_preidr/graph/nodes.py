@@ -396,3 +396,78 @@ def node_a04_carc_rarc(state: ProviderPreIdrState) -> Dict[str, Any]:
             "current_step": "a04_carc_rarc_intelligence",
             "errors": state.get("errors", []) + [f"A04 Error: {exc}"],
         }
+
+
+def node_a05_federal_idr_eligibility(state: ProviderPreIdrState) -> Dict[str, Any]:
+    """
+    Agent A05: Federal IDR Eligibility Node.
+    
+    Evaluates statutory compliance under 45 CFR § 149 (plan coverage, OON status,
+    service scope, state specified law routing, and $15 federal administrative fee).
+    """
+    from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.agent import (
+        FederalIdrEligibilityAgent,
+    )
+    from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.schemas import (
+        A05EligibilityRequest,
+        CoverageType,
+        NetworkStatus,
+    )
+
+    claim_id = state.get("claim_id")
+    org_id = state.get("organization_id")
+
+    if not claim_id:
+        return {
+            "current_step": "a05_federal_idr_eligibility",
+            "errors": state.get("errors", []) + ["Missing claim_id for A05 IDR eligibility evaluation."],
+        }
+
+    # Extract coverage type
+    cov = state.get("idr_coverage_type") or state.get("coverage_type") or CoverageType.COMMERCIAL_SELF_INSURED.value
+    # Extract network status
+    net = state.get("network_status") or NetworkStatus.OUT_OF_NETWORK.value
+    # Extract place of service
+    pos = state.get("place_of_service") or "23"
+    # Extract service category
+    svc_cat = state.get("service_category")
+    # Facility network status
+    fac_net = state.get("facility_network_status", "UNKNOWN")
+    # Specialty
+    specialty = state.get("provider_specialty")
+    # State of service
+    state_code = state.get("state_of_service")
+    # Notice & Consent
+    consent = state.get("notice_and_consent_given", False)
+
+    req = A05EligibilityRequest(
+        claim_id=claim_id,
+        organization_id=org_id,
+        coverage_type=cov,
+        network_status=net,
+        place_of_service=pos,
+        service_category=svc_cat,
+        facility_network_status=fac_net,
+        provider_specialty=specialty,
+        state_of_service=state_code,
+        notice_and_consent_given=consent,
+    )
+
+    agent = FederalIdrEligibilityAgent()
+    try:
+        output = agent.evaluate(req)
+        return {
+            "current_step": "a05_federal_idr_eligibility",
+            "is_idr_eligible": output.is_eligible,
+            "idr_statutory_regime": output.statutory_regime.value,
+            "idr_service_type": output.service_type.value,
+            "idr_coverage_type": output.coverage_type.value,
+            "idr_federal_admin_fee": str(output.federal_admin_fee),
+            "idr_eligibility_analysis": output.model_dump(mode="json"),
+        }
+    except Exception as exc:
+        logger.warning(f"A05 failed to evaluate IDR eligibility: {exc}")
+        return {
+            "current_step": "a05_federal_idr_eligibility",
+            "errors": state.get("errors", []) + [f"A05 Error: {exc}"],
+        }
