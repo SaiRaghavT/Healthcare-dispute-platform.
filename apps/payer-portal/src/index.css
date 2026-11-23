@@ -2,24 +2,24 @@
   font-family: Inter, 'Segoe UI', sans-serif;
   line-height: 1.5;
   font-weight: 400;
-  color: #111111;
-  background: #f8f8f8;
+  color: #34443A;
+  background: #F6F2E8;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  --page-bg: #f8f8f8;
-  --panel-bg: #ffffff;
-  --panel-soft: #fafafa;
-  --ink: #171717;
-  --muted: #737373;
-  --border: #e5e5e5;
-  --accent: #f97316;
-  --accent-dark: #ea580c;
-  --accent-soft: #fff7ed;
-  --sidebar-bg: #262626;
-  --sidebar-muted: rgba(255,255,255,0.72);
-  --shadow: 0 2px 8px rgba(17,17,17,0.04);
+  --page-bg: #F6F2E8;
+  --panel-bg: #fffdf8;
+  --panel-soft: #DCE8DC;
+  --ink: #34443A;
+  --muted: #657269;
+  --border: #E9E4D8;
+  --accent: #738B76;
+  --accent-dark: #34443A;
+  --accent-soft: #DCE8DC;
+  --sidebar-bg: #34443A;
+  --sidebar-muted: rgba(246,242,232,0.78);
+  --shadow: 0 2px 8px rgba(52,68,58,0.08);
 }
 
 * {
@@ -65,10 +65,10 @@ p {
   position: fixed;
   bottom: 1.5rem;
   right: 1.5rem;
-  background: #111111;
+  background: #34443A;
   color: #ffffff;
   padding: 0.8rem 1rem;
   border-radius: 10px;
-  box-shadow: 0 16px 40px rgba(17,17,17,0.2);
+  box-shadow: 0 16px 40px rgba(52,68,58,0.2);
   z-index: 1000;
 }

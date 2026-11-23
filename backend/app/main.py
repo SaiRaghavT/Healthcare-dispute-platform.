@@ -29,6 +29,8 @@ from backend.app.api.preidr_workflow import (
     router as preidr_workflow_router,
 )
 from backend.app.api.tenant_admin import router as tenant_admin_router
+from backend.app.api.crm import router as payer_crm_router
+from backend.app.api.claims import router as claim_lifecycle_router
 
 
 is_production = os.getenv("APP_ENV", "").casefold() == "production"
@@ -103,6 +105,8 @@ app.include_router(data_validation_router)
 # Coordinated PY-01 to PY-04 workflow API
 app.include_router(preidr_workflow_router)
 app.include_router(tenant_admin_router)
+app.include_router(payer_crm_router)
+app.include_router(claim_lifecycle_router)
 
 
 @app.get("/", tags=["Health"])

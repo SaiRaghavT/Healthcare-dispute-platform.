@@ -173,6 +173,43 @@ class DisputeRepositoryTests(unittest.TestCase):
             Decimal("999999999999.99"),
         )
 
+    def test_crm_list_is_tenant_scoped_and_preserves_money_as_strings(self):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [
+            (
+                "PD-CRM", "CLM-CRM", "Provider", "Member",
+                date(2026, 10, 15), date(2026, 10, 16), date(2027, 1, 1),
+                "Reviewer", Decimal("100.00"), Decimal("500.00"),
+                Decimal("400.00"), Decimal("350.00"), Decimal("50.00"),
+                Decimal("0.00"), "Payment review", "Pre-IDR Review", "Pending",
+                "Normal", "PROFESSIONAL", "11", False,
+                UUID("00000000-0000-0000-0000-000000000088"),
+                UUID("00000000-0000-0000-0000-000000000099"), "COMPLETED",
+                {"PY-01": "COMPLETED"},
+            )
+        ]
+
+        with patch.object(repo, "get_db_connection", return_value=connection):
+            result = repo.list_crm_disputes(TENANT_ID, limit=25, offset=5)
+
+        query, params = cursor.execute.call_args.args
+        self.assertIn("WHERE d.organization_id = %s", query)
+        self.assertIn("execution.organization_id = d.organization_id", query)
+        self.assertEqual(params, (UUID(TENANT_ID), 25, 5))
+        self.assertEqual(result[0]["amount"], "100.00")
+        self.assertEqual(result[0]["claimRecordId"], "00000000-0000-0000-0000-000000000088")
+        self.assertEqual(result[0]["workflowId"], "00000000-0000-0000-0000-000000000099")
+        self.assertEqual(result[0]["agentStatus"], {"PY-01": "COMPLETED"})
+
+    def test_crm_list_bounds_pagination_before_connecting(self):
+        with patch.object(repo, "get_db_connection") as connect:
+            with self.assertRaises(ValueError):
+                repo.list_crm_disputes(TENANT_ID, limit=201)
+            with self.assertRaises(ValueError):
+                repo.list_crm_disputes(TENANT_ID, offset=-1)
+        connect.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

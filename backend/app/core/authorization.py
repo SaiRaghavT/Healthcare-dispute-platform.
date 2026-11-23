@@ -27,6 +27,11 @@ class Role(str, Enum):
 
 
 class Permission(str, Enum):
+    CLAIM_READ = "claim:read"
+    CLAIM_SUBMIT = "claim:submit"
+    CLAIM_ADJUDICATE = "claim:adjudicate"
+    CLAIM_PAYMENT_SIMULATE = "claim:payment_simulate"
+    CLAIM_DISPUTE_INITIATE = "claim:dispute_initiate"
     DISPUTE_INTAKE = "dispute:intake"
     DOCUMENT_ANALYZE = "document:analyze"
     CLAIM_RECONCILIATION = "claim:reconcile"
@@ -41,6 +46,11 @@ ROLE_PERMISSIONS = {
     Role.PAYER_ADMINISTRATOR: frozenset(Permission),
     Role.DISPUTE_ANALYST: frozenset(
         {
+            Permission.CLAIM_READ,
+            Permission.CLAIM_SUBMIT,
+            Permission.CLAIM_ADJUDICATE,
+            Permission.CLAIM_PAYMENT_SIMULATE,
+            Permission.CLAIM_DISPUTE_INITIATE,
             Permission.DISPUTE_INTAKE,
             Permission.DOCUMENT_ANALYZE,
             Permission.CLAIM_RECONCILIATION,
@@ -51,6 +61,7 @@ ROLE_PERMISSIONS = {
     ),
     Role.REVIEWER: frozenset(
         {
+            Permission.CLAIM_READ,
             Permission.DOCUMENT_ANALYZE,
             Permission.CLAIM_RECONCILIATION,
             Permission.DISPUTE_VALIDATION,
@@ -58,7 +69,7 @@ ROLE_PERMISSIONS = {
             Permission.WORKFLOW_REVIEW,
         }
     ),
-    Role.READ_ONLY_AUDITOR: frozenset({Permission.WORKFLOW_READ}),
+    Role.READ_ONLY_AUDITOR: frozenset({Permission.WORKFLOW_READ, Permission.CLAIM_READ}),
 }
 
 

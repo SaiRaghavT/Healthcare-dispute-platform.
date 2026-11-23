@@ -1,0 +1,95 @@
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
+
+async function request(path, accessToken, options = {}) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...options.headers,
+    },
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(body.detail || `CRM API request failed (${response.status}).`)
+  }
+  return body
+}
+
+export async function getCrmDisputes(accessToken, offset = 0) {
+  return request(`/api/payer-crm/disputes?limit=100&offset=${offset}`, accessToken)
+}
+
+export async function getLlmConfigurationStatus(accessToken) {
+  return request('/api/payer-crm/llm-status', accessToken)
+}
+
+export async function getClaims(accessToken) {
+  return request('/api/claims?limit=200', accessToken)
+}
+
+export async function getClaim(accessToken, claimId) {
+  return request(`/api/claims/${encodeURIComponent(claimId)}`, accessToken)
+}
+
+export async function getClaimPayments(accessToken) {
+  return request('/api/claims/payments?limit=200', accessToken)
+}
+
+export async function getClaimRemittances(accessToken) {
+  return request('/api/claims/remittances?limit=200', accessToken)
+}
+
+export async function getClaimDashboard(accessToken) {
+  return request('/api/claims/dashboard', accessToken)
+}
+
+export async function submitClaim(accessToken, claim) {
+  return request('/api/claims', accessToken, { method: 'POST', body: JSON.stringify(claim) })
+}
+
+export async function adjudicateClaim(accessToken, claimId, payload) {
+  return request(`/api/claims/${encodeURIComponent(claimId)}/adjudicate`, accessToken, {
+    method: 'POST', body: JSON.stringify(payload),
+  })
+}
+
+export async function simulateClaimPayment(accessToken, claimId) {
+  return request(`/api/claims/${encodeURIComponent(claimId)}/process-payment`, accessToken, { method: 'POST' })
+}
+
+export async function initiateClaimDispute(accessToken, claimId, payload) {
+  return request(`/api/claims/${encodeURIComponent(claimId)}/initiate-dispute`, accessToken, {
+    method: 'POST', body: JSON.stringify(payload),
+  })
+}
+
+export async function runPreIdrWorkflow(accessToken, dispute, claimRecordId, file) {
+  const form = new FormData()
+  form.append('dispute', JSON.stringify({ ...dispute, claimRecordId }))
+  form.append('file', file)
+  const response = await fetch(`${API_BASE_URL}/api/payer-preidr/workflows/run`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Idempotency-Key': crypto.randomUUID() },
+    body: form,
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok && response.status !== 207) throw new Error(body.detail?.message || body.detail || `Pre-IDR request failed (${response.status}).`)
+  return body
+}
+
+export async function getWorkflowResult(accessToken, workflowId) {
+  return request(`/api/payer-preidr/workflows/${encodeURIComponent(workflowId)}/result`, accessToken)
+}
+
+export async function getWorkflowReview(accessToken, workflowId) {
+  return request(`/api/payer-preidr/workflows/${encodeURIComponent(workflowId)}/review`, accessToken)
+}
+
+export async function submitWorkflowReview(accessToken, workflowId, action, reason) {
+  return request(`/api/payer-preidr/workflows/${encodeURIComponent(workflowId)}/review`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify({ action, reason }),
+  })
+}

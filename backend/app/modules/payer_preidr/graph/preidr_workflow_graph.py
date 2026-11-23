@@ -639,6 +639,33 @@ def run_py01(state: PreIDRWorkflowState) -> dict[str, Any]:
                 "duplicate_check_review_required": duplicate_status == "INDETERMINATE",
                 "agent_status": statuses,
             }
+        claim_record_id = payload.get("claimRecordId")
+        if claim_record_id:
+            if not isinstance(claim_record_id, str):
+                return _failed(
+                    state, "PY-01", "INVALID_CLAIM_LINK",
+                    "Claim linkage is invalid.", failure_category="INVALID_INPUT",
+                )
+            linked_dispute = dispute_repository.find_dispute_by_claim_record_id(
+                claim_record_id, state["organization_id"]
+            )
+            if not linked_dispute:
+                return _failed(
+                    state, "PY-01", "CLAIM_DISPUTE_NOT_INITIATED",
+                    "A claim must be formally initiated as a dispute before Pre-IDR processing.",
+                    failure_category="BUSINESS_RULE",
+                )
+            dispute_repository.link_claim_dispute_workflow(
+                claim_record_id, state["organization_id"], state["workflow_id"]
+            )
+            statuses = dict(state.get("agent_status", {}))
+            statuses["PY-01"] = "COMPLETED"
+            return {
+                "dispute": linked_dispute,
+                "duplicate_check_status": "COMPLETED",
+                "duplicate_check_review_required": False,
+                "agent_status": statuses,
+            }
         existing = _find_existing_with_retry(payload, state["organization_id"])
         result = DisputeIntakeAgent().register(
             payload,

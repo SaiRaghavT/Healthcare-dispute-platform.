@@ -1,6 +1,7 @@
 # Healthcare Dispute Platform — Payer Portal
 
-Frontend-only payer workflow prototype for synthetic disputes, Pre-IDR review, negotiation, IDR tracking, and CRM follow-up.
+Payer CRM for tenant-scoped claims, simulated payments, remittances, disputes,
+Pre-IDR workflow results, reviewer actions, agent monitoring, and reports.
 
 ## Run locally
 
@@ -15,6 +16,14 @@ The payer portal uses `http://127.0.0.1:5180/` and fails rather than silently sw
 
 ## Demo behavior
 
+- **CRM** connects to authenticated claims and payer-dispute APIs, persisted
+  workflow result/review endpoints, and reviewer actions. Enter an OIDC bearer access
+  token obtained through your approved identity provider. It is held in page
+  memory only and cleared on disconnect or reload. Set `VITE_API_BASE_URL` if
+  the API is not at `http://127.0.0.1:8000`.
+- Claim and dispute records are loaded from PostgreSQL through the API.
+  Payment actions only create simulated payment and remittance records.
+
 - Dispute, task, and document metadata are stored in browser `localStorage`.
 - Use **Dispute Queue → Start new dispute intake** to create a mock intake. Intake checks required fields and flags duplicate claim/provider/member/service-date combinations before saving.
 - Follow the case workflow in order: **Dispute Intake → Pre-IDR Review → Open Negotiation → IDR Management → Payment & Closure**. Eligibility, IDR readiness, payment, and closure actions are gated by their required mock data.
@@ -26,4 +35,5 @@ The payer portal uses `http://127.0.0.1:5180/` and fails rather than silently sw
 - Mock member, claim, eligibility, QPA, negotiation, and IDR values are synthetic and illustrative.
 - Use **Reset Demo Data** in the header to restore the starter dataset.
 
-The service modules under `src/services/` isolate the current local demo behavior for later backend integration.
+The CRM API adapter lives in `src/services/crmApi.js`. The legacy local demo
+portal code is retained for reference and is not the default application.

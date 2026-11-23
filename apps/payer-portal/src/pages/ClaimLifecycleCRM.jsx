@@ -1,0 +1,313 @@
+import { useMemo, useState } from 'react'
+import {
+  adjudicateClaim,
+  getClaim,
+  getClaimDashboard,
+  getClaimPayments,
+  getClaimRemittances,
+  getClaims,
+  getCrmDisputes,
+  getLlmConfigurationStatus,
+  getWorkflowResult,
+  getWorkflowReview,
+  initiateClaimDispute,
+  runPreIdrWorkflow,
+  simulateClaimPayment,
+  submitWorkflowReview,
+  submitClaim,
+} from '../services/crmApi'
+
+const claimStages = ['SUBMITTED', 'VALIDATED', 'ADJUDICATED', 'PAYMENT_PROCESSED', 'REMITTANCE_GENERATED']
+const disputeStages = ['INITIATED', 'REGISTERED', 'RECONCILED', 'VALIDATED', 'PRE_IDR_PREPARED', 'HUMAN_REVIEW', 'NEGOTIATION_IDR']
+const nav = ['Dashboard', 'Claims', 'Payments', 'Remittance', 'Disputes', 'Agent Monitoring', 'Reports']
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : 'The request could not be completed.'
+}
+
+function Lifecycle({ stages, active, title }) {
+  const index = stages.indexOf(active)
+  return (
+    <div className="lc-tracker" aria-label={title}>
+      {stages.map((stage, position) => (
+        <div key={stage} className={`lc-step ${position < index ? 'done' : position === index ? 'current' : ''}`}>
+          <span>{position < index ? '✓' : position + 1}</span><small>{stage.replaceAll('_', ' ')}</small>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function Status({ value }) {
+  const tone = value === 'FAILED' || value === 'REJECTED' ? 'danger'
+    : value === 'COMPLETED' || value === 'VALIDATED' || value === 'ADJUDICATED' || value === 'REMITTANCE_GENERATED' ? 'success'
+      : value === 'SIMULATED' || value === 'PENDING_REVIEW' ? 'info' : 'neutral'
+  return <span className={`lc-status ${tone}`}>{value || 'UNKNOWN'}</span>
+}
+
+function DataTable({ headers, rows, empty = 'No records found.' }) {
+  return rows.length ? (
+    <div className="lc-table-wrap"><table className="data-table"><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>{rows}</tbody></table></div>
+  ) : <p className="empty-message">{empty}</p>
+}
+
+export default function ClaimLifecycleCRM() {
+  const [tokenDraft, setTokenDraft] = useState('')
+  const [token, setToken] = useState('')
+  const [activePage, setActivePage] = useState('Dashboard')
+  const [claims, setClaims] = useState([])
+  const [payments, setPayments] = useState([])
+  const [remittances, setRemittances] = useState([])
+  const [disputes, setDisputes] = useState([])
+  const [dashboard, setDashboard] = useState(null)
+  const [llmStatus, setLlmStatus] = useState(null)
+  const [selectedId, setSelectedId] = useState('')
+  const [selectedClaim, setSelectedClaim] = useState(null)
+  const [selectedDispute, setSelectedDispute] = useState(null)
+  const [workflowResult, setWorkflowResult] = useState(null)
+  const [review, setReview] = useState(null)
+  const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState('ALL')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const [intake, setIntake] = useState({ claim_number: '', provider_name: '', provider_npi: '', member_id: '', service_date: '', claim_type: 'PROFESSIONAL', procedure_code: '', diagnosis_code: '', billed_amount: '' })
+  const [adjudication, setAdjudication] = useState({ allowed_amount: '', member_responsibility: '', covered: true, denial_code: '', reviewer_note: '' })
+  const [disputeForm, setDisputeForm] = useState(() => ({ provider_formally_initiates: false, reason: '', amount_in_dispute: '', received_date: new Date().toISOString().slice(0, 10), deadline: '', assigned_reviewer: '' }))
+  const [documentFile, setDocumentFile] = useState(null)
+  const [reviewReason, setReviewReason] = useState('Reviewed claim and workflow evidence.')
+
+  const filteredClaims = useMemo(() => claims.filter((claim) => {
+    const matchesQuery = `${claim.claim_number} ${claim.provider_name} ${claim.member_id}`.toLowerCase().includes(query.toLowerCase())
+    return matchesQuery && (statusFilter === 'ALL' || claim.status === statusFilter)
+  }), [claims, query, statusFilter])
+  const filteredDisputes = useMemo(() => disputes.filter((dispute) => (
+    `${dispute.id} ${dispute.claimId} ${dispute.provider} ${dispute.member}`.toLowerCase().includes(query.toLowerCase())
+  )), [disputes, query])
+
+  const refreshAll = async (accessToken) => {
+    const [claimPage, paymentPage, remitPage, disputePage, summary, llm] = await Promise.all([
+      getClaims(accessToken), getClaimPayments(accessToken), getClaimRemittances(accessToken),
+      getCrmDisputes(accessToken), getClaimDashboard(accessToken), getLlmConfigurationStatus(accessToken),
+    ])
+    setClaims(claimPage.claims)
+    setPayments(paymentPage.payments)
+    setRemittances(remitPage.remittances)
+    setDisputes(disputePage.disputes)
+    setDashboard(summary)
+    setLlmStatus(llm)
+    setSelectedId((current) => claimPage.claims.some((item) => item.id === current) ? current : (claimPage.claims[0]?.id ?? ''))
+  }
+
+  const connect = async (event) => {
+    event.preventDefault()
+    const candidate = tokenDraft.trim()
+    if (!candidate) return setError('Enter an OIDC bearer access token.')
+    setBusy(true); setError('')
+    try {
+      await refreshAll(candidate)
+      setToken(candidate)
+      setTokenDraft('')
+      setNotice('Connected to the authenticated payer API.')
+    } catch (requestError) { setError(errorMessage(requestError)) } finally { setBusy(false) }
+  }
+
+  const disconnect = () => {
+    setToken(''); setTokenDraft(''); setClaims([]); setPayments([]); setRemittances([]); setDisputes([])
+    setDashboard(null); setLlmStatus(null); setSelectedId(''); setSelectedClaim(null); setSelectedDispute(null)
+    setWorkflowResult(null); setReview(null); setNotice(''); setError('')
+  }
+
+  const refresh = async () => {
+    if (!token) return
+    setBusy(true); setError('')
+    try { await refreshAll(token); setNotice('CRM data refreshed from PostgreSQL.') }
+    catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
+  const selectClaim = async (claimId) => {
+    setSelectedId(claimId); setSelectedDispute(null); setWorkflowResult(null); setReview(null)
+    if (!token) return
+    setBusy(true)
+    try { setSelectedClaim(await getClaim(token, claimId)) }
+    catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
+  const selectDispute = async (dispute) => {
+    setSelectedDispute(dispute); setSelectedClaim(null); setWorkflowResult(null); setReview(null)
+    if (!token || !dispute.workflowId) return
+    setBusy(true)
+    try {
+      const [result, reviewState] = await Promise.all([
+        getWorkflowResult(token, dispute.workflowId), getWorkflowReview(token, dispute.workflowId),
+      ])
+      setWorkflowResult(result); setReview(reviewState)
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
+  const submitNewClaim = async (event) => {
+    event.preventDefault()
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const result = await submitClaim(token, {
+        claim_number: intake.claim_number, provider_name: intake.provider_name, provider_npi: intake.provider_npi,
+        member_id: intake.member_id, service_date: intake.service_date, claim_type: intake.claim_type,
+        lines: [{ line_id: '1', procedure_code: intake.procedure_code, units: '1', billed_amount: intake.billed_amount,
+          diagnosis_codes: intake.diagnosis_code ? [intake.diagnosis_code] : [] }],
+      })
+      await refreshAll(token); setSelectedId(result.claim_id); setActivePage('Claims')
+      setNotice(`Claim ${intake.claim_number} submitted and validated by CL-01.`)
+      setIntake({ claim_number: '', provider_name: '', provider_npi: '', member_id: '', service_date: '', claim_type: 'PROFESSIONAL', procedure_code: '', diagnosis_code: '', billed_amount: '' })
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
+  const runAdjudication = async (event) => {
+    event.preventDefault()
+    if (!selectedClaim) return
+    setBusy(true); setError('')
+    try {
+      await adjudicateClaim(token, selectedClaim.claim_id, {
+        decisions: [{ line_id: selectedClaim.claim.lines[0].line_id, covered: adjudication.covered,
+          allowed_amount: adjudication.allowed_amount, member_responsibility: adjudication.member_responsibility,
+          denial_code: adjudication.denial_code || null }],
+        reviewer_note: adjudication.reviewer_note || null,
+      })
+      await refreshAll(token); await selectClaim(selectedClaim.claim_id)
+      setNotice('CL-02 adjudication and payer payment calculation saved.')
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
+  const simulatePayment = async () => {
+    if (!selectedClaim) return
+    setBusy(true); setError('')
+    try {
+      await simulateClaimPayment(token, selectedClaim.claim_id)
+      await refreshAll(token); await selectClaim(selectedClaim.claim_id)
+      setNotice('CL-03 recorded a simulated payment and generated remittance. No funds were transferred.')
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
+  const initiateDispute = async (event) => {
+    event.preventDefault()
+    if (!selectedClaim) return
+    setBusy(true); setError('')
+    try {
+      await initiateClaimDispute(token, selectedClaim.claim_id, disputeForm)
+      await refreshAll(token); await selectClaim(selectedClaim.claim_id)
+      setNotice('Provider dispute initiation registered through PY-01. The claim remains in its own lifecycle.')
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
+  const startPreIdr = async (event) => {
+    event.preventDefault()
+    if (!selectedClaim?.dispute_id || !documentFile) return setError('Choose a supporting document to start Pre-IDR processing.')
+    setBusy(true); setError('')
+    try {
+      const intakePayload = selectedClaim.claim
+      const response = await runPreIdrWorkflow(token, {
+        claimId: intakePayload.claim_number, provider: intakePayload.provider_name, member: intakePayload.member_id,
+        serviceDate: intakePayload.service_date, receivedDate: disputeForm.received_date,
+        deadline: disputeForm.deadline, assignedUser: disputeForm.assigned_reviewer,
+        amount: disputeForm.amount_in_dispute,
+        billedAmount: selectedClaim.claim_intake_result.total_billed,
+        allowedAmount: selectedClaim.adjudication_result.total_allowed,
+        paidAmount: selectedClaim.payment_result.payment_amount,
+        adjustments: Math.max(0, Number(selectedClaim.claim_intake_result.total_billed) - Number(selectedClaim.adjudication_result.total_allowed)).toFixed(2),
+        memberResponsibility: selectedClaim.adjudication_result.member_responsibility,
+        reason: disputeForm.reason, claimType: intakePayload.claim_type,
+      }, selectedClaim.claim_id, documentFile)
+      await refreshAll(token); setNotice(`Pre-IDR workflow ${response.workflow_id} finished with status ${response.workflow_status}.`)
+      setDocumentFile(null)
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
+  const reviewAction = async (action) => {
+    if (!selectedDispute?.workflowId) return
+    setBusy(true); setError('')
+    try {
+      const result = await submitWorkflowReview(token, selectedDispute.workflowId, action, reviewReason)
+      setReview(result); setNotice(`Reviewer action ${action} recorded.`)
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
+  const claimActiveStage = (claim) => claim.status === 'REMITTANCE_GENERATED' ? 'REMITTANCE_GENERATED'
+    : claim.status === 'ADJUDICATED' ? 'ADJUDICATED' : claim.status
+  const disputeActiveStage = (dispute) => {
+    if (!dispute.workflowId) return 'REGISTERED'
+    const status = dispute.agentStatus || {}
+    if (['Open Negotiation', 'IDR Management', 'Payment & Closure'].includes(dispute.currentStage)) return 'NEGOTIATION_IDR'
+    if (review?.status) return 'HUMAN_REVIEW'
+    if (status['PY-04'] === 'COMPLETED') return 'VALIDATED'
+    if (status['PY-03'] === 'COMPLETED') return 'RECONCILED'
+    if (status['PY-02'] === 'COMPLETED') return 'PRE_IDR_PREPARED'
+    return 'REGISTERED'
+  }
+
+  return (
+    <div className="lc-shell">
+      <aside className="lc-sidebar">
+        <div className="lc-brand"><span className="lc-mark">H</span><div><strong>Healthcare Disputes</strong><small>Claims &amp; payer operations</small></div></div>
+        <nav aria-label="CRM navigation">{nav.map((item) => <button key={item} className={activePage === item ? 'active' : ''} onClick={() => setActivePage(item)}>{item}</button>)}</nav>
+        <div className="lc-sidebar-foot">Two linked, separate lifecycles<br /><strong>Claims → Remittance</strong><br /><strong>Disputes → Pre-IDR review</strong></div>
+      </aside>
+      <main className="lc-main">
+        <header className="lc-topbar"><div><p className="lc-eyebrow">PAYER CRM</p><h1>{activePage}</h1></div><div className="lc-top-actions">{token ? <><Status value={llmStatus?.status || 'unknown'} /><button className="lc-button secondary" onClick={refresh} disabled={busy}>Refresh</button><button className="lc-button secondary" onClick={disconnect}>Disconnect</button></> : null}</div></header>
+        <section className="lc-content">
+          {!token ? <article className="lc-panel lc-connect"><h2>Connect to your authorized workspace</h2><p>Use an OIDC access token from your organization. It stays in memory and clears when you disconnect or reload.</p><form onSubmit={connect}><label>Bearer access token<input type="password" autoComplete="off" value={tokenDraft} onChange={(event) => setTokenDraft(event.target.value)} /></label><button className="lc-button primary" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</button></form></article> : null}
+          {error ? <div className="lc-alert error" role="alert">{error}</div> : null}
+          {notice ? <div className="lc-alert success" role="status">{notice}</div> : null}
+
+          {token && activePage === 'Dashboard' ? <>
+            <div className="lc-metrics">{[['Claims', dashboard?.claims], ['Awaiting validation', dashboard?.submitted], ['Awaiting adjudication', dashboard?.validated], ['Simulated payments', dashboard?.simulated_payments], ['Remittances', dashboard?.remittances], ['Disputes', dashboard?.disputes]].map(([label, value]) => <article className="lc-metric" key={label}><span>{label}</span><strong>{value ?? '—'}</strong></article>)}</div>
+            <div className="lc-two-col"><article className="lc-panel"><h2>Claim lifecycle</h2><Lifecycle title="Claim lifecycle" stages={claimStages} active={claimActiveStage(claims[0] || {})} /><p>Submit → validate → adjudicate → simulate payment → generate remittance.</p></article><article className="lc-panel"><h2>Dispute lifecycle</h2><Lifecycle title="Dispute lifecycle" stages={disputeStages} active={disputes[0] ? disputeActiveStage(disputes[0]) : 'INITIATED'} /><p>A claim becomes a dispute only after a provider formally initiates one.</p></article></div>
+            <article className="lc-panel"><h2>Recent claims</h2><DataTable headers={['Claim', 'Provider', 'Date', 'Billed', 'Status']} rows={claims.slice(0, 6).map((claim) => <tr key={claim.id} onClick={() => { setActivePage('Claims'); selectClaim(claim.id) }}><td>{claim.claim_number}</td><td>{claim.provider_name}</td><td>{claim.service_date}</td><td>${claim.total_billed}</td><td><Status value={claim.status} /></td></tr>)} /></article>
+          </> : null}
+
+          {token && activePage === 'Claims' ? <>
+            <article className="lc-panel"><h2>Submit a claim</h2><form className="lc-form-grid" onSubmit={submitNewClaim}>
+              <label>Claim number<input required maxLength="64" value={intake.claim_number} onChange={(e) => setIntake({ ...intake, claim_number: e.target.value })} /></label>
+              <label>Provider<input required value={intake.provider_name} onChange={(e) => setIntake({ ...intake, provider_name: e.target.value })} /></label>
+              <label>Provider NPI<input required pattern="\d{10}" maxLength="10" value={intake.provider_npi} onChange={(e) => setIntake({ ...intake, provider_npi: e.target.value })} /></label>
+              <label>Member ID<input required value={intake.member_id} onChange={(e) => setIntake({ ...intake, member_id: e.target.value })} /></label>
+              <label>Service date<input required type="date" value={intake.service_date} onChange={(e) => setIntake({ ...intake, service_date: e.target.value })} /></label>
+              <label>Claim type<select value={intake.claim_type} onChange={(e) => setIntake({ ...intake, claim_type: e.target.value })}><option>PROFESSIONAL</option><option>INSTITUTIONAL</option><option>OTHER</option></select></label>
+              <label>Procedure code<input required value={intake.procedure_code} onChange={(e) => setIntake({ ...intake, procedure_code: e.target.value })} /></label>
+              <label>Diagnosis code<input value={intake.diagnosis_code} onChange={(e) => setIntake({ ...intake, diagnosis_code: e.target.value })} /></label>
+              <label>Billed amount<input required type="number" min="0" step="0.01" value={intake.billed_amount} onChange={(e) => setIntake({ ...intake, billed_amount: e.target.value })} /></label>
+              <button className="lc-button primary" disabled={busy}>Submit and validate</button>
+            </form></article>
+            <article className="lc-panel"><div className="lc-panel-head"><h2>Claims</h2><div className="lc-filters"><input placeholder="Search claim, provider or member" value={query} onChange={(e) => setQuery(e.target.value)} /><select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}><option value="ALL">All statuses</option>{claimStages.map((status) => <option key={status}>{status}</option>)}</select></div></div><DataTable headers={['Claim', 'Provider', 'Member', 'Service date', 'Billed', 'Lifecycle']} rows={filteredClaims.map((claim) => <tr key={claim.id} className={selectedId === claim.id ? 'selected' : ''} onClick={() => selectClaim(claim.id)}><td>{claim.claim_number}</td><td>{claim.provider_name}</td><td>{claim.member_id}</td><td>{claim.service_date}</td><td>${claim.total_billed}</td><td><Status value={claim.status} /></td></tr>)} /></article>
+            {selectedClaim ? <article className="lc-panel"><h2>Claim detail · {selectedClaim.claim.claim_number}</h2><Lifecycle title="Claim lifecycle" stages={claimStages} active={claimActiveStage(selectedClaim)} /><p>Provider {selectedClaim.claim.provider_name} · Member {selectedClaim.claim.member_id} · Billed ${selectedClaim.claim_intake_result?.total_billed}</p><p>CL-01 · <Status value={selectedClaim.agent_status?.['CL-01']} />　CL-02 · <Status value={selectedClaim.agent_status?.['CL-02']} />　CL-03 · <Status value={selectedClaim.agent_status?.['CL-03']} /></p>
+              {selectedClaim.claim_status === 'VALIDATED' ? <form className="lc-form-grid compact" onSubmit={runAdjudication}><h3>CL-02 adjudication</h3><label>Allowed amount<input required type="number" min="0" step="0.01" value={adjudication.allowed_amount} onChange={(e) => setAdjudication({ ...adjudication, allowed_amount: e.target.value })} /></label><label>Member responsibility<input required type="number" min="0" step="0.01" value={adjudication.member_responsibility} onChange={(e) => setAdjudication({ ...adjudication, member_responsibility: e.target.value })} /></label><label>Coverage<select value={String(adjudication.covered)} onChange={(e) => setAdjudication({ ...adjudication, covered: e.target.value === 'true' })}><option value="true">Covered</option><option value="false">Not covered</option></select></label>{!adjudication.covered ? <label>Denial code<input required value={adjudication.denial_code} onChange={(e) => setAdjudication({ ...adjudication, denial_code: e.target.value })} /></label> : null}<label>Reviewer note<input value={adjudication.reviewer_note} onChange={(e) => setAdjudication({ ...adjudication, reviewer_note: e.target.value })} /></label><button className="lc-button primary" disabled={busy}>Adjudicate and calculate</button></form> : null}
+              {selectedClaim.adjudication_result ? <p>Allowed ${selectedClaim.adjudication_result.total_allowed} · Member ${selectedClaim.adjudication_result.member_responsibility} · Simulated payer amount ${selectedClaim.adjudication_result.payer_amount}</p> : null}
+              {selectedClaim.claim_status === 'ADJUDICATED' ? <button className="lc-button primary" onClick={simulatePayment} disabled={busy}>Process simulated payment &amp; generate remittance</button> : null}
+              {selectedClaim.claim_status === 'REMITTANCE_GENERATED' && !selectedClaim.dispute_id ? <form className="lc-form-grid compact" onSubmit={initiateDispute}><h3>Provider dispute initiation</h3><label className="lc-check"><input type="checkbox" required checked={disputeForm.provider_formally_initiates} onChange={(e) => setDisputeForm({ ...disputeForm, provider_formally_initiates: e.target.checked })} /> Provider formally initiates this dispute</label><label>Reason<textarea required minLength="3" value={disputeForm.reason} onChange={(e) => setDisputeForm({ ...disputeForm, reason: e.target.value })} /></label><label>Amount in dispute<input required type="number" min="0.01" step="0.01" value={disputeForm.amount_in_dispute} onChange={(e) => setDisputeForm({ ...disputeForm, amount_in_dispute: e.target.value })} /></label><label>Received date<input required type="date" value={disputeForm.received_date} onChange={(e) => setDisputeForm({ ...disputeForm, received_date: e.target.value })} /></label><label>Negotiation deadline<input required type="date" value={disputeForm.deadline} onChange={(e) => setDisputeForm({ ...disputeForm, deadline: e.target.value })} /></label><label>Assigned reviewer<input required value={disputeForm.assigned_reviewer} onChange={(e) => setDisputeForm({ ...disputeForm, assigned_reviewer: e.target.value })} /></label><button className="lc-button primary" disabled={busy}>Formally initiate dispute</button></form> : null}
+              {selectedClaim.dispute_id ? <form className="lc-form-grid compact" onSubmit={startPreIdr}><h3>Dispute registered · {selectedClaim.dispute_id}</h3><p>Upload supporting evidence to continue through the existing PY workflow.</p><label>Supporting document<input required type="file" onChange={(e) => setDocumentFile(e.target.files?.[0] ?? null)} /></label><button className="lc-button primary" disabled={busy || !documentFile}>Run PY-01 → PY-14 workflow</button></form> : null}
+              <details><summary>Lifecycle audit events</summary><pre className="lc-json">{JSON.stringify(selectedClaim.audit_events || [], null, 2)}</pre></details>
+            </article> : null}
+          </> : null}
+
+          {token && activePage === 'Payments' ? <article className="lc-panel"><h2>Payments · simulated only</h2><p>No real money movement is available in this prototype.</p><DataTable headers={['Reference', 'Claim', 'Provider claim number', 'Amount', 'Status', 'Created']} rows={payments.map((payment) => <tr key={payment.id}><td>{payment.reference}</td><td>{payment.claim_id}</td><td>{payment.claim_number}</td><td>${payment.amount}</td><td><Status value={payment.status} /></td><td>{payment.created_at}</td></tr>)} /></article> : null}
+
+          {token && activePage === 'Remittance' ? <article className="lc-panel"><h2>Remittance records</h2><p>Generated records are labeled simulated 835 summaries and are not sent to a clearinghouse.</p><DataTable headers={['Claim', 'Claim number', 'Payment', 'Format', 'Created', 'Details']} rows={remittances.map((item) => <tr key={item.id}><td>{item.claim_id}</td><td>{item.claim_number}</td><td>{item.payment_id}</td><td>SIMULATED_835_SUMMARY</td><td>{item.created_at}</td><td><details><summary>View</summary><pre className="lc-json">{JSON.stringify(item.remittance, null, 2)}</pre></details></td></tr>)} /></article> : null}
+
+          {token && activePage === 'Disputes' ? <div className="lc-two-col"><article className="lc-panel"><div className="lc-panel-head"><h2>Disputes</h2><input placeholder="Search disputes" value={query} onChange={(e) => setQuery(e.target.value)} /></div><DataTable headers={['Dispute', 'Claim', 'Provider', 'Stage', 'Status']} rows={filteredDisputes.map((dispute) => <tr key={dispute.id} className={selectedDispute?.id === dispute.id ? 'selected' : ''} onClick={() => selectDispute(dispute)}><td>{dispute.id}</td><td>{dispute.claimId}</td><td>{dispute.provider}</td><td>{dispute.currentStage}</td><td><Status value={dispute.workflowStatus || dispute.status} /></td></tr>)} /></article><article className="lc-panel"><h2>Dispute lifecycle</h2>{selectedDispute ? <><Lifecycle title="Dispute lifecycle" stages={disputeStages} active={disputeActiveStage(selectedDispute)} /><p>Related claim: {selectedDispute.claimRecordId || 'No linked claim record'}</p><p>Workflow: {selectedDispute.workflowStatus || 'Not started'}</p>{workflowResult ? <details><summary>Persisted PY agent results</summary><pre className="lc-json">{JSON.stringify(workflowResult, null, 2)}</pre></details> : null}{review ? <><h3>Human review · {review.status}</h3><label>Reason<input value={reviewReason} onChange={(e) => setReviewReason(e.target.value)} /></label><div className="lc-actions">{review.allowed_actions.map((action) => <button className="lc-button secondary" key={action} disabled={busy} onClick={() => reviewAction(action)}>{action.replaceAll('_', ' ')}</button>)}</div></> : null}</> : <p>Select a dispute to inspect linked workflow and review history.</p>}</article></div> : null}
+
+          {token && activePage === 'Agent Monitoring' ? <article className="lc-panel"><h2>Claim and dispute agent execution</h2><DataTable headers={['Record', 'CL-01 Intake', 'CL-02 Adjudication', 'CL-03 Payment/remittance', 'PY workflow']} rows={claims.map((claim) => <tr key={claim.id}><td>{claim.claim_number}</td><td><Status value={claim.agent_status?.['CL-01']} /></td><td><Status value={claim.agent_status?.['CL-02']} /></td><td><Status value={claim.agent_status?.['CL-03']} /></td><td>{disputes.find((item) => item.claimRecordId === claim.id)?.workflowStatus || 'Not initiated'}</td></tr>)} /></article> : null}
+
+          {token && activePage === 'Reports' ? <div className="lc-metrics">{[['Claims submitted', dashboard?.claims], ['Validated claims', dashboard?.validated], ['Adjudicated claims', dashboard?.adjudicated], ['Simulated payments', dashboard?.simulated_payments], ['Remittances generated', dashboard?.remittances], ['Provider initiated disputes', dashboard?.disputes]].map(([label, value]) => <article className="lc-metric" key={label}><span>{label}</span><strong>{value ?? '—'}</strong></article>)}</div> : null}
+        </section>
+      </main>
+    </div>
+  )
+}

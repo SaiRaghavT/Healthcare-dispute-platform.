@@ -9,6 +9,7 @@ import { markProviderCounterofferReviewed, simulateMockProviderCounteroffer } fr
 import { closeDispute, prepareIdrSubmission, recordIdrDetermination, recordPayment, submitIdr } from './services/idrService'
 import { getDocuments, resetDocuments, saveDocuments } from './services/documentService'
 import { createAuditEntry, DISPUTE_STAGES, findDuplicateDisputes, getAmountInDispute, getDaysRemaining, getDisputeNextAction, getIdrReadiness, getMissingClaimReviewFields, getMissingIntakeFields } from './services/workflowService'
+import ClaimLifecycleCRM from './pages/ClaimLifecycleCRM'
 
 const currency = new Intl.NumberFormat('en-US', {
   style: 'currency',
@@ -128,7 +129,7 @@ function CaseWorkspaceSummary({ dispute }) {
   )
 }
 
-function App() {
+export function LegacyApp() {
   const [disputes, setDisputes] = useState([])
   const [tasks, setTasks] = useState([])
   const [documents, setDocuments] = useState([])
@@ -258,7 +259,7 @@ function App() {
               <Route path="/pre-idr" element={<PreIdrPage disputes={disputes} />} />
               <Route path="/negotiation" element={<NegotiationPage disputes={disputes} updateDispute={updateDispute} />} />
               <Route path="/idr" element={<IdrPage disputes={disputes} updateDispute={updateDispute} />} />
-              <Route path="/crm" element={<CrmWorkspacePage disputes={disputes} tasks={tasks} setTasks={setTasks} setDisputes={setDisputes} />} />
+              <Route path="/crm" element={<ClaimLifecycleCRM />} />
               <Route path="/documents" element={<DocumentsPage documents={documents} setDocuments={setDocuments} disputes={disputes} setDisputes={setDisputes} />} />
               <Route path="/tasks" element={<TasksPage tasks={tasks} setTasks={setTasks} setDisputes={setDisputes} />} />
               <Route path="/communications" element={<CommunicationsPage disputes={disputes} />} />
@@ -272,6 +273,10 @@ function App() {
       {toast ? <div className="toast">{toast}</div> : null}
     </BrowserRouter>
   )
+}
+
+function App() {
+  return <ClaimLifecycleCRM />
 }
 
 function ScrollToTop() {
@@ -1530,7 +1535,7 @@ function IdrPage({ disputes, updateDispute }) {
   )
 }
 
-function CrmWorkspacePage({ disputes, tasks, setTasks, setDisputes }) {
+export function CrmWorkspacePage({ disputes, tasks, setTasks, setDisputes }) {
   const [crmParams] = useSearchParams()
   const requestedCase = crmParams.get('case')
   const defaultCase = disputes.some((item) => item.id === requestedCase) ? requestedCase : (disputes[0]?.id ?? '')
