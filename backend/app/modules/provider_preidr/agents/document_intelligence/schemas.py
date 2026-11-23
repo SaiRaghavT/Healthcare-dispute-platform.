@@ -38,6 +38,8 @@ class DocumentIntelligenceResult(BaseModel):
     page_count: int = 1
     ocr_preview: str = ""
     indexed_chunk_count: int = 0
+    processing_status: str = "COMPLETED"
+    processing_warnings: list[str] = Field(default_factory=list)
     processed_at: datetime
 
 

@@ -27,11 +27,16 @@ from backend.app.modules.provider_preidr.agents.document_intelligence.schemas im
     ClaimDocumentIntelligenceOutput,
     DocumentIntelligenceResult,
 )
+from backend.app.modules.provider_preidr.services.provider_context import (
+    ProviderContext,
+    get_provider_context,
+)
 
 
 class FakeDocService:
     def __init__(self, docs: list[dict]):
         self.docs = {d["document_id"]: d for d in docs}
+        self.processing_results: dict[str, list[dict]] = {}
 
     def get_document(self, document_id: str, organization_id: str) -> dict | None:
         return self.docs.get(document_id)
@@ -41,6 +46,11 @@ class FakeDocService:
             d for d in self.docs.values()
             if d.get("metadata", {}).get("claim_id") == str(claim_id)
         ]
+
+    def record_document_intelligence_result(
+        self, document_id: str, organization_id: str, result: dict
+    ) -> None:
+        self.processing_results.setdefault(document_id, []).append(result)
 
 
 class FakeIntelService:
@@ -124,10 +134,43 @@ def test_a09_process_eob_document():
     assert result.classification_confidence >= Decimal("0.9")
     assert result.financial_validation is not None
     assert result.financial_validation["is_valid"] is True
+    assert result.processing_status == "COMPLETED"
+    assert fake_doc_svc.processing_results[doc_id][-1]["classification"] == "EOB"
     # Entities extracted from EOB
     field_names = {e.field_name for e in result.extracted_entities}
     assert "billed_amount" in field_names
     assert "carc_code" in field_names
+
+
+def test_a09_persists_failed_extraction_status():
+    document_id = uuid4()
+    organization_id = uuid4()
+    fake_doc_service = FakeDocService([
+        {
+            "document_id": str(document_id),
+            "organization_id": str(organization_id),
+            "document_name": "broken.pdf",
+        }
+    ])
+
+    class FailingIntelligenceService(FakeIntelService):
+        def retrieve_and_extract(self, document_id: str, organization_id: str):
+            raise ValueError("mocked extraction failure")
+
+    agent = DocumentIntelligenceAgent(
+        intelligence_service=FailingIntelligenceService(),
+        document_service=fake_doc_service,
+    )
+
+    with pytest.raises(RuntimeError, match="Document extraction failed"):
+        agent.process_document(
+            document_id=document_id,
+            organization_id=organization_id,
+        )
+
+    assert fake_doc_service.processing_results[str(document_id)][-1][
+        "processing_status"
+    ] == "FAILED"
 
 
 def test_a09_process_claim_documents_aggregates_results():
@@ -234,13 +277,12 @@ def test_a09_router_endpoints(monkeypatch):
         "backend.app.modules.provider_preidr.agents.document_intelligence.router.DocumentIntelligenceAgent",
         lambda: agent,
     )
-    monkeypatch.setattr(
-        "backend.app.modules.provider_preidr.agents.document_intelligence.router._resolve_provider_context",
-        lambda: org_id,
-    )
-
     app = FastAPI()
     app.include_router(intel_router)
+    app.dependency_overrides[get_provider_context] = lambda: ProviderContext(
+        organization_id=org_id,
+        user_id=uuid4(),
+    )
     client = TestClient(app)
 
     # Process document

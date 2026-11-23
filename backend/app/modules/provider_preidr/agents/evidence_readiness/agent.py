@@ -9,48 +9,20 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
-    DocumentProcessingStatus,
-    EvidenceCategory,
-    EvidenceDocumentInput,
     EvidenceReadinessRequest,
     EvidenceReadinessResponse,
+    EvidenceReadinessStatus,
     EvidenceStage,
 )
 from backend.app.modules.provider_preidr.services.document_processing.document_service import (
     DocumentService,
 )
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_matcher import (
-    RetrievedEvidenceChunk,
-)
 from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_service import (
     EvidenceReadinessService,
 )
-
-
-_CATEGORY_MAP: dict[str, EvidenceCategory] = {
-    "CLINICAL_RECORD": EvidenceCategory.CLINICAL,
-    "CLINICAL": EvidenceCategory.CLINICAL,
-    "MEDICAL_RECORD": EvidenceCategory.CLINICAL,
-    "PRIOR_AUTHORIZATION": EvidenceCategory.NETWORK_NEGOTIATION,
-    "EOB": EvidenceCategory.PAYMENT,
-    "EOB_REMITTANCE": EvidenceCategory.PAYMENT,
-    "PAYMENT": EvidenceCategory.PAYMENT,
-    "DENIAL_LETTER": EvidenceCategory.CORRESPONDENCE,
-    "APPEAL_RESPONSE": EvidenceCategory.CORRESPONDENCE,
-    "CONTRACT_DOCUMENT": EvidenceCategory.CONTRACT,
-    "CONTRACT": EvidenceCategory.CONTRACT,
-    "MEDICAL_NECESSITY": EvidenceCategory.CLINICAL,
-    "QPA": EvidenceCategory.QPA,
-    "CASE_PACKET": EvidenceCategory.OTHER,
-}
-
-
-def _map_category(doc_type: str) -> EvidenceCategory:
-    clean = doc_type.strip().upper()
-    return _CATEGORY_MAP.get(clean, EvidenceCategory.OTHER)
 
 
 class EvidenceReadinessAgent:
@@ -73,58 +45,33 @@ class EvidenceReadinessAgent:
         service_type: str | None = None,
         include_optional: bool = True,
     ) -> EvidenceReadinessResponse:
-        """Evaluate evidence readiness for a canonical claim using its associated documents."""
-        raw_docs = self.doc_service.list_claim_documents(
-            claim_id=str(claim_id),
-            organization_id=str(organization_id),
-        )
+        """Return an explicit unresolved result until claim-scoped A09 evidence exists.
 
-        doc_inputs: list[EvidenceDocumentInput] = []
-        chunks: list[RetrievedEvidenceChunk] = []
-
-        for d in raw_docs:
-            doc_id = UUID(str(d["document_id"]))
-            raw_type = d.get("document_type", "OTHER")
-            category = _map_category(raw_type)
-
-            doc_inputs.append(
-                EvidenceDocumentInput(
-                    document_id=doc_id,
-                    dispute_id=claim_id,
-                    file_name=d.get("document_name", "document.pdf"),
-                    mime_type=d.get("mime_type", "application/pdf"),
-                    document_type=raw_type,
-                    processing_status=DocumentProcessingStatus.PROCESSED,
-                    available_categories=[category],
-                    extracted_metadata=d.get("metadata") or {},
-                    created_at=d.get("created_at") or datetime.now(timezone.utc),
-                )
-            )
-
-            # Generate structured evidence chunk for checklist evaluation
-            doc_name = d.get("document_name", "document")
-            chunks.append(
-                RetrievedEvidenceChunk(
-                    document_id=str(doc_id),
-                    page_number=1,
-                    chunk_id=f"chunk_{doc_id}_1",
-                    chunk_index=0,
-                    text=f"Document name: {doc_name}. Type: {raw_type}. Category: {category.value}",
-                    relevance_score=1.0,
-                )
-            )
-
-        request = EvidenceReadinessRequest(
-            dispute_id=claim_id,  # Use claim_id as the evaluation scope root
+        Claim document metadata alone is not extracted evidence. The current
+        retrieval contract supplies dispute-scoped Qdrant chunks, so this path
+        must not fabricate pages, chunks, or successful processing status.
+        """
+        return EvidenceReadinessResponse(
+            assessment_id=uuid4(),
+            dispute_id=claim_id,
             stage=stage,
-            service_type=service_type,
-            include_optional_requirements=include_optional,
-        )
-
-        return self.service.assess(
-            request=request,
-            documents=doc_inputs,
-            chunks=chunks,
+            readiness_status=EvidenceReadinessStatus.INSUFFICIENT_DATA,
+            total_requirements=0,
+            satisfied_requirements=0,
+            missing_requirements=0,
+            incomplete_requirements=0,
+            review_required_count=0,
+            findings=[],
+            document_processing_findings=[],
+            evaluated_document_ids=[],
+            checklist_version="1.0",
+            assessed_at=datetime.now(timezone.utc),
+            limitations=[
+                "Claim-scoped evidence retrieval is unavailable. "
+                "A10 requires actual A09 extraction results and source references.",
+                "No readiness conclusion can be drawn until claim-scoped "
+                "document and chunk retrieval is implemented.",
+            ],
         )
 
     def assess_dispute(
