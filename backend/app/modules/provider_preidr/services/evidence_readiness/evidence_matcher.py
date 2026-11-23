@@ -274,6 +274,103 @@ REQUIREMENT_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 
+# Common wording variants improve candidate recall when source documents use
+# different labels from the checklist. These remain retrieval hints only:
+# every resulting match is marked for human review below.
+REQUIREMENT_KEYWORD_ALIASES: dict[str, tuple[str, ...]] = {
+    "OPEN_NEGOTIATION_ITEM_DESCRIPTION": (
+        "line item",
+        "procedure description",
+        "service rendered",
+    ),
+    "OPEN_NEGOTIATION_CLAIM_NUMBERS": (
+        "claim identifier",
+        "claim #",
+        "claim control number",
+    ),
+    "OPEN_NEGOTIATION_PROVIDER_NPI": (
+        "provider identifier",
+        "billing provider",
+        "rendering provider",
+    ),
+    "OPEN_NEGOTIATION_DATES_OF_SERVICE": (
+        "dos",
+        "services rendered on",
+        "date services were provided",
+    ),
+    "OPEN_NEGOTIATION_SERVICE_CODES": (
+        "procedure identifier",
+        "billing code",
+        "revenue code",
+    ),
+    "OPEN_NEGOTIATION_INITIAL_PAYMENT_OR_DENIAL": (
+        "explanation of benefits",
+        "eob",
+        "era",
+        "835",
+        "adjudication result",
+    ),
+    "IDR_INITIATION_COST_SHARING": (
+        "copay",
+        "co-pay",
+        "coinsurance",
+        "deductible",
+        "member liability",
+        "patient liability",
+    ),
+    "IDR_INITIATION_INITIAL_PAYMENT": (
+        "payer reimbursement",
+        "reimbursement amount",
+        "allowed amount",
+        "era",
+        "835",
+    ),
+    "IDR_INITIATION_PLAN_INFORMATION": (
+        "plan sponsor",
+        "benefit plan",
+        "funding arrangement",
+        "self funded",
+    ),
+    "IDR_INITIATION_PROVIDER_INFORMATION": (
+        "billing provider",
+        "rendering provider",
+        "physician name",
+        "clinician name",
+    ),
+    "IDR_INITIATION_NEGOTIATION_DATES": (
+        "negotiation period",
+        "date negotiation began",
+        "date notice was sent",
+    ),
+    "ENTITY_SELECTION_ENTITY_IDENTITY": (
+        "idre",
+        "independent dispute resolution entity",
+    ),
+    "SUPPORT_PROVIDER_QUALIFICATIONS": (
+        "board certification",
+        "professional license",
+        "years of practice",
+        "clinical training",
+    ),
+    "SUPPORT_PATIENT_ACUITY": (
+        "severity of illness",
+        "severity of condition",
+        "comorbidities",
+        "level of care",
+    ),
+    "SUPPORT_FACILITY_CHARACTERISTICS": (
+        "hospital teaching status",
+        "facility case mix",
+        "services offered by the facility",
+    ),
+    "SUPPORT_NETWORK_NEGOTIATION": (
+        "contract negotiation",
+        "network participation discussions",
+        "attempts to reach an agreement",
+    ),
+}
+
+
 CATEGORY_KEYWORDS: dict[EvidenceCategory, tuple[str, ...]] = {
     EvidenceCategory.CLAIM: (
         "claim",
@@ -367,6 +464,13 @@ def _contains_any(text: str, keywords: Sequence[str]) -> bool:
     )
 
 
+def _keywords_for_requirement(requirement_code: str) -> tuple[str, ...]:
+    return (
+        *REQUIREMENT_KEYWORDS.get(requirement_code, ()),
+        *REQUIREMENT_KEYWORD_ALIASES.get(requirement_code, ()),
+    )
+
+
 def _document_lookup(
     documents: Sequence[EvidenceDocumentInput],
 ) -> dict[str, EvidenceDocumentInput]:
@@ -391,10 +495,7 @@ def _matches_requirement(
     if document.dispute_id is None:
         return False
 
-    keywords = REQUIREMENT_KEYWORDS.get(
-        requirement.requirement_code,
-        (),
-    )
+    keywords = _keywords_for_requirement(requirement.requirement_code)
 
     if not keywords:
         return False
@@ -494,9 +595,8 @@ def match_evidence(
                 if not requirement.applicable:
                     continue
 
-                keywords = REQUIREMENT_KEYWORDS.get(
-                    requirement.requirement_code,
-                    (),
+                keywords = _keywords_for_requirement(
+                    requirement.requirement_code
                 )
                 if not keywords or not _contains_any(candidate_text, keywords):
                     continue

@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from .evidence_checklist import get_evidence_checklist
+from .evidence_checklist import CHECKLIST_VERSION, get_evidence_checklist
 from .evidence_evaluator import (
     build_document_processing_findings,
     evaluate_checklist,
@@ -102,14 +102,41 @@ class EvidenceReadinessService:
         )
 
         if not documents:
-            return self._insufficient_data_response(
-                request=request,
-                documents=documents,
-                processing_findings=processing_findings,
-                limitation=(
-                    "No documents associated with this dispute "
-                    "were supplied for assessment."
-                ),
+            findings = evaluate_checklist(
+                requirements=checklist,
+                matches=[],
+            )
+            missing = sum(
+                finding.status == EvidenceRequirementStatus.MISSING
+                for finding in findings
+            )
+
+            return EvidenceReadinessResponse(
+                assessment_id=uuid4(),
+                dispute_id=request.dispute_id,
+                stage=request.stage,
+                dispute_type=request.dispute_type,
+                readiness_status=EvidenceReadinessStatus.INSUFFICIENT_DATA,
+                total_requirements=len(findings),
+                satisfied_requirements=0,
+                missing_requirements=missing,
+                incomplete_requirements=0,
+                review_required_count=0,
+                findings=findings,
+                document_processing_findings=processing_findings,
+                evaluated_document_ids=[],
+                checklist_version=CHECKLIST_VERSION,
+                assessed_at=datetime.now(timezone.utc),
+                limitations=[
+                    (
+                        "No documents associated with this dispute "
+                        "were supplied for assessment."
+                    ),
+                    (
+                        "Readiness remains insufficient until document "
+                        "content is available for assessment."
+                    ),
+                ],
             )
 
         processed_documents = [
@@ -200,10 +227,11 @@ class EvidenceReadinessService:
             )
 
             limitations.append(
-                "The current document schema does not persist A09 processing "
-                "states. Documents without indexed chunks are reported as "
-                "UNKNOWN, so A10 cannot distinguish failed processing from "
-                "processing that has not run or is unavailable."
+                "A10 reads A09 processing states from document_intelligence_runs "
+                "metadata. If no valid state is present, A10 reports UNKNOWN "
+                "because it cannot distinguish processing that never ran from "
+                "a state that was not persisted. A persisted PROCESSING state "
+                "may also be stale if a terminal result could not be recorded."
             )
 
         return EvidenceReadinessResponse(
@@ -222,7 +250,7 @@ class EvidenceReadinessService:
             evaluated_document_ids=[
                 document.document_id for document in documents
             ],
-            checklist_version="1.0",
+            checklist_version=CHECKLIST_VERSION,
             assessed_at=datetime.now(timezone.utc),
             limitations=limitations,
         )
@@ -488,7 +516,7 @@ class EvidenceReadinessService:
             evaluated_document_ids=[
                 document.document_id for document in documents
             ],
-            checklist_version="1.0",
+            checklist_version=CHECKLIST_VERSION,
             assessed_at=datetime.now(timezone.utc),
             limitations=[
                 limitation,
