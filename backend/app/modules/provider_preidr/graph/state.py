@@ -107,6 +107,18 @@ class ProviderPreIdrState(TypedDict, total=False):
     idr_eligibility_analysis: Optional[Dict[str, Any]]
 
     # -------------------------------------------------------------------------
+    # A07: Batching Intelligence (45 CFR § 149.510(c)(3))
+    # -------------------------------------------------------------------------
+    batching_assessment_id: Optional[str]
+    batching_status: Optional[str]
+    proposed_batches_count: Optional[int]
+    batched_groups: List[Dict[str, Any]]
+    incompatible_batch_claims: List[Dict[str, Any]]
+    batching_llm_metadata: Optional[Dict[str, Any]]
+    run_batching_intelligence: bool
+    use_ollama_batching: Optional[bool]
+
+    # -------------------------------------------------------------------------
     # Execution Metadata & Control
     # -------------------------------------------------------------------------
     current_step: str
