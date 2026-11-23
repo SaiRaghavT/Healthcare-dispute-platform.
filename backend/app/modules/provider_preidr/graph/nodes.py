@@ -551,3 +551,118 @@ def node_a05_federal_idr_eligibility(state: ProviderPreIdrState) -> Dict[str, An
             "current_step": "a05_federal_idr_eligibility",
             "errors": state.get("errors", []) + [f"A05 Error: {exc}"],
         }
+
+
+def node_a07_batching_intelligence(state: ProviderPreIdrState) -> Dict[str, Any]:
+    """
+    Agent A07: Batching Intelligence Node.
+    
+    Evaluates claims for batched dispute eligibility under 45 CFR § 149.510(c)(3)
+    and CMS FY2026 Batching Guidance (50 line item ceiling, 3 similar-condition pathways).
+    Only executes when explicitly requested via run_batching_intelligence=True.
+    """
+    if not state.get("run_batching_intelligence"):
+        return {
+            "current_step": "a07_batching_intelligence",
+            "batching_status": "SKIPPED",
+            "proposed_batches_count": 0,
+            "batched_groups": [],
+            "incompatible_batch_claims": [],
+        }
+
+    from datetime import date
+    from backend.app.modules.provider_preidr.agents.a07_batching_intelligence.agent import a07_agent
+    from backend.app.modules.provider_preidr.agents.a07_batching_intelligence.schemas import (
+        BatchCandidateClaim,
+        BatchCandidateClaimLine,
+        BatchGenerationRequest,
+    )
+
+    org_id = state.get("organization_id")
+    claim_id = state.get("claim_id")
+    tenant_str = str(org_id) if org_id else "default-tenant"
+
+    canonical = state.get("canonical_claim") or {}
+    lines_data = canonical.get("lines", []) or (state.get("raw_payload", {}) or {}).get("lines", [])
+    
+    candidate_lines = []
+    for idx, l in enumerate(lines_data, start=1):
+        s_date = l.get("service_date")
+        parsed_date = date.fromisoformat(str(s_date)) if s_date else date.today()
+        candidate_lines.append(
+            BatchCandidateClaimLine(
+                line_id=str(l.get("line_id", f"line-{idx}")),
+                claim_id=str(claim_id or "claim-001"),
+                line_number=l.get("line_number", idx),
+                service_code=str(l.get("service_code", "99285")),
+                service_description=str(l.get("service_description", "")),
+                service_date=parsed_date,
+                modifiers=l.get("modifiers", []),
+            )
+        )
+
+    if not candidate_lines:
+        candidate_lines.append(
+            BatchCandidateClaimLine(
+                line_id=f"line-{claim_id or '001'}-1",
+                claim_id=str(claim_id or "claim-001"),
+                line_number=1,
+                service_code="99285",
+                service_description="Emergency department visit",
+                service_date=date.today(),
+            )
+        )
+
+    is_idr_eligible = state.get("is_idr_eligible")
+    statutory_regime = state.get("idr_statutory_regime")
+    ineligibility_reason = None
+    if is_idr_eligible is True:
+        eligibility_status = "ELIGIBLE"
+    elif is_idr_eligible is False:
+        eligibility_status = "INELIGIBLE"
+        elig_analysis = state.get("idr_eligibility_analysis") or {}
+        ineligibility_reason = elig_analysis.get("unresolved_reason") or "Claim confirmed ineligible for Federal IDR"
+    else:
+        eligibility_status = "UNASSESSED"
+
+    claim = BatchCandidateClaim(
+        claim_id=str(claim_id or "claim-001"),
+        provider_npi=str(canonical.get("billing_npi", "1992837465")),
+        payer_id=str(canonical.get("payer_id", "PAYER-001")),
+        plan_id=canonical.get("plan_id"),
+        patient_id=str(canonical.get("patient_id", "patient-001")),
+        encounter_id=str(canonical.get("encounter_id", "enc-001")),
+        is_idr_eligible=is_idr_eligible,
+        eligibility_status=eligibility_status,
+        statutory_regime=statutory_regime,
+        ineligibility_reason=ineligibility_reason,
+        lines=candidate_lines,
+    )
+
+    use_ollama = bool(state.get("use_ollama_batching", False))
+    req = BatchGenerationRequest(
+        tenant_id=tenant_str,
+        claims=[claim],
+        use_llm_assist=use_ollama,
+    )
+
+    try:
+        assessment = a07_agent.generate_batches(req)
+        return {
+            "current_step": "a07_batching_intelligence",
+            "batching_assessment_id": assessment.assessment_id,
+            "batching_status": assessment.proposed_batches[0].status.value if assessment.proposed_batches else (
+                "UNRESOLVED" if assessment.unresolved_claims else ("INELIGIBLE" if assessment.incompatible_claims else "SKIPPED")
+            ),
+            "proposed_batches_count": len(assessment.proposed_batches),
+            "batched_groups": [b.model_dump(mode="json") for b in assessment.proposed_batches],
+            "incompatible_batch_claims": [c.model_dump(mode="json") for c in assessment.incompatible_claims],
+            "unresolved_batch_claims": [c.model_dump(mode="json") for c in assessment.unresolved_claims],
+            "batching_llm_metadata": assessment.llm_metadata,
+        }
+    except Exception as e:
+        logger.warning(f"A07 batching node failed: {e}")
+        return {
+            "current_step": "a07_batching_intelligence",
+            "errors": state.get("errors", []) + [f"A07 Error: {e}"],
+        }

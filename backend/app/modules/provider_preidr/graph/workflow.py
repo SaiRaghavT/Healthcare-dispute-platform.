@@ -14,6 +14,7 @@ from backend.app.modules.provider_preidr.graph.nodes import (
     node_a03_underpayment_detection,
     node_a04_carc_rarc,
     node_a05_federal_idr_eligibility,
+    node_a07_batching_intelligence,
 )
 from backend.app.modules.provider_preidr.graph.state import ProviderPreIdrState
 
@@ -39,6 +40,12 @@ def route_after_a02(state: ProviderPreIdrState) -> str:
     return "a04_carc_rarc"
 
 
+def route_after_a10(state: ProviderPreIdrState) -> str:
+    if state.get("run_batching_intelligence"):
+        return "a07_batching_intelligence"
+    return END
+
+
 def build_provider_preidr_graph() -> StateGraph:
     """Build and compile the decoupled Provider Pre-IDR agent workflow."""
     workflow = StateGraph(ProviderPreIdrState)
@@ -53,6 +60,7 @@ def build_provider_preidr_graph() -> StateGraph:
     workflow.add_node("a03_underpayment_detection", node_a03_underpayment_detection)
     workflow.add_node("a04_carc_rarc", node_a04_carc_rarc)
     workflow.add_node("a05_federal_idr_eligibility", node_a05_federal_idr_eligibility)
+    workflow.add_node("a07_batching_intelligence", node_a07_batching_intelligence)
 
     # Entry point
     workflow.set_entry_point("a01_intake")
@@ -99,6 +107,10 @@ def build_provider_preidr_graph() -> StateGraph:
     # Independent assessment branches: A05 (Federal IDR Eligibility) & A10 (Evidence Readiness)
     workflow.add_edge("a04_carc_rarc", "a05_federal_idr_eligibility")
     workflow.add_edge("a05_federal_idr_eligibility", "a10_evidence_readiness")
-    workflow.add_edge("a10_evidence_readiness", END)
+    workflow.add_conditional_edges("a10_evidence_readiness", route_after_a10, {
+        "a07_batching_intelligence": "a07_batching_intelligence",
+        END: END,
+    })
+    workflow.add_edge("a07_batching_intelligence", END)
 
     return workflow.compile()

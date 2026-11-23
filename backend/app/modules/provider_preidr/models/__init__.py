@@ -21,6 +21,7 @@ from .claim_intake import (
 
 from .canonical_claim import CanonicalClaim, CanonicalClaimAnalysis
 from .evidence_readiness import EvidenceReadinessReview
+from .batch_assessment import BatchAssessmentRecord
 
 from .analysis import (
     ClaimAnalysis,
@@ -80,4 +81,7 @@ __all__ = [
     "ContractualBenchmarkRecord",
     "UnderpaymentAssessment",
     "UnderpaymentFindingRecord",
+
+    # A07 Batching Intelligence
+    "BatchAssessmentRecord",
 ]
