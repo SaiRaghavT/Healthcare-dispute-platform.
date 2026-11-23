@@ -54,6 +54,14 @@ class DocumentIntelligenceAgent:
         """Run complete document intelligence pipeline for one document."""
         # 1. Retrieve and extract text/pages
         doc_meta = self.doc_service.get_document(str(document_id), str(organization_id))
+        self.doc_service.record_document_intelligence_result(
+            document_id=str(document_id),
+            organization_id=str(organization_id),
+            result={
+                "processing_status": "PROCESSING",
+                "processing_started_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
         resolved_claim_id = claim_id
         if not resolved_claim_id and doc_meta and doc_meta.get("metadata"):
             cid_str = doc_meta["metadata"].get("claim_id")
@@ -69,29 +77,34 @@ class DocumentIntelligenceAgent:
                 organization_id=str(organization_id),
             )
         except Exception as exc:
-            logger.warning("PDF extraction failed for %s: %s; using raw content", document_id, exc)
-            # Create a fallback extraction item from metadata
-            from langchain_core.documents import Document
-            doc_name = (doc_meta or {}).get("document_name", "document")
-            extracted_docs = [
-                Document(
-                    page_content=f"[Document: {doc_name}]",
-                    metadata={
-                        "document_id": str(document_id),
-                        "page_number": 1,
-                        "source": doc_name,
-                        "format": "application/octet-stream",
-                        "dispute_id": (doc_meta or {}).get("dispute_id"),
+            logger.exception("Document extraction failed for %s", document_id)
+            try:
+                self.doc_service.record_document_intelligence_result(
+                    document_id=str(document_id),
+                    organization_id=str(organization_id),
+                    result={
+                        "processing_status": "FAILED",
+                        "processing_error": type(exc).__name__,
+                        "processed_at": datetime.now(timezone.utc).isoformat(),
                     },
                 )
-            ]
+            except Exception:
+                logger.exception(
+                    "Unable to persist failed processing status for %s",
+                    document_id,
+                )
+            raise RuntimeError(
+                f"Document extraction failed for {document_id}."
+            ) from exc
 
         # 2. Classify document
+        processing_warnings: list[str] = []
         classification_result = {"document_type": "OTHER", "confidence": 0.5}
         try:
             classification_result = self.service.classify_document(extracted_docs)
         except Exception as exc:
             logger.warning("Classification failed for %s: %s", document_id, exc)
+            processing_warnings.append("CLASSIFICATION_FAILED")
 
         doc_type = classification_result.get("document_type", "OTHER")
         confidence = Decimal(str(round(classification_result.get("confidence", 0.5), 2)))
@@ -118,6 +131,7 @@ class DocumentIntelligenceAgent:
                 financial_validation = self.service.validate_financial_data(metadata_result)
             except Exception as exc:
                 logger.warning("EOB metadata extraction failed for %s: %s", document_id, exc)
+                processing_warnings.append("METADATA_EXTRACTION_FAILED")
 
         # 3b. LLM Semantic Understanding (Medical necessity, denial reasons, and unstructured codes)
         if self.llm_service.is_available():
@@ -137,6 +151,7 @@ class DocumentIntelligenceAgent:
                         entities.append(le)
             except Exception as exc:
                 logger.warning("LLM semantic extraction failed for %s: %s", document_id, exc)
+                processing_warnings.append("LLM_EXTRACTION_FAILED")
 
         # 4. Text preview & chunking / vector indexing (graceful fallback if vector DB offline)
         ocr_preview = "\n".join(d.page_content for d in extracted_docs[:2])[:2000]
@@ -151,8 +166,12 @@ class DocumentIntelligenceAgent:
             )
         except Exception as exc:
             logger.info("Vector indexing skipped for %s (vector store offline or mock): %s", document_id, exc)
+            processing_warnings.append("VECTOR_INDEXING_FAILED")
 
-        return DocumentIntelligenceResult(
+        if indexed_count == 0 and "VECTOR_INDEXING_FAILED" not in processing_warnings:
+            processing_warnings.append("NO_INDEXED_CHUNKS")
+
+        result = DocumentIntelligenceResult(
             document_id=document_id,
             claim_id=resolved_claim_id,
             classification=doc_type,
@@ -162,8 +181,17 @@ class DocumentIntelligenceAgent:
             page_count=len(extracted_docs),
             ocr_preview=ocr_preview,
             indexed_chunk_count=indexed_count,
+            processing_status=("COMPLETED" if not processing_warnings else "PARTIAL"),
+            processing_warnings=processing_warnings,
             processed_at=datetime.now(timezone.utc),
         )
+
+        self.doc_service.record_document_intelligence_result(
+            document_id=str(document_id),
+            organization_id=str(organization_id),
+            result=result.model_dump(mode="json"),
+        )
+        return result
 
     def process_claim_documents(
         self,

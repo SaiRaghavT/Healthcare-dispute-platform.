@@ -17,6 +17,89 @@ SOURCE_DOCUMENT = (
     "(December 2023 Update to March 2023 Guidance)"
 )
 
+CMS_SOURCES = {
+    EvidenceStage.INITIATION: {
+        "title": "IDR Gateway Notice of IDR Initiation User Guide",
+        "version": "2.0 (November 13, 2026)",
+        "url": "https://www.cms.gov/files/document/idr-gateway-notice-initiation-user-guide.pdf",
+    },
+    EvidenceStage.ENTITY_SELECTION: {
+        "title": "IDR Gateway IDR Entity Selection Response User Guide",
+        "version": "2.0 (November 13, 2026)",
+        "url": "https://www.cms.gov/files/document/idr-gateway-idr-entity-selection-response-user-guide.pdf",
+    },
+    EvidenceStage.OFFER_SUBMISSION: {
+        "title": "IDR Gateway Notice of Offer User Guide",
+        "version": "2.0 (November 13, 2026)",
+        "url": "https://www.cms.gov/files/document/idr-gateway-notice-offer-user-guide.pdf",
+    },
+}
+
+
+def _cms_mapping(
+    *,
+    code: str,
+    stage: EvidenceStage,
+) -> dict[str, str | int | None]:
+    """Attach the current CMS form source without asserting sufficiency."""
+    source = CMS_SOURCES.get(stage)
+    if source is None:
+        return {
+            "cms_source_title": None,
+            "cms_source_version": None,
+            "cms_source_url": None,
+            "cms_source_section": None,
+            "cms_source_page": None,
+        }
+
+    if stage == EvidenceStage.INITIATION:
+        if code.startswith("OPEN_NEGOTIATION_"):
+            section, page = "§2.1 Open Negotiation Period", 6
+        elif code == "IDR_INITIATION_PARTY_CONTACTS":
+            section, page = "§2.5 Contact Information", 14
+        elif code == "IDR_INITIATION_ITEM_IDENTIFICATION":
+            section, page = "§2.6 Dispute Line Items", 17
+        elif code in {
+            "IDR_INITIATION_QPA",
+            "IDR_INITIATION_COST_SHARING",
+            "IDR_INITIATION_INITIAL_PAYMENT",
+        }:
+            section, page = "§2.6 Dispute Line Items / Payment Information", 20
+        elif code == "IDR_INITIATION_PLAN_INFORMATION":
+            section, page = "§2.3 Introduction and Qualification Questions", 8
+        elif code == "IDR_INITIATION_PROVIDER_INFORMATION":
+            section, page = "§2.5 Contact Information", 14
+        elif code == "IDR_INITIATION_NEGOTIATION_DATES":
+            section, page = "§2.1 Open Negotiation Period", 6
+        elif code in {
+            "IDR_INITIATION_PREFERRED_ENTITY",
+            "IDR_INITIATION_APPLICABILITY_ATTESTATION",
+        }:
+            section, page = "§2.7 Preferred Certified IDR Entity & Conflict of Interest", 23
+        else:
+            section, page = "§2 Complete Notice of IDR Initiation Web Form", 6
+    elif stage == EvidenceStage.ENTITY_SELECTION:
+        section, page = "§2.5 Certified IDR Entity Selection Review", 13
+        if code == "ENTITY_SELECTION_CONFLICT_ATTESTATION":
+            section, page = "§2.5 Certified IDR Entity Selection Review / Conflict of Interest", 14
+        elif code in {
+            "ENTITY_SELECTION_APPLICABILITY_INFORMATION",
+            "ENTITY_SELECTION_INAPPLICABILITY_INFORMATION",
+        }:
+            section, page = "§2.6 Federal IDR Process Applicability Review", 14
+        elif code.endswith("SIGNATURE"):
+            section, page = "§2.7 Sign & Submit", 16
+    else:
+        section, page = "§2.1 Offer Information and Supporting Factors", 5
+
+    return {
+        "cms_source_title": source["title"],
+        "cms_source_version": source["version"],
+        "cms_source_url": source["url"],
+        "cms_source_section": section,
+        "cms_source_page": page,
+    }
+
 
 def _requirement(
     *,
@@ -45,6 +128,7 @@ def _requirement(
         source_section=source_section,
         source_page=source_page,
         checklist_version=CHECKLIST_VERSION,
+        **_cms_mapping(code=code, stage=stage),
     )
 
 

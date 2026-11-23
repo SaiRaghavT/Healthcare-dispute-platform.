@@ -41,6 +41,8 @@ class EvidenceMatch(BaseModel):
 
     conflict_detected: bool = False
 
+    requires_review: bool = False
+
     relevance_score: float | None = Field(
         default=None,
         ge=0,
@@ -143,6 +145,11 @@ def evaluate_requirement(
             source_document=requirement.source_document,
             source_section=requirement.source_section,
             source_page=requirement.source_page,
+            cms_source_title=requirement.cms_source_title,
+            cms_source_version=requirement.cms_source_version,
+            cms_source_url=requirement.cms_source_url,
+            cms_source_section=requirement.cms_source_section,
+            cms_source_page=requirement.cms_source_page,
         )
 
     relevant_matches = [
@@ -165,6 +172,14 @@ def evaluate_requirement(
         explanation = (
             "Conflicting evidence was identified. Manual review is "
             "required before this requirement can be considered satisfied."
+        )
+
+    elif any(match.requires_review for match in relevant_matches):
+        status = EvidenceRequirementStatus.REQUIRES_REVIEW
+        explanation = (
+            "Potentially relevant evidence was identified, but its "
+            "completeness has not been established by an approved rule. "
+            "Manual review is required."
         )
 
     elif any(not match.is_readable for match in relevant_matches):
@@ -249,6 +264,11 @@ def evaluate_requirement(
         source_document=requirement.source_document,
         source_section=requirement.source_section,
         source_page=requirement.source_page,
+        cms_source_title=requirement.cms_source_title,
+        cms_source_version=requirement.cms_source_version,
+        cms_source_url=requirement.cms_source_url,
+        cms_source_section=requirement.cms_source_section,
+        cms_source_page=requirement.cms_source_page,
     )
 
 
@@ -275,6 +295,11 @@ def build_document_processing_findings(
                 "Document has not been processed by the document "
                 "intelligence pipeline."
             )
+        elif status == DocumentProcessingStatus.PARTIAL:
+            explanation = (
+                "Document processing completed with warnings. Review the "
+                "A09 results before relying on this document."
+            )
         elif status == DocumentProcessingStatus.PROCESSING:
             explanation = (
                 "Document processing is still in progress."
@@ -295,6 +320,9 @@ def build_document_processing_findings(
                 document_id=document.document_id,
                 file_name=document.file_name,
                 processing_status=status,
+            processing_warnings=list(
+                document.extracted_metadata.get("processing_warnings", [])
+            ),
                 explanation=explanation,
                 requires_action=True,
             )

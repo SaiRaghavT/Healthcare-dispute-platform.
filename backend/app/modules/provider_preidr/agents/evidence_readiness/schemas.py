@@ -6,7 +6,7 @@ from enum import Enum
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 # ============================================================
@@ -68,9 +68,17 @@ class EvidenceRequirementStatus(str, Enum):
     NOT_APPLICABLE = "NOT_APPLICABLE"
 
 
+class EvidenceReviewDecisionStatus(str, Enum):
+    SATISFIED = "SATISFIED"
+    MISSING = "MISSING"
+    INCOMPLETE = "INCOMPLETE"
+    UNREADABLE = "UNREADABLE"
+
+
 class DocumentProcessingStatus(str, Enum):
     NOT_PROCESSED = "NOT_PROCESSED"
     PROCESSING = "PROCESSING"
+    PARTIAL = "PARTIAL"
     PROCESSED = "PROCESSED"
     FAILED = "FAILED"
     UNKNOWN = "UNKNOWN"
@@ -154,6 +162,52 @@ class EvidenceReadinessRequest(EvidenceReadinessBaseSchema):
     include_optional_requirements: bool = True
 
 
+class EvidenceRequirementReview(EvidenceReadinessBaseSchema):
+    """Human decision for a candidate evidence requirement."""
+
+    requirement_code: str = Field(min_length=1, max_length=100)
+    decision: EvidenceReviewDecisionStatus
+    source_references: list[EvidenceSourceReference] = Field(default_factory=list)
+    review_notes: str | None = Field(default=None, max_length=2000)
+
+
+class EvidenceReadinessReviewRecord(EvidenceReadinessBaseSchema):
+    """Persisted A10 reviewer decision returned from review history."""
+
+    review_id: UUID
+    assessment_id: UUID
+    organization_id: UUID
+    dispute_id: UUID
+    reviewer_user_id: UUID
+    stage: EvidenceStage
+    checklist_version: str
+    requirement_code: str
+    automated_status: EvidenceRequirementStatus
+    decision: EvidenceReviewDecisionStatus
+    source_references: list[EvidenceSourceReference] = Field(default_factory=list)
+    review_notes: str | None = None
+    reviewed_at: datetime
+
+
+class EvidenceReadinessReviewHistory(EvidenceReadinessBaseSchema):
+    assessment_id: UUID
+    reviews: list[EvidenceReadinessReviewRecord] = Field(default_factory=list)
+
+
+class EvidenceReadinessReviewRequest(EvidenceReadinessBaseSchema):
+    """Assessment inputs and reviewer decisions for A10 candidates."""
+
+    assessment_request: EvidenceReadinessRequest
+    decisions: list[EvidenceRequirementReview] = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def validate_unique_decisions(self):
+        codes = [decision.requirement_code for decision in self.decisions]
+        if len(codes) != len(set(codes)):
+            raise ValueError("Each requirement can be reviewed only once per request.")
+        return self
+
+
 # ============================================================
 # CHECKLIST REQUIREMENT
 # ============================================================
@@ -181,6 +235,12 @@ class EvidenceChecklistRequirement(EvidenceReadinessBaseSchema):
     source_section: str | None = None
     source_page: int | None = Field(default=None, ge=1)
 
+    cms_source_title: str | None = None
+    cms_source_version: str | None = None
+    cms_source_url: str | None = None
+    cms_source_section: str | None = None
+    cms_source_page: int | None = Field(default=None, ge=1)
+
     checklist_version: str = "1.0"
 
 
@@ -196,6 +256,7 @@ class EvidenceRequirementFinding(EvidenceReadinessBaseSchema):
     category: EvidenceCategory
 
     status: EvidenceRequirementStatus
+    automated_status: EvidenceRequirementStatus | None = None
     severity: EvidenceSeverity = EvidenceSeverity.MEDIUM
 
     is_mandatory: bool = False
@@ -206,12 +267,24 @@ class EvidenceRequirementFinding(EvidenceReadinessBaseSchema):
     matched_documents: list[EvidenceSourceReference] = Field(
         default_factory=list
     )
+    reviewed_source_references: list[EvidenceSourceReference] = Field(
+        default_factory=list
+    )
 
     recommended_action: str | None = None
+    reviewed_by: UUID | None = None
+    reviewed_at: datetime | None = None
+    review_notes: str | None = None
 
     source_document: str | None = None
     source_section: str | None = None
     source_page: int | None = Field(default=None, ge=1)
+
+    cms_source_title: str | None = None
+    cms_source_version: str | None = None
+    cms_source_url: str | None = None
+    cms_source_section: str | None = None
+    cms_source_page: int | None = Field(default=None, ge=1)
 
 
 # ============================================================
@@ -225,6 +298,7 @@ class DocumentProcessingFinding(EvidenceReadinessBaseSchema):
     file_name: str | None = None
 
     processing_status: DocumentProcessingStatus
+    processing_warnings: list[str] = Field(default_factory=list)
     explanation: str
 
     requires_action: bool = True

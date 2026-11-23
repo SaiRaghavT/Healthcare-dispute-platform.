@@ -6,6 +6,7 @@ from uuid import UUID
 
 from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
     DocumentProcessingStatus,
+    EvidenceCategory,
     EvidenceDocumentInput,
 )
 
@@ -98,23 +99,91 @@ class EvidenceRetrievalService:
 
             document_ids.add(document_id_str)
 
+            metadata = record.get("metadata") or {}
+            runs = metadata.get("document_intelligence_runs", [])
+            latest_run = runs[-1] if isinstance(runs, list) and runs else None
+            if isinstance(latest_run, dict) and isinstance(latest_run.get("result"), dict):
+                latest_run = latest_run["result"]
+
+            status_value = (
+                latest_run.get("processing_status")
+                if isinstance(latest_run, dict)
+                else None
+            )
+            status_map = {
+                "COMPLETED": DocumentProcessingStatus.PROCESSED,
+                "PARTIAL": DocumentProcessingStatus.PARTIAL,
+                "FAILED": DocumentProcessingStatus.FAILED,
+                "PROCESSING": DocumentProcessingStatus.PROCESSING,
+            }
+            processing_status = status_map.get(
+                str(status_value or "").upper(),
+                DocumentProcessingStatus.NOT_PROCESSED,
+            )
+
+            classification = (
+                latest_run.get("classification")
+                if isinstance(latest_run, dict)
+                else None
+            )
+            extracted_entities = (
+                latest_run.get("extracted_entities", [])
+                if isinstance(latest_run, dict)
+                else []
+            )
+            processing_warnings = (
+                latest_run.get("processing_warnings", [])
+                if isinstance(latest_run, dict)
+                else []
+            )
+            if isinstance(latest_run, dict) and latest_run.get("processing_error"):
+                processing_warnings = [
+                    *processing_warnings,
+                    f"PROCESSING_ERROR:{latest_run['processing_error']}",
+                ]
+
+            extracted_metadata = {
+                "classification": classification,
+                "classification_confidence": (
+                    latest_run.get("classification_confidence")
+                    if isinstance(latest_run, dict)
+                    else None
+                ),
+                "entities": extracted_entities,
+                "financial_validation": (
+                    latest_run.get("financial_validation")
+                    if isinstance(latest_run, dict)
+                    else None
+                ),
+                "page_count": (
+                    latest_run.get("page_count")
+                    if isinstance(latest_run, dict)
+                    else None
+                ),
+                "indexed_chunk_count": (
+                    latest_run.get("indexed_chunk_count")
+                    if isinstance(latest_run, dict)
+                    else None
+                ),
+                "processing_warnings": processing_warnings,
+            }
+            available_categories = _categories_for_classification(classification)
+
             document = EvidenceDocumentInput(
                 document_id=document_id,
                 dispute_id=dispute_id,
                 file_name=record.get("document_name"),
                 mime_type=record.get("mime_type"),
-                document_type=record.get("document_type"),
-                processing_status=DocumentProcessingStatus.UNKNOWN,
-                extracted_metadata={},
-                available_categories=[],
+                document_type=classification or record.get("document_type"),
+                processing_status=processing_status,
+                extracted_metadata=extracted_metadata,
+                available_categories=available_categories,
                 created_at=record.get("created_at"),
             )
 
             documents.append(document)
 
         chunks: list[RetrievedEvidenceChunk] = []
-
-        processed_document_ids: set[str] = set()
 
         for raw_chunk in raw_chunks:
             if str(raw_chunk.get("organization_id")) != str(organization_id):
@@ -140,27 +209,39 @@ class EvidenceRetrievalService:
             )
 
             chunks.append(chunk)
-            processed_document_ids.add(document_id)
-
-        # Mark a document processed only when at least one
-        # corresponding indexed chunk is available.
-        documents = [
-            document.model_copy(
-                update={
-                    "processing_status": (
-                        DocumentProcessingStatus.PROCESSED
-                        if str(document.document_id)
-                        in processed_document_ids
-                        else DocumentProcessingStatus.UNKNOWN
-                    )
-                }
-            )
-            for document in documents
-        ]
-
         return documents, chunks
 
     def close(self) -> None:
         """Close the Qdrant HTTP client."""
 
         self.vector_store.close()
+
+
+def _categories_for_classification(
+    classification: str | None,
+) -> list[EvidenceCategory]:
+    """Translate A09 document labels into A10 evidence categories."""
+    if not classification:
+        return []
+
+    normalized = classification.strip().upper().replace("-", "_").replace(" ", "_")
+    mapping = {
+        "EOB": EvidenceCategory.PAYMENT,
+        "REMITTANCE": EvidenceCategory.PAYMENT,
+        "REMITTANCE_ADVICE": EvidenceCategory.PAYMENT,
+        "PAYMENT_RECORD": EvidenceCategory.PAYMENT,
+        "CLINICAL_RECORD": EvidenceCategory.CLINICAL,
+        "MEDICAL_RECORD": EvidenceCategory.CLINICAL,
+        "CONTRACT": EvidenceCategory.CONTRACT,
+        "PROVIDER_CREDENTIALS": EvidenceCategory.PROVIDER_CREDENTIALS,
+        "FACILITY_RECORD": EvidenceCategory.FACILITY_INFORMATION,
+        "IDR_INITIATION": EvidenceCategory.IDR_INITIATION,
+        "ENTITY_SELECTION": EvidenceCategory.ENTITY_SELECTION,
+        "OFFER": EvidenceCategory.OFFER,
+        "CORRESPONDENCE": EvidenceCategory.CORRESPONDENCE,
+    }
+    category = mapping.get(normalized)
+    if category is None:
+        return []
+
+    return [category]
