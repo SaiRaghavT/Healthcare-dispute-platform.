@@ -16,6 +16,7 @@ from backend.app.modules.provider_preidr.agents.evidence_readiness.agent import 
     EvidenceReadinessAgent,
 )
 from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
+    EvidenceReadinessRequest,
     EvidenceStage,
 )
 from backend.app.modules.provider_preidr.graph.state import ProviderPreIdrState
@@ -93,6 +94,22 @@ def node_a01_intake(state: ProviderPreIdrState) -> Dict[str, Any]:
                 val = raw.get(attr)
             if val is not None:
                 promoted[attr] = val
+
+    # Promote dispute_id if present and valid (never conflate with claim_id)
+    dispute_candidate = (
+        state.get("dispute_id")
+        or canonical.get("dispute_id")
+        or raw.get("dispute_id")
+        or canonical.get("target_dispute_id")
+        or raw.get("target_dispute_id")
+    )
+    if dispute_candidate:
+        try:
+            cand_uuid = UUID(str(dispute_candidate))
+            if str(cand_uuid) != str(claim_id):
+                promoted["dispute_id"] = cand_uuid
+        except (ValueError, TypeError):
+            pass
 
     return promoted
 
@@ -200,45 +217,99 @@ def node_a09_document_intelligence(state: ProviderPreIdrState) -> Dict[str, Any]
 
 
 def node_a10_evidence_readiness(state: ProviderPreIdrState) -> Dict[str, Any]:
-    """
-    Agent A10: Evidence Readiness Assessment Node.
+    """Agent A10: Evidence Readiness Assessment Node.
     
     Evaluates evidence completeness against statutory IDR checklists.
+    Requires a trusted dispute_id to perform actual dispute evidence assessment.
     """
-    claim_id = state.get("claim_id")
-    org_id = state.get("organization_id")
+    org_id_raw = state.get("organization_id")
+    dispute_id_raw = state.get("dispute_id")
+    claim_id_raw = state.get("claim_id")
     stage_str = state.get("evidence_stage", "INITIATION")
 
-    if not claim_id or not org_id:
+    if not org_id_raw:
         return {
             "current_step": "a10_evidence_readiness",
-            "errors": state.get("errors", []) + ["Missing claim_id or organization_id for readiness audit."],
+            "readiness_status": "INSUFFICIENT_DATA",
+            "readiness_findings": [],
+            "missing_requirements": ["Missing organization_id for evidence readiness audit."],
+            "errors": state.get("errors", []) + ["Missing organization_id for readiness audit."],
+            "halt_reason": "MISSING_ORGANIZATION_ID",
         }
+
+    try:
+        org_id = UUID(str(org_id_raw))
+    except (ValueError, TypeError):
+        return {
+            "current_step": "a10_evidence_readiness",
+            "readiness_status": "INSUFFICIENT_DATA",
+            "readiness_findings": [],
+            "missing_requirements": ["Invalid organization_id format."],
+            "errors": state.get("errors", []) + ["Invalid organization_id format."],
+        }
+
+    # Verify trusted dispute_id (must be a valid UUID and cannot be claim_id)
+    trusted_dispute_id: UUID | None = None
+    if dispute_id_raw:
+        try:
+            candidate_id = UUID(str(dispute_id_raw))
+            if claim_id_raw and str(candidate_id) == str(claim_id_raw):
+                trusted_dispute_id = None
+            else:
+                trusted_dispute_id = candidate_id
+        except (ValueError, TypeError):
+            trusted_dispute_id = None
 
     try:
         stage = EvidenceStage(stage_str.upper())
-    except ValueError:
+    except (ValueError, AttributeError):
         stage = EvidenceStage.INITIATION
 
-    agent = EvidenceReadinessAgent()
-    try:
-        assessment = agent.assess_claim(
-            claim_id=claim_id,
-            organization_id=org_id,
-            stage=stage,
+    if not trusted_dispute_id:
+        missing_reason = (
+            "A10 Evidence Readiness requires a verified dispute case linkage (dispute_id) to evaluate "
+            "statutory evidence checklists and indexed document chunks. No trusted dispute_id was provided "
+            "or linked upstream from claim intake."
         )
         return {
             "current_step": "a10_evidence_readiness",
-            "readiness_status": assessment.readiness_status,
-            "readiness_findings": [f.model_dump() for f in assessment.findings],
-            "missing_requirements": [
-                f.requirement_description for f in assessment.findings if f.status != "SATISFIED"
-            ],
+            "readiness_status": "INSUFFICIENT_DATA",
+            "readiness_findings": [],
+            "missing_requirements": [missing_reason],
+            "errors": state.get("errors", []) + [missing_reason],
         }
-    except Exception as exc:
-        logger.warning(f"A10 failed to evaluate claim readiness: {exc}")
+
+    agent = EvidenceReadinessAgent()
+    try:
+        req = EvidenceReadinessRequest(
+            dispute_id=trusted_dispute_id,
+            stage=stage,
+            service_type=state.get("service_category"),
+            include_optional_requirements=True,
+        )
+        assessment = agent.assess_dispute(
+            request=req,
+            organization_id=org_id,
+        )
+        status_val = getattr(assessment.readiness_status, "value", str(assessment.readiness_status))
         return {
             "current_step": "a10_evidence_readiness",
+            "readiness_status": status_val,
+            "readiness_findings": [f.model_dump() for f in assessment.findings],
+            "missing_requirements": [
+                getattr(f, "requirement_description", getattr(f, "title", str(f)))
+                for f in assessment.findings
+                if getattr(getattr(f, "status", None), "value", getattr(f, "status", None)) != "SATISFIED"
+            ],
+            "a10_readiness": assessment.model_dump(mode="json"),
+        }
+    except Exception as exc:
+        logger.warning(f"A10 failed to evaluate dispute evidence readiness: {exc}")
+        return {
+            "current_step": "a10_evidence_readiness",
+            "readiness_status": "INSUFFICIENT_DATA",
+            "readiness_findings": [],
+            "missing_requirements": [f"Evidence readiness evaluation error: {exc}"],
             "errors": state.get("errors", []) + [f"A10 Readiness error: {exc}"],
         }
 
