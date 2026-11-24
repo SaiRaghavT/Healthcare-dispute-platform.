@@ -7,6 +7,7 @@ from .orchestrator_schemas import (AgentExecutionError, AgentExecutionMetadata,
                                    OrchestratorRequest, OrchestratorResponse)
 from ..qpa_schemas import QPAValidationOutput
 from .py05_schemas import PY05DocumentProcessingResult
+from ..py07_execution_schemas import PY07ExecutionResult
 from ..agents.py07_eligibility_pathway.schemas import EligibilityAssessmentResponse
 from ..agents.py08_deadline_compliance.schemas import DeadlineAssessmentResponse
 from ..agents.py11_batching.schemas import BatchAssessmentResponse
@@ -25,6 +26,7 @@ class PayerOrchestratorState(TypedDict, total=False):
     py05_result: QPAValidationOutput | None
     py05_document_result: PY05DocumentProcessingResult | None
     py07_result: EligibilityAssessmentResponse | None
+    py07_execution: PY07ExecutionResult | None
     py08_result: DeadlineAssessmentResponse | None
     py11_result: BatchAssessmentResponse | None
     py12_result: FinancialAssessmentResponse | None

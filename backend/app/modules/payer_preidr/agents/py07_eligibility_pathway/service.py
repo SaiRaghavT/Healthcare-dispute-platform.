@@ -28,6 +28,32 @@ def _all_fact_paths(context: DisputeContext):
             yield f"{group}.{name}", fact
 
 
+def _context_conflict_findings(request: EligibilityAssessmentRequest) -> list[EligibilityFinding]:
+    """Surface explicitly supplied conflicts, independently of selected rules."""
+    findings = [EligibilityFinding(
+        code="material_fact_conflict", status=AssessmentStatus.CONFLICT,
+        explanation=(f"Conflicting values supplied for {conflict.fact_path}. "
+                     f"{conflict.explanation}").strip(),
+        evidence_references=list(conflict.evidence_refs),
+    ) for conflict in request.context.conflicts]
+    for path, fact in _all_fact_paths(request.context):
+        if fact.availability == FactAvailability.CONFLICT:
+            findings.append(EligibilityFinding(
+                code="material_fact_conflict", status=AssessmentStatus.CONFLICT,
+                explanation=(f"Conflicting fact: {path}. {fact.reason or ''}").strip(),
+                evidence_references=list(fact.evidence_refs),
+            ))
+    return findings
+
+
+def _context_evidence_references(request: EligibilityAssessmentRequest) -> list[str]:
+    """References are opaque identifiers, not verified external evidence."""
+    refs = list(request.evidence_references)
+    refs.extend(ref for _, fact in _all_fact_paths(request.context) for ref in fact.evidence_refs)
+    refs.extend(ref for conflict in request.context.conflicts for ref in conflict.evidence_refs)
+    return _dedupe(refs)
+
+
 def _evaluate_rule(request: EligibilityAssessmentRequest, rule) -> RuleEvaluationResult:
     missing: list[str] = []
     conflicts: list[str] = []
@@ -98,8 +124,8 @@ def _evaluate_rule(request: EligibilityAssessmentRequest, rule) -> RuleEvaluatio
     for condition in rule.evaluation.conditions:
         result, explanation, refs = evaluate_condition(request, condition)
         references.extend(refs)
-        if result is not None:
-            condition_results.append(result)
+        # An evaluator that cannot return a decision must never count as satisfied.
+        condition_results.append(result if result is not None else RuleResultStatus.UNKNOWN)
         if explanation:
             explanations.append(explanation)
 
@@ -143,14 +169,14 @@ def assess_eligibility(
 def aggregate_results(request, config, evaluations, ignored_rules=()) -> EligibilityAssessmentResponse:
     """Aggregate complete rule findings without dropping unknown, failed, or conflicting results."""
     conflicts = [conflict.fact_path for conflict in request.context.conflicts]
+    conflicts.extend(path for path, fact in _all_fact_paths(request.context)
+                     if fact.availability == FactAvailability.CONFLICT)
     conflicts.extend(path for result in evaluations for path in result.conflicting_information)
     missing = [path for result in evaluations for path in result.missing_information]
-    evidence_refs = [item.evidence_id for item in request.evidence_references]
-    evidence_refs.extend(ref for _, fact in _all_fact_paths(request.context) for ref in fact.evidence_refs)
-    evidence_refs.extend(ref for conflict in request.context.conflicts for ref in conflict.evidence_refs)
+    evidence_refs = _context_evidence_references(request)
     evidence_refs.extend(ref for result in evaluations for ref in result.evidence_references)
 
-    if request.context.conflicts:
+    if conflicts:
         status = AssessmentStatus.CONFLICT
     elif not evaluations:
         status = AssessmentStatus.UNKNOWN
@@ -173,12 +199,7 @@ def aggregate_results(request, config, evaluations, ignored_rules=()) -> Eligibi
         )
         for evaluation in evaluations
     ]
-    for conflict in request.context.conflicts:
-        findings.append(EligibilityFinding(
-            code="material_fact_conflict", status=AssessmentStatus.CONFLICT,
-            explanation=conflict.explanation or f"Conflicting values supplied for {conflict.fact_path}.",
-            evidence_references=conflict.evidence_refs,
-        ))
+    findings.extend(_context_conflict_findings(request))
     if not evaluations:
         findings.append(EligibilityFinding(
             code="no_applicable_approved_rules", status=AssessmentStatus.UNKNOWN,
@@ -193,7 +214,7 @@ def aggregate_results(request, config, evaluations, ignored_rules=()) -> Eligibi
         review_codes.append("no_applicable_approved_rule")
     if ignored_rules:
         review_codes.append("unapproved_or_disabled_rules_ignored")
-    if request.context.conflicts:
+    if conflicts:
         review_codes.append("material_fact_conflict")
     if missing:
         review_codes.append("required_information_missing")

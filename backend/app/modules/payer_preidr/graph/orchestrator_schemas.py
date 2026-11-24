@@ -8,6 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..qpa_schemas import QPAValidationConfig, QPAValidationInput, QPAValidationOutput
 from .py05_schemas import PY05DocumentInput, PY05DocumentProcessingResult
+from ..py07_api_schemas import ExecuteAssessmentBody
+from ..py07_execution_schemas import PY07ExecutionMode, PY07ExecutionResult
 from ..agents.py07_eligibility_pathway.schemas import (EligibilityAssessmentRequest,
                                                          EligibilityAssessmentResponse, PY07Config)
 from ..agents.py08_deadline_compliance.schemas import (DeadlineAssessmentRequest,
@@ -87,6 +89,9 @@ class OrchestratorRequest(StrictModel):
     py05_config: QPAValidationConfig | None = None
     py05_document_input: PY05DocumentInput | None = None
     py07_config: PY07Config | None = None
+    py07_execution_mode: PY07ExecutionMode = PY07ExecutionMode.LEGACY_COMPATIBLE
+    py07_submission: ExecuteAssessmentBody | None = None
+    py07_idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
     py08_config: DeadlineRuleConfig | None = None
     py11_config: BatchingConfig | None = None
     py12_config: PY12Config | None = None
@@ -102,6 +107,7 @@ class OrchestratorResponse(StrictModel):
     py05_result: QPAValidationOutput | None = None
     py05_document_result: PY05DocumentProcessingResult | None = None
     py07_result: EligibilityAssessmentResponse | None = None
+    py07_execution: PY07ExecutionResult | None = None
     py08_result: DeadlineAssessmentResponse | None = None
     py11_result: BatchAssessmentResponse | None = None
     py12_result: FinancialAssessmentResponse | None = None

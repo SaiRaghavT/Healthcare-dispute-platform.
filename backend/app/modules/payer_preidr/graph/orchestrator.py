@@ -26,6 +26,8 @@ from .orchestrator_schemas import (AgentExecutionError, AgentExecutionMetadata,
                                    AgentName, AgentRunStatus, OrchestratorRequest,
                                    OrchestratorResponse, OverallExecutionStatus)
 from .orchestrator_state import PayerOrchestratorState
+from ..py07_execution_schemas import PY07ExecutionMode
+from ..py07_execution_service import execute_controlled_py07
 
 
 _INITIAL = (
@@ -177,9 +179,25 @@ def _invoke_agent(state: PayerOrchestratorState, agent: AgentName, result_key: s
     return {result_key: result, metadata_key: _output_metadata(agent, result, run_status), error_key: None}
 
 
-def _run_initial(state: PayerOrchestratorState, spec) -> dict[str, Any]:
+def _run_initial(state: PayerOrchestratorState, spec, py07_context=None) -> dict[str, Any]:
     agent, result_key, metadata_key, error_key, model, function_name, input_key, config_key = spec
     request = state["request"]
+    if agent == AgentName.PY07 and request.py07_execution_mode == PY07ExecutionMode.GOVERNED:
+        execution = None
+
+        def controlled(payload, config):
+            nonlocal execution
+            execution = execute_controlled_py07(payload, mode=request.py07_execution_mode, config=config,
+                submission=request.py07_submission, idempotency_key=request.py07_idempotency_key, context=py07_context)
+            return execution.eligibility
+
+        update = _invoke_agent(state, agent, result_key, metadata_key, error_key, model,
+                               controlled, request.py07_input, request.py07_config)
+        update["py07_execution"] = execution
+        return update
+    if agent == AgentName.PY07 and (request.py07_submission is not None or request.py07_idempotency_key is not None):
+        return _invoke_agent_failure(agent, result_key, metadata_key, error_key,
+            AgentRunStatus.VALIDATION_FAILURE, "legacy_execution_options", "Governed options require governed execution mode.")
     if agent == AgentName.PY05 and request.py05_document_input is not None:
         detailed_result = None
 
@@ -282,6 +300,11 @@ def _final_response(state: PayerOrchestratorState) -> OrchestratorResponse:
         if result is not None:
             reasons.extend(_review_reasons(item.agent, result, item.result_status or ""))
     reasons.extend(f"{error.agent.value}: {error.message}" for error in errors)
+    execution = state.get("py07_execution")
+    if execution is not None and execution.persisted is not None:
+        reasons.append(f"PY-07 review is {execution.persisted.review.package.state.value}")
+        if execution.candidate_pathways.human_review_required:
+            reasons.append("PY-07 candidate pathways require human review")
     reasons = list(dict.fromkeys(reasons))
     terminal = [item.status for item in ordered_metadata]
     if len(terminal) == len(_ALL_NAMES) and all(status not in _ERROR_STATUSES for status in terminal):
@@ -293,7 +316,7 @@ def _final_response(state: PayerOrchestratorState) -> OrchestratorResponse:
     return OrchestratorResponse(correlation_id=request.correlation_id, dispute_id=request.dispute_id,
         overall_execution_status=overall,
         py05_result=results["py05"], py05_document_result=state.get("py05_document_result"),
-        py07_result=results["py07"], py08_result=results["py08"],
+        py07_result=results["py07"], py07_execution=state.get("py07_execution"), py08_result=results["py08"],
         py11_result=results["py11"], py12_result=results["py12"], py13_result=results["py13"],
         py15_result=results["py15"], py16_result=results["py16"],
         agent_execution=ordered_metadata, agent_errors=errors,
@@ -301,7 +324,7 @@ def _final_response(state: PayerOrchestratorState) -> OrchestratorResponse:
         is_legal_determination=False, is_submission_authorization=False)
 
 
-def build_payer_orchestrator_graph():
+def build_payer_orchestrator_graph(*, py07_context=None):
     """Build a parallel initial fan-out followed by ordered downstream assessments."""
     from langgraph.graph import END, START, StateGraph
     graph = StateGraph(PayerOrchestratorState)
@@ -320,7 +343,7 @@ def build_payer_orchestrator_graph():
     for spec in _INITIAL:
         agent, result_key, metadata_key, error_key, model, function, input_key, config_key = spec
         graph.add_node(f"invoke_{agent.value.lower().replace('-', '')}",
-                       lambda state, spec=spec: _run_initial(state, spec))
+                       lambda state, spec=spec: _run_initial(state, spec, py07_context))
 
     def join_initial(state):
         execution = {}
@@ -455,8 +478,8 @@ def _invoke_agent_failure(agent: AgentName, result_key: str, metadata_key: str, 
     return {result_key: None, metadata_key: _output_metadata(agent, None, status, message), error_key: error}
 
 
-def run_payer_orchestrator(payload: OrchestratorRequest | dict[str, Any]) -> OrchestratorResponse:
+def run_payer_orchestrator(payload: OrchestratorRequest | dict[str, Any], *, py07_context=None) -> OrchestratorResponse:
     """Run the eight agents as typed, auditable decision support; authorize no action."""
     request = OrchestratorRequest.model_validate(payload)
-    result = build_payer_orchestrator_graph().invoke({"payload": request})
+    result = build_payer_orchestrator_graph(py07_context=py07_context).invoke({"payload": request})
     return OrchestratorResponse.model_validate(result["response"])

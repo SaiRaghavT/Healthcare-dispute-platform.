@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .api import router
 from .config import settings
+from .py07_api import py07_app
 
 app = FastAPI(title=settings.app_name, version="0.1.0", description="Payer-side Pre-IDR workflow and decision support.")
 app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins, allow_credentials=True,
@@ -10,6 +11,7 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins, allow
                                        if settings.environment == "development" else None),
                    allow_methods=["*"], allow_headers=["*"])
 app.include_router(router)
+app.mount("/api/v1/py07", py07_app)
 
 
 @app.get("/")
