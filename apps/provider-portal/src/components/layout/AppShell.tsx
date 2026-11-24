@@ -1,56 +1,283 @@
-import { useState, type ReactNode } from "react";
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, LogOut, Menu, Search, Shield, UserCircle2, X } from "lucide-react";
-import { NAV_GROUPS, SECTION_TITLES } from "./NavConfig";
-import type { AppNotification, NavSection } from "../../types/ui";
-import type { AuthUser } from "../../auth/authState";
+import React, { useState } from 'react';
+import {
+  LayoutDashboard,
+  Files,
+  Layers,
+  Handshake,
+  BarChart3,
+  Network,
+  Settings,
+  LogOut,
+  Bell,
+  Search,
+  Shield,
+  Menu,
+  X,
+} from 'lucide-react';
+import type { PortalUser } from '../../services/api';
+import { DashboardView } from '../../features/dashboard/DashboardView';
+import { ClaimsWorkspace } from '../../features/claims/ClaimsWorkspace';
+import { DeadlineReview } from '../../features/deadlines/DeadlineReview';
 
-export function AppShell({
-  activeSection, onNavigate, backendHealthy, globalSearch, onGlobalSearchSubmit,
-  notifications, onClearNotifications, user, onLogout, children,
-}: {
-  activeSection: NavSection;
-  onNavigate: (section: NavSection) => void;
-  backendHealthy: boolean | null;
-  globalSearch: string;
-  onGlobalSearchSubmit: (query: string) => void;
-  notifications: AppNotification[];
-  onClearNotifications: () => void;
-  user: AuthUser;
+export type NavTab =
+  | 'dashboard'
+  | 'claims'
+  | 'eligibility-batching'
+  | 'negotiation'
+  | 'analytics'
+  | 'integrations'
+  | 'settings';
+
+interface AppShellProps {
+  user: PortalUser;
   onLogout: () => void;
-  children: ReactNode;
-}) {
-  const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({ claims: true, disputes: true, evidence: true });
-  const [search, setSearch] = useState(globalSearch);
-  const [menu, setMenu] = useState<"notifications" | "profile" | null>(null);
-
-  function navigate(section: NavSection) {
-    onNavigate(section);
-    setMobileOpen(false);
-  }
-
-  return <div className="min-h-screen bg-[var(--color-canvas)] text-[var(--color-ink)]">
-    <header className={`sticky top-0 z-40 flex h-16 items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 shadow-sm backdrop-blur lg:px-6 ${activeSection === "idr-readiness" ? "print:hidden" : ""}`}>
-      <div className="flex min-w-0 items-center gap-3">
-        <button className="focus-ring rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden" onClick={() => setMobileOpen((v) => !v)} aria-label={mobileOpen ? "Close navigation" : "Open navigation"}>{mobileOpen ? <X className="h-5 w-5"/> : <Menu className="h-5 w-5"/>}</button>
-        <button onClick={() => navigate("dashboard")} className="flex shrink-0 items-center gap-2.5 text-left" aria-label="Provider Pre-IDR home"><span className="grid h-9 w-9 place-items-center rounded-xl bg-[var(--color-navy)] text-white shadow-sm"><Shield className="h-4 w-4"/></span><span><span className="block text-sm font-bold tracking-tight text-[var(--color-navy)]">Provider Pre-IDR</span><span className="hidden text-[10px] text-slate-500 sm:block">Claims &amp; dispute operations</span></span></button>
-      </div>
-      <form onSubmit={(e) => { e.preventDefault(); onGlobalSearchSubmit(search.trim()); }} className="hidden max-w-lg flex-1 md:block"><label className="relative block"><Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400"/><input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search claim reference…" aria-label="Search claim reference" className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs outline-none transition focus:border-blue-500 focus:bg-white"/></label></form>
-      <div className="flex items-center gap-2">
-        <div className={`hidden items-center gap-2 rounded-full border px-2.5 py-1.5 text-[10px] font-semibold sm:flex ${backendHealthy === true ? "border-emerald-200 bg-emerald-50 text-emerald-800" : backendHealthy === false ? "border-rose-200 bg-rose-50 text-rose-800" : "border-slate-200 bg-slate-50 text-slate-600"}`}><span className={`h-1.5 w-1.5 rounded-full ${backendHealthy === true ? "bg-emerald-500" : backendHealthy === false ? "bg-rose-500" : "bg-slate-400"}`}/>{backendHealthy === true ? "API online" : backendHealthy === false ? "API offline" : "Checking"}</div>
-        <div className="relative"><button aria-label="Notifications" aria-expanded={menu === "notifications"} onClick={() => setMenu(menu === "notifications" ? null : "notifications")} className="focus-ring relative rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"><Bell className="h-4 w-4"/>{notifications.length > 0 && <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-blue-700 px-1 text-[9px] font-bold text-white">{notifications.length}</span>}</button>{menu === "notifications" && <div className="absolute right-0 mt-2 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-slate-200 bg-white p-3 shadow-xl"><div className="flex items-center justify-between border-b border-slate-100 pb-2"><strong className="text-xs">Session activity</strong>{notifications.length > 0 && <button onClick={onClearNotifications} className="text-[11px] font-semibold text-blue-800 hover:underline">Clear</button>}</div>{notifications.length === 0 ? <p className="py-5 text-center text-xs text-slate-500">No activity events in this session.</p> : <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto">{notifications.map((n) => <li key={n.id} className="rounded-lg bg-slate-50 p-2 text-xs"><div className="font-semibold">{n.title}</div><div className="mt-1 text-slate-600">{n.detail}</div></li>)}</ul>}</div>}</div>
-        <div className="relative"><button aria-label="User account" aria-expanded={menu === "profile"} onClick={() => setMenu(menu === "profile" ? null : "profile")} className="focus-ring flex items-center gap-2 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"><UserCircle2 className="h-4 w-4 text-[var(--color-navy)]"/><span className="hidden max-w-32 truncate sm:inline">{user.display_name}</span><ChevronDown className="h-3 w-3 text-slate-400"/></button>{menu === "profile" && <div className="absolute right-0 mt-2 w-64 rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-xl"><div className="font-semibold text-slate-900">{user.display_name}</div><div className="mt-0.5 break-all text-slate-500">{user.email}</div><div className="mt-2 text-[10px] text-slate-500">{user.roles.join(" · ") || "Workspace member"}</div><div className="mt-3 border-t border-slate-100 pt-2"><button onClick={() => { setMenu(null); navigate("settings"); }} className="block w-full rounded-lg px-2 py-2 text-left text-slate-700 hover:bg-slate-50">Settings &amp; preferences</button><button onClick={() => { setMenu(null); navigate("developer"); }} className="block w-full rounded-lg px-2 py-2 text-left text-slate-700 hover:bg-slate-50">Developer diagnostics</button><button onClick={onLogout} className="mt-1 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left font-semibold text-rose-700 hover:bg-rose-50"><LogOut className="h-3.5 w-3.5"/>Sign out</button></div></div>}</div>
-      </div>
-    </header>
-    {mobileOpen && <button aria-label="Close navigation overlay" className="fixed inset-16 z-20 bg-slate-950/30 lg:hidden" onClick={() => setMobileOpen(false)}/>}
-    <div className="flex min-h-[calc(100vh-4rem)]">
-      <aside className={`${mobileOpen ? "fixed inset-y-16 left-0 z-30 flex" : "hidden lg:flex"} ${collapsed ? "lg:w-[76px]" : "w-[268px]"} shrink-0 flex-col border-r border-[#142c4c] bg-[#142c4c] text-slate-100 transition-[width,transform] duration-200 ease-out ${activeSection === "idr-readiness" ? "print:hidden" : ""}`}>
-        <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">{!collapsed && <span className="eyebrow text-blue-200/75">Workspace</span>}<button onClick={() => setCollapsed((v) => !v)} className="focus-ring hidden rounded-md p-1.5 text-slate-300 hover:bg-white/10 lg:inline-flex" aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}>{collapsed ? <ChevronRight className="h-4 w-4"/> : <ChevronLeft className="h-4 w-4"/>}</button></div>
-        <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Primary navigation">{NAV_GROUPS.filter((group) => !group.admin || user.permissions.includes("user:manage") || user.permissions.includes("role:assign")).map((group) => { const Icon = group.icon; const active = group.key ? activeSection === group.key : group.children?.some((c) => c.key === activeSection) ?? false; const children = group.children ?? []; if (group.key) return <button key={group.id} title={collapsed ? group.label : undefined} aria-current={active ? "page" : undefined} onClick={() => navigate(group.key!)} className={`focus-ring flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${active ? group.admin ? "bg-amber-400/15 text-amber-200 ring-1 ring-amber-300/25" : "bg-[#28598e] text-white shadow-sm" : group.admin ? "text-amber-100/80 hover:bg-white/10" : "text-slate-200 hover:bg-white/10 hover:text-white"}`}><Icon className="h-4 w-4 shrink-0"/>{!collapsed && <span>{group.label}</span>}</button>; const open = expanded[group.id] ?? true; return <div key={group.id}><button title={collapsed ? group.label : undefined} onClick={() => collapsed ? navigate(children[0].key) : setExpanded((prev) => ({ ...prev, [group.id]: !open }))} aria-expanded={!collapsed && open} className={`focus-ring flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-semibold transition ${active ? "bg-white/10 text-white" : "text-slate-200 hover:bg-white/10"}`}><span className="flex items-center gap-3"><Icon className="h-4 w-4 shrink-0"/>{!collapsed && group.label}</span>{!collapsed && <ChevronDown className={`h-3.5 w-3.5 text-slate-400 transition-transform ${open ? "" : "-rotate-90"}`}/>}</button>{!collapsed && open && <div className="ml-5 mt-1 space-y-0.5 border-l border-white/15 pl-3">{children.map((child) => <button key={child.key} aria-current={activeSection === child.key ? "page" : undefined} onClick={() => navigate(child.key)} className={`focus-ring block w-full rounded-lg px-2.5 py-2 text-left text-[11px] transition ${activeSection === child.key ? "bg-[#28598e] font-semibold text-white" : "text-slate-300 hover:bg-white/10 hover:text-white"}`}>{child.label}</button>)}</div>}</div>; })}</nav>
-        {!collapsed && <footer className="border-t border-white/10 px-4 py-3"><div className="text-[10px] text-slate-400">{activeSection === "developer" ? <span className="font-semibold text-amber-200">Technical diagnostics</span> : "Provider operations"}</div><div className="mt-1 text-[10px] text-slate-500">Sensitive actions require backend authorization</div></footer>}
-      </aside>
-      <main className="min-w-0 flex-1 px-4 py-5 sm:px-6 sm:py-7 lg:px-8 lg:py-8 print:px-0 print:py-0"><div className="mx-auto max-w-[1440px]"><div className={`mb-5 flex items-center gap-2 text-xs text-slate-500 ${activeSection === "idr-readiness" ? "print:hidden" : ""}`}><span>Workspace</span><span aria-hidden="true">/</span><span className="font-semibold text-slate-800">{SECTION_TITLES[activeSection]}</span></div><div className="page-enter">{children}</div></div></main>
-    </div>
-  </div>;
 }
+
+export const AppShell: React.FC<AppShellProps> = ({ user, onLogout }) => {
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const navItems = [
+    {
+      id: 'dashboard' as NavTab,
+      label: 'Dashboard',
+      icon: LayoutDashboard,
+      badge: null,
+      description: 'Executive KPIs, dispute pipeline & deadlines',
+    },
+    {
+      id: 'claims' as NavTab,
+      label: 'Claims',
+      icon: Files,
+      badge: null,
+      description: 'Intake, analysis, underpayment & evidence',
+    },
+    {
+      id: 'eligibility-batching' as NavTab,
+      label: 'IDR Eligibility & Batching',
+      icon: Layers,
+      badge: null,
+      description: 'Eligibility, deadlines, evidence readiness & batching',
+    },
+    {
+      id: 'negotiation' as NavTab,
+      label: 'Negotiation',
+      icon: Handshake,
+      badge: null,
+      description: 'Strategy, BATNA, negotiation packets & CRM tracking',
+    },
+    {
+      id: 'analytics' as NavTab,
+      label: 'Intelligence & Analytics',
+      icon: BarChart3,
+      badge: null,
+      description: 'Payer trends, root-cause insights & financial analytics',
+    },
+    {
+      id: 'integrations' as NavTab,
+      label: 'Integrations',
+      icon: Network,
+      badge: null,
+      description: 'Billing/HIS/PMS, databases & external connectivity',
+    },
+  ];
+
+  return (
+    <div className="min-h-screen bg-[#f8fafc] text-slate-800 flex flex-col antialiased">
+      {/* Top Header */}
+      <header className="sticky top-0 z-30 h-16 bg-white border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between shadow-xs">
+        <div className="flex items-center gap-3">
+          {/* Mobile hamburger */}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            className="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors"
+            aria-label="Toggle Navigation"
+          >
+            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
+
+          {/* Brand Logo in header */}
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-[#0c2340] text-white flex items-center justify-center shadow-xs">
+              <Shield className="w-5 h-5 text-blue-300" />
+            </div>
+            <div>
+              <span className="block text-sm font-extrabold text-[#0c2340] leading-none tracking-tight">
+                Pre IDR Engine
+              </span>
+              <span className="block text-[11px] font-semibold text-slate-500 mt-0.5 truncate max-w-[220px] sm:max-w-xs">
+                Metro Health Center 5 • {user.display_name || user.email}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Global Search Bar */}
+        <div className="hidden md:flex items-center max-w-md w-full mx-6">
+          <div className="relative w-full">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search claims, CPT codes, payers, dispute IDs..."
+              className="w-full pl-9 pr-4 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#003883]/15 focus:border-[#003883] focus:bg-white transition-all placeholder-slate-400"
+            />
+          </div>
+        </div>
+
+        {/* Header Right Actions */}
+        <div className="flex items-center gap-2.5">
+          <div className="hidden lg:flex items-center gap-2 px-3 py-1.5 bg-blue-50/80 border border-blue-200 rounded-xl text-xs font-bold text-[#003883]">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span>Metro Health Center 5</span>
+          </div>
+
+          {/* Notifications */}
+          <button
+            type="button"
+            className="p-2 rounded-xl text-slate-500 hover:text-slate-700 hover:bg-slate-100 relative transition-colors"
+            aria-label="Notifications"
+          >
+            <Bell className="w-4 h-4 sm:w-5 sm:h-5" />
+            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white" />
+          </button>
+
+          {/* User profile dropdown trigger */}
+          <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
+            <div className="w-8 h-8 rounded-full bg-[#003883]/10 text-[#003883] font-bold text-xs flex items-center justify-center">
+              {user.email ? user.email[0].toUpperCase() : 'P'}
+            </div>
+            <div className="hidden xl:block text-left">
+              <span className="block text-xs font-bold text-[#0c2340] truncate max-w-[140px]">
+                {user.display_name || user.email}
+              </span>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Workspace: Sidebar + Content */}
+      <div className="flex-1 flex overflow-hidden">
+        {/* ============================================================== */}
+        {/* SIDEBAR: The Fixed 5 Tabs + Utilities                          */}
+        {/* ============================================================== */}
+        <aside
+          className={`fixed lg:static inset-y-16 left-0 z-20 w-64 bg-[#0c2340] text-slate-200 flex flex-col justify-between p-4 transition-transform duration-200 ease-in-out lg:translate-x-0 ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+            }`}
+        >
+          {/* Top Section: Nav items */}
+          <div className="space-y-6">
+            <div>
+              <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                Navigation
+              </p>
+              <nav className="space-y-1.5">
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold transition-all duration-150 text-left ${isActive
+                          ? 'bg-[#003883] text-white shadow-xs font-bold'
+                          : 'text-slate-300 hover:text-white hover:bg-white/5'
+                        }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <Icon className={`w-5 h-5 flex-shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                        <span>{item.label}</span>
+                      </div>
+                      {item.badge && (
+                        <span className="px-2 py-0.5 text-xs font-extrabold rounded-full bg-rose-500 text-white shadow-xs">
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+          </div>
+
+          {/* Bottom Section: Settings & Sign Out */}
+          <div className="pt-4 border-t border-white/10 space-y-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('settings');
+                setMobileMenuOpen(false);
+              }}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors text-left ${activeTab === 'settings'
+                  ? 'bg-[#003883] text-white'
+                  : 'text-slate-300 hover:text-white hover:bg-white/5'
+                }`}
+            >
+              <Settings className="w-5 h-5 text-slate-400" />
+              <span>Settings</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onLogout}
+              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-rose-300 hover:text-white hover:bg-rose-500/15 transition-colors text-left"
+            >
+              <LogOut className="w-5 h-5 text-rose-400" />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </aside>
+
+        {/* Mobile backdrop */}
+        {mobileMenuOpen && (
+          <div
+            className="fixed inset-0 bg-slate-900/40 z-10 lg:hidden"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+        )}
+
+        {/* ============================================================== */}
+        {/* MAIN VIEW CONTENT AREA                                         */}
+        {/* ============================================================== */}
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+          {activeTab === 'dashboard' && <DashboardView onNavigate={(tab) => setActiveTab(tab)} />}
+          {activeTab === 'claims' && <ClaimsWorkspace />}
+          {activeTab === 'eligibility-batching' && <DeadlineReview />}
+          {activeTab === 'negotiation' && <GenericWorkInProgress tabName="Negotiation" icon={Handshake} subtitle="Negotiation Strategy (A13), Confidential BATNA, IDR Preparation (A15 Phase 1 / Phase 2) & CRM Integration" />}
+          {activeTab === 'analytics' && <GenericWorkInProgress tabName="Intelligence & Analytics" icon={BarChart3} subtitle="Payer Trends & Root Causes (A14) and Dispute Financial Economics (A12)" />}
+          {activeTab === 'integrations' && <GenericWorkInProgress tabName="Integrations" icon={Network} subtitle="HIS/PMS/Billing Connectors, Databases, APIs & External Gateways" />}
+          {activeTab === 'settings' && <GenericWorkInProgress tabName="Settings" icon={Settings} subtitle="User Management, Roles, Permissions & Engine Configuration" />}
+        </main>
+      </div>
+    </div>
+  );
+};
+
+const GenericWorkInProgress: React.FC<{
+  tabName: string;
+  icon: React.ComponentType<{ className?: string }>;
+  subtitle?: string;
+}> = ({
+  tabName,
+  icon: Icon,
+  subtitle,
+}) => (
+    <div className="max-w-5xl mx-auto space-y-6">
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-8 sm:p-12 text-center shadow-xs">
+        <div className="w-14 h-14 rounded-2xl bg-[#003883]/10 text-[#003883] flex items-center justify-center mx-auto mb-4">
+          <Icon className="w-7 h-7" />
+        </div>
+        <h2 className="text-xl sm:text-2xl font-bold text-[#0c2340] tracking-tight">{tabName}</h2>
+        <p className="text-slate-600 text-sm max-w-lg mx-auto mt-2 font-medium leading-relaxed">
+          {subtitle || `This section is ready to connect with your active database records for ${tabName.toLowerCase()}.`}
+        </p>
+      </div>
+    </div>
+  );

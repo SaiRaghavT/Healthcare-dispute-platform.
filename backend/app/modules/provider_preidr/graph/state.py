@@ -16,6 +16,7 @@ class ProviderPreIdrState(TypedDict, total=False):
     claim_id: Optional[UUID]
     claim_version: int
     raw_payload: Optional[Dict[str, Any]]
+    db_session: Optional[Any]
     
     # -------------------------------------------------------------------------
     # A01: Claim Intake & Validation
@@ -38,6 +39,14 @@ class ProviderPreIdrState(TypedDict, total=False):
     service_category: Optional[str]
     notice_and_consent_given: Optional[bool]
     remittance_date: Optional[str]
+    verified_payment_receipt_date: Optional[str]
+    payment_receipt_evidence_ref: Optional[str]
+    verified_deadline_events: Dict[str, str]
+    deadline_event_ids: Dict[str, str]
+    deadline_reviewed_facts: Dict[str, Dict[str, Any]]
+    deadline_prior_disputes: List[Dict[str, Any]]
+    deadline_prior_dispute_incomplete: bool
+    deadline_approved_relief: Optional[Dict[str, Any]]
 
     # -------------------------------------------------------------------------
     # A08: Document Intake
@@ -82,6 +91,7 @@ class ProviderPreIdrState(TypedDict, total=False):
     underpayment_status: Optional[str]
     potential_underpayment_amount: Optional[str]
     underpayment_findings: List[Dict[str, Any]]
+    run_underpayment_detection: bool
 
     # -------------------------------------------------------------------------
     # A04: CARC/RARC Intelligence & Clinical Rebuttal
@@ -116,6 +126,19 @@ class ProviderPreIdrState(TypedDict, total=False):
     deadline_procedural_narrative: Optional[str]
     deadline_recommended_actions: List[str]
     deadline_analysis: Optional[Dict[str, Any]]
+    run_deadline_intelligence: bool
+
+    # -------------------------------------------------------------------------
+    # A07: Batching Intelligence (45 CFR § 149.510(c)(3))
+    # -------------------------------------------------------------------------
+    batching_assessment_id: Optional[str]
+    batching_status: Optional[str]
+    proposed_batches_count: Optional[int]
+    batched_groups: List[Dict[str, Any]]
+    incompatible_batch_claims: List[Dict[str, Any]]
+    batching_llm_metadata: Optional[Dict[str, Any]]
+    run_batching_intelligence: bool
+    use_ollama_batching: Optional[bool]
 
     # -------------------------------------------------------------------------
     # Execution Metadata & Control

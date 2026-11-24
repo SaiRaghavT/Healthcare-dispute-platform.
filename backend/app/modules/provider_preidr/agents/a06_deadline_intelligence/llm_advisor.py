@@ -261,11 +261,11 @@ class DeadlineLLMAdvisorService:
         if is_cooling_off_prohibited:
             narrative = (
                 f"STATUTORY COOLING-OFF LOCKOUT: Under 45 CFR § 149.510(c)(4)(vi), a subsequent IDR dispute "
-                f"for this payer and service cannot be initiated until {next_deadline_date.isoformat()}. "
+                f"for this payer and service cannot be initiated through {next_deadline_date.isoformat()}. "
                 f"{cooling_off_explanation or ''}"
             ).strip()
             actions = [
-                f"Hold Federal IDR portal submission until statutory lockout expires on {next_deadline_date.isoformat()}.",
+                f"Hold Federal IDR portal submission through {next_deadline_date.isoformat()}.",
                 "Monitor cooling-off expiration calendar to prepare subsequent filing window submission.",
                 "Review item/service code specificity to confirm whether non-overlapping claims can proceed.",
             ]

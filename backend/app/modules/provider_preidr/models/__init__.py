@@ -20,6 +20,10 @@ from .claim_intake import (
 )
 
 from .canonical_claim import CanonicalClaim, CanonicalClaimAnalysis
+from .deadline_assessment import DeadlineAssessment
+from .batch_assessment import BatchAssessmentRecord
+from .carc_rarc_assessment import CarcRarcAssessmentRecord
+from .idr_eligibility_determination import IdrEligibilityDeterminationRecord
 
 from .analysis import (
     ClaimAnalysis,
@@ -78,4 +82,13 @@ __all__ = [
     "ContractualBenchmarkRecord",
     "UnderpaymentAssessment",
     "UnderpaymentFindingRecord",
+
+    # A07 Batching Intelligence
+    "BatchAssessmentRecord",
+
+    # A04 CARC/RARC Intelligence
+    "CarcRarcAssessmentRecord",
+
+    # A05 Federal IDR Eligibility
+    "IdrEligibilityDeterminationRecord",
 ]

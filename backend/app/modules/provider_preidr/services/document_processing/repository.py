@@ -237,6 +237,7 @@ class DocumentRepository:
         organization_id: str,
     ) -> list[dict]:
         """Retrieve documents associated with a canonical claim ID stored in metadata."""
+        engine, document_table = self._database("document")
         query = (
             select(document_table)
             .where(
@@ -257,6 +258,7 @@ class DocumentRepository:
         organization_id: str,
     ) -> dict | None:
         """Find a document by ID with organization-level isolation."""
+        engine, document_table = self._database("document")
         query = (
             select(document_table)
             .where(
@@ -268,3 +270,18 @@ class DocumentRepository:
             result = connection.execute(query).mappings().first()
         return dict(result) if result else None
 
+
+
+    def find_evidence_version(self, document_id: UUID, organization_id: UUID, version: int):
+        """Resolve an immutable evidence version under the document owner's scope."""
+        engine, document = self._database("document")
+        _, versions = self._database("document_version")
+        query = select(
+            document.c.dispute_id, versions.c.metadata, versions.c.content_sha256,
+        ).select_from(document.join(versions, document.c.document_id == versions.c.document_id)).where(
+            document.c.document_id == document_id,
+            document.c.organization_id == organization_id,
+            versions.c.version_number == version,
+        )
+        with engine.connect() as connection:
+            return connection.execute(query).mappings().one_or_none()

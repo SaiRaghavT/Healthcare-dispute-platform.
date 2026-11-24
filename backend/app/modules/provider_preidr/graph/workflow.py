@@ -15,6 +15,7 @@ from backend.app.modules.provider_preidr.graph.nodes import (
     node_a04_carc_rarc,
     node_a05_federal_idr_eligibility,
     node_a06_deadline_intelligence,
+    node_a07_batching_intelligence,
 )
 from backend.app.modules.provider_preidr.graph.state import ProviderPreIdrState
 
@@ -30,14 +31,28 @@ def route_after_remittance_bridge(state: ProviderPreIdrState) -> str:
     """A02 requires accepted active payer remittance evidence."""
     if state.get("has_active_remittance"):
         return "a02_claim_analysis"
+    if state.get("run_deadline_intelligence") and state.get("verified_payment_receipt_date"):
+        return "a05_federal_idr_eligibility"
     return END
 
 
 def route_after_a02(state: ProviderPreIdrState) -> str:
-    """If contractual benchmark is present, run A03; otherwise proceed directly to A04."""
-    if state.get("snapshot_hash") and state.get("contractual_benchmark"):
+    """A03 is an explicitly invoked specialist agent. Only route to A03 when run_underpayment_detection is True."""
+    if state.get("run_underpayment_detection", False):
         return "a03_underpayment_detection"
     return "a04_carc_rarc"
+
+
+def route_after_a05(state: ProviderPreIdrState) -> str:
+    if state.get("run_deadline_intelligence"):
+        return "a06_deadline_intelligence"
+    return "a10_evidence_readiness"
+
+
+def route_after_a10(state: ProviderPreIdrState) -> str:
+    if state.get("run_batching_intelligence"):
+        return "a07_batching_intelligence"
+    return END
 
 
 def build_provider_preidr_graph() -> StateGraph:
@@ -55,6 +70,7 @@ def build_provider_preidr_graph() -> StateGraph:
     workflow.add_node("a04_carc_rarc", node_a04_carc_rarc)
     workflow.add_node("a05_federal_idr_eligibility", node_a05_federal_idr_eligibility)
     workflow.add_node("a06_deadline_intelligence", node_a06_deadline_intelligence)
+    workflow.add_node("a07_batching_intelligence", node_a07_batching_intelligence)
 
     # Entry point
     workflow.set_entry_point("a01_intake")
@@ -81,6 +97,7 @@ def build_provider_preidr_graph() -> StateGraph:
         route_after_remittance_bridge,
         {
             "a02_claim_analysis": "a02_claim_analysis",
+            "a05_federal_idr_eligibility": "a05_federal_idr_eligibility",
             END: END,
         },
     )
@@ -100,8 +117,15 @@ def build_provider_preidr_graph() -> StateGraph:
     # Phase 3: Regulatory and Evidence Assessment
     # Assessment branches: A05 (Federal IDR Eligibility), A06 (Deadline Intelligence) & A10 (Evidence Readiness)
     workflow.add_edge("a04_carc_rarc", "a05_federal_idr_eligibility")
-    workflow.add_edge("a05_federal_idr_eligibility", "a06_deadline_intelligence")
+    workflow.add_conditional_edges("a05_federal_idr_eligibility", route_after_a05, {
+        "a06_deadline_intelligence": "a06_deadline_intelligence",
+        "a10_evidence_readiness": "a10_evidence_readiness",
+    })
     workflow.add_edge("a06_deadline_intelligence", "a10_evidence_readiness")
-    workflow.add_edge("a10_evidence_readiness", END)
+    workflow.add_conditional_edges("a10_evidence_readiness", route_after_a10, {
+        "a07_batching_intelligence": "a07_batching_intelligence",
+        END: END,
+    })
+    workflow.add_edge("a07_batching_intelligence", END)
 
     return workflow.compile()

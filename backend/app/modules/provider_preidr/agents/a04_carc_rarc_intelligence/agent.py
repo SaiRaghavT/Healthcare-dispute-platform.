@@ -12,6 +12,10 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 
+from backend.app.modules.provider_preidr.agents.a04_carc_rarc_intelligence.assessment_repository import (
+    CarcRarcAssessmentRepository,
+    a04_repository,
+)
 from backend.app.modules.provider_preidr.agents.a04_carc_rarc_intelligence.code_catalog import (
     CodeDefinition,
     detect_downcoding,
@@ -27,6 +31,7 @@ from backend.app.modules.provider_preidr.agents.a04_carc_rarc_intelligence.schem
     A04Output,
     CarcRarcInterpretationRequest,
     DenialCategory,
+    SavedCarcRarcAssessment,
 )
 
 
@@ -36,10 +41,17 @@ class CarcRarcIntelligenceAgent:
     def __init__(
         self,
         rebuttal_service: Optional[CarcRarcLLMRebuttalService] = None,
+        repository: Optional[CarcRarcAssessmentRepository] = None,
     ) -> None:
         self.rebuttal_service = rebuttal_service or CarcRarcLLMRebuttalService()
+        self.repository = repository or a04_repository
 
-    def interpret(self, request: CarcRarcInterpretationRequest) -> A04Output:
+    def interpret(
+        self,
+        request: CarcRarcInterpretationRequest,
+        db: Optional[Any] = None,
+        persist: bool = False,
+    ) -> A04Output:
         """Interpret CARC and RARC codes and generate actionable dispute intelligence."""
         interpreted_codes: List[A04CodeInterpretation] = []
         carc_categories: List[str] = []
@@ -132,6 +144,9 @@ class CarcRarcIntelligenceAgent:
         elif DenialCategory.PRIOR_AUTH_MISSING.value in carc_categories:
             overall_category = DenialCategory.PRIOR_AUTH_MISSING.value
             primary_reason = "Payer denied reimbursement alleging lack of prior authorization or pre-certification."
+        elif DenialCategory.BILLING_DISCREPANCY.value in carc_categories:
+            overall_category = DenialCategory.BILLING_DISCREPANCY.value
+            primary_reason = "Payer rejected or adjusted claim line due to invalid, unsupported, or mismatched billing code."
         elif DenialCategory.CONTRACTUAL_DISALLOWANCE.value in carc_categories:
             overall_category = DenialCategory.CONTRACTUAL_DISALLOWANCE.value
             primary_reason = "Charges reduced based on payer's maximum allowable fee schedule or QPA calculation."
@@ -193,11 +208,14 @@ class CarcRarcIntelligenceAgent:
                 if item_codes:
                     line_level_codes[str(idx + 1)] = item_codes
 
-        return A04Output(
+        ass_id = uuid4()
+        out = A04Output(
+            assessment_id=ass_id,
             claim_id=request.claim_id,
+            provider_organization_id=request.organization_id,
             claim_version=1,
             agent_id="A04_CARC_RARC_INTELLIGENCE",
-            run_id=uuid4(),
+            run_id=ass_id,
             source_artifacts={
                 "carc_count": str(len(request.carc_codes)),
                 "rarc_count": str(len(request.rarc_codes)),
@@ -215,3 +233,36 @@ class CarcRarcIntelligenceAgent:
             confidence=conf,
             llm_enhanced=llm_enhanced,
         )
+
+        if persist or db is not None:
+            self.repository.save_assessment(request, out, db=db)
+
+        return out
+
+    def get_assessment(
+        self,
+        organization_id: UUID,
+        assessment_id: UUID,
+        db: Optional[Any] = None,
+    ) -> Optional[SavedCarcRarcAssessment]:
+        """Retrieve a specific CARC/RARC assessment by ID with tenant isolation."""
+        return self.repository.get_by_id(organization_id, assessment_id, db=db)
+
+    def get_latest_claim_assessment(
+        self,
+        organization_id: UUID,
+        claim_id: UUID,
+        db: Optional[Any] = None,
+    ) -> Optional[SavedCarcRarcAssessment]:
+        """Retrieve latest assessment for a claim with tenant isolation."""
+        return self.repository.get_latest_for_claim(organization_id, claim_id, db=db)
+
+    def list_claim_assessments(
+        self,
+        organization_id: UUID,
+        claim_id: UUID,
+        db: Optional[Any] = None,
+        limit: int = 20,
+    ) -> List[SavedCarcRarcAssessment]:
+        """List historical assessments for a claim with tenant isolation."""
+        return self.repository.list_for_claim(organization_id, claim_id, db=db, limit=limit)

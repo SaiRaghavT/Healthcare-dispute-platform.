@@ -169,8 +169,7 @@ def bootstrap_a03_prerequisites(conn: Connection) -> list[str]:
                     linked_dispute_claim_id UUID,
                     linked_dispute_id UUID,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                    CONSTRAINT uq_claim_intake_id_provider UNIQUE (intake_id, provider_organization_id)
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
                 );
                 """
             )

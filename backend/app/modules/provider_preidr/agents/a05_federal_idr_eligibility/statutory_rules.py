@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -54,8 +55,29 @@ APPROVED_SPECIFIED_STATE_PROCESSES: Dict[str, str] = {
     "VA": "Virginia Bureau of Insurance Dispute Resolution",
 }
 
-# Federal IDR Statutory Administrative Fee (Effective June 11, 2026 per CMS revised rulemaking)
+# Federal IDR Statutory Administrative Fee Schedule (45 CFR § 149.510(d)(2))
+# Effective June 11, 2026: Revised CMS rulemaking reduces federal admin fee to $15.00 per party.
+# Prior to June 11, 2026 (Jan 1, 2024 to June 10, 2026): Administrative fee is $115.00 per party.
+ADMIN_FEE_EFFECTIVE_DATE_2026: date = date(2026, 6, 11)
+FEDERAL_ADMIN_FEE_AMOUNT_2026: Decimal = Decimal("15.00")
+FEDERAL_ADMIN_FEE_AMOUNT_PRE_2026: Decimal = Decimal("115.00")
+
+# Standard default for current 2026 regulatory regime
 FEDERAL_ADMIN_FEE_AMOUNT: Decimal = Decimal("15.00")
+
+
+def calculate_federal_admin_fee(dispute_date: Optional[date] = None) -> Decimal:
+    """
+    Calculate statutory federal administrative fee per party based on dispute initiation / filing date.
+    
+    - On or after June 11, 2026: $15.00 per party (CMS Operations & IDR final rule).
+    - Prior to June 11, 2026: $115.00 per party (CMS 2024-2026 statutory fee schedule).
+    """
+    if dispute_date is None:
+        return FEDERAL_ADMIN_FEE_AMOUNT_2026
+    if dispute_date >= ADMIN_FEE_EFFECTIVE_DATE_2026:
+        return FEDERAL_ADMIN_FEE_AMOUNT_2026
+    return FEDERAL_ADMIN_FEE_AMOUNT_PRE_2026
 
 # Certified IDR Entity arbitration fee ranges (standard CMS approved ranges)
 CERTIFIED_ENTITY_SINGLE_FEE_RANGE: Dict[str, Decimal] = {

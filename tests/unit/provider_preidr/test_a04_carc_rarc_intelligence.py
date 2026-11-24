@@ -66,12 +66,19 @@ def test_code_catalog_carc_lookups():
 
 def test_code_catalog_rarc_lookups():
     """Verify standard ASC X12 / CMS RARC lookups and downcoding flags."""
-    # RARC N56 (Downcoding)
+    # RARC N56 (Invalid/unsupported procedure code or date mismatch)
     n56 = lookup_rarc("N56")
     assert n56 is not None
     assert n56.code == "N56"
-    assert n56.is_downcoding is True
-    assert n56.denial_category == DenialCategory.IMPROPER_DOWNCODING.value
+    assert n56.is_downcoding is False
+    assert n56.denial_category == DenialCategory.BILLING_DISCREPANCY.value
+
+    # CARC 150 (Statutory downcoding trigger: info does not support level of service)
+    c150 = lookup_carc("150")
+    assert c150 is not None
+    assert c150.code == "150"
+    assert c150.is_downcoding is True
+    assert c150.denial_category == DenialCategory.IMPROPER_DOWNCODING.value
 
     # RARC MA01 (Appeal rights)
     ma01 = lookup_rarc("MA01")
@@ -84,11 +91,20 @@ def test_code_catalog_rarc_lookups():
 
 
 def test_downcoding_detection_logic():
-    """Verify combination detection for improper downcoding."""
-    # Direct N56
-    is_downcoded, reason = detect_downcoding(["CO-45"], ["N56"])
+    """Verify combination detection for improper downcoding using CARC 150."""
+    # CARC 150 with CARC 45
+    is_downcoded, reason = detect_downcoding(["CO-150", "CO-45"], [])
     assert is_downcoded is True
-    assert "CARC 45 and RARC N56" in reason
+    assert "CARC 150 with CARC 45" in reason
+
+    # Direct CARC 150 alone
+    is_downcoded, reason = detect_downcoding(["CO-150"], [])
+    assert is_downcoded is True
+    assert "CARC 150:" in reason
+
+    # N56 alone or with CARC 45 is a billing discrepancy, NOT downcoding
+    is_downcoded, _ = detect_downcoding(["CO-45"], ["N56"])
+    assert is_downcoded is False
 
     # Alone without downcoding codes
     is_downcoded, _ = detect_downcoding(["CO-45"], ["MA01"])
@@ -102,8 +118,8 @@ def test_deterministic_rebuttal_engine():
     service.is_available = lambda: False
 
     rebuttal, args, conf, llm_enhanced = service.generate_rebuttal(
-        carc_codes=["CO-45"],
-        rarc_codes=["N56"],
+        carc_codes=["CO-150", "CO-45"],
+        rarc_codes=["MA01"],
         denial_category="IMPROPER_DOWNCODING",
         procedure_code="99285",
         billed_amount=Decimal("12500.00"),
@@ -134,8 +150,8 @@ def test_mock_llm_rebuttal_generation():
 
     service = CarcRarcLLMRebuttalService(llm_caller=lambda prompt: mock_response)
     rebuttal, args, conf, llm_enhanced = service.generate_rebuttal(
-        carc_codes=["45"],
-        rarc_codes=["N56"],
+        carc_codes=["150", "45"],
+        rarc_codes=["MA01"],
         denial_category="IMPROPER_DOWNCODING",
         procedure_code="99285",
         is_downcoded=True,
@@ -153,7 +169,7 @@ def test_carc_rarc_agent_interpret(sample_claim_id, sample_org_id):
     req = CarcRarcInterpretationRequest(
         claim_id=sample_claim_id,
         organization_id=sample_org_id,
-        carc_codes=["CO-45", "PR-16"],
+        carc_codes=["CO-150", "CO-45", "PR-16"],
         rarc_codes=["N56", "MA01"],
         billed_amount=Decimal("8500.00"),
         allowed_amount=Decimal("1400.00"),
@@ -163,7 +179,7 @@ def test_carc_rarc_agent_interpret(sample_claim_id, sample_org_id):
         line_items=[
             {
                 "line_number": 1,
-                "carc_codes": ["45"],
+                "carc_codes": ["150", "45"],
                 "rarc_codes": ["N56"],
             }
         ],
@@ -176,7 +192,7 @@ def test_carc_rarc_agent_interpret(sample_claim_id, sample_org_id):
     assert output.execution_status == "COMPLETED"
     assert output.is_downcoded is True
     assert output.overall_denial_category == DenialCategory.IMPROPER_DOWNCODING.value
-    assert len(output.claim_level_codes) == 4
+    assert len(output.claim_level_codes) == 5
     assert "1" in output.line_level_codes
     assert output.clinical_rebuttal is not None
     assert len(output.recommended_dispute_arguments) >= 2
@@ -193,8 +209,8 @@ def test_carc_rarc_api_endpoints(api_client, sample_claim_id):
     # 2. Interpret endpoint
     payload = {
         "claim_id": str(sample_claim_id),
-        "carc_codes": ["CO-45"],
-        "rarc_codes": ["N56"],
+        "carc_codes": ["CO-150", "CO-45"],
+        "rarc_codes": ["MA01"],
         "procedure_code": "99285",
         "billed_amount": "12500.00",
         "allowed_amount": "1800.00",
@@ -206,7 +222,7 @@ def test_carc_rarc_api_endpoints(api_client, sample_claim_id):
     assert data["claim_id"] == str(sample_claim_id)
     assert data["is_downcoded"] is True
     assert data["overall_denial_category"] == "IMPROPER_DOWNCODING"
-    assert len(data["claim_level_codes"]) == 2
+    assert len(data["claim_level_codes"]) == 3
 
     # 3. Claim endpoint
     claim_resp = api_client.post(f"/api/v1/provider-preidr/carc-rarc/claims/{sample_claim_id}", json=payload)
@@ -222,8 +238,8 @@ def test_live_llm_rebuttal_if_configured():
 
     req = CarcRarcInterpretationRequest(
         claim_id=uuid4(),
-        carc_codes=["CO-45"],
-        rarc_codes=["N56"],
+        carc_codes=["CO-150", "CO-45"],
+        rarc_codes=["MA01"],
         procedure_code="99285",
         billed_amount=Decimal("9400.00"),
         allowed_amount=Decimal("1200.00"),
@@ -236,3 +252,29 @@ def test_live_llm_rebuttal_if_configured():
     assert output.clinical_rebuttal is not None
     assert len(output.recommended_dispute_arguments) >= 2
     print(f"\n[LIVE A04 REBUTTAL OUTPUT]:\n{output.clinical_rebuttal}")
+
+
+def test_n56_classified_as_billing_discrepancy_not_downcoding(sample_claim_id, sample_org_id):
+    """Verify RARC N56 is classified as BILLING_DISCREPANCY, not downcoding."""
+    agent = CarcRarcIntelligenceAgent()
+    req = CarcRarcInterpretationRequest(
+        claim_id=sample_claim_id,
+        organization_id=sample_org_id,
+        carc_codes=["CO-16"],  # Claim lacks information
+        rarc_codes=["N56"],    # Procedure code invalid or inconsistent with date of service
+        billed_amount=Decimal("3500.00"),
+        allowed_amount=Decimal("0.00"),
+        paid_amount=Decimal("0.00"),
+        procedure_code="99214",
+    )
+
+    output = agent.interpret(req)
+    assert output.is_downcoded is False
+    assert output.overall_denial_category in (
+        DenialCategory.BILLING_DISCREPANCY.value,
+        DenialCategory.MISSING_DOCUMENTATION.value,
+    )
+    n56_interp = [c for c in output.claim_level_codes if c.code == "N56"][0]
+    assert n56_interp.is_downcoding is False
+    assert n56_interp.denial_category == DenialCategory.BILLING_DISCREPANCY.value
+

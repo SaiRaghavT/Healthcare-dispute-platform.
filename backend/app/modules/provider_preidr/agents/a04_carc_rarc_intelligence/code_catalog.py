@@ -93,6 +93,16 @@ CARC_CATALOG: Dict[str, CodeDefinition] = {
         denial_category="UNBUNDLING",
         actionable_next_step="Review CPT global period definitions and facility billing guidelines. Challenge improper bundling if services occurred in distinct clinical phases.",
     ),
+    "150": CodeDefinition(
+        code="150",
+        code_type="CARC",
+        name="Payer Deems Info Does Not Support Level of Service (Downcoded)",
+        official_description="The information submitted does not support this level of service.",
+        plain_language_meaning="The payer unilaterally reduced the service or evaluation and management (E/M) code to a lower-level code alleging lack of documentation acuity (downcoding).",
+        denial_category="IMPROPER_DOWNCODING",
+        actionable_next_step="Flag for IDR downcoding challenge. Submit medical record extracts, MDM complexity scores, and physician notes substantiating the billed code level.",
+        is_downcoding=True,
+    ),
     "197": CodeDefinition(
         code="197",
         code_type="CARC",
@@ -118,12 +128,12 @@ RARC_CATALOG: Dict[str, CodeDefinition] = {
     "N56": CodeDefinition(
         code="N56",
         code_type="RARC",
-        name="Procedure Code Downcoded",
-        official_description="Procedure code was downcoded because the submitted documentation did not support the level of service billed.",
-        plain_language_meaning="Payer unilaterally reduced the CPT/HCPCS code to a lower-intensity, lower-paying code alleging lack of documentation acuity.",
-        denial_category="IMPROPER_DOWNCODING",
-        actionable_next_step="Flag for aggressive IDR challenge. Submit medical record extracts, MDM level documentation, and clinical complexity evidence proving billed code level.",
-        is_downcoding=True,
+        name="Procedure Code Invalid or Inconsistent with Date of Service",
+        official_description="Procedure code billed is not correct/valid for the services billed or the date of service billed.",
+        plain_language_meaning="The payer rejected or adjusted the claim line because the CPT/HCPCS procedure code was invalid, inactive, or inconsistent with the billed date of service.",
+        denial_category="BILLING_DISCREPANCY",
+        actionable_next_step="Verify CPT/HCPCS code validity for the exact date of service in the coding manual. Submit corrected claim if typographical error occurred.",
+        is_downcoding=False,
     ),
     "N54": CodeDefinition(
         code="N54",
@@ -199,17 +209,15 @@ def detect_downcoding(carc_codes: List[str], rarc_codes: List[str]) -> Tuple[boo
     """
     Evaluate whether the combination of CARC and RARC codes indicates downcoding.
     
-    Common downcoding patterns:
-    1. Direct RARC N56 (Procedure code was downcoded).
-    2. CARC 45 (Contractual reduction) combined with RARC N56.
-    3. CARC 16 combined with RARC N56.
+    Primary downcoding trigger under 45 CFR § 149 / ASC X12 standards:
+    - CARC 150: "The information submitted does not support this level of service."
     """
-    normalized_rarcs = [normalize_code(c) for c in rarc_codes]
     normalized_carcs = [normalize_code(c) for c in carc_codes]
+    normalized_rarcs = [normalize_code(c) for c in rarc_codes]
 
-    if "N56" in normalized_rarcs:
+    if "150" in normalized_carcs:
         if "45" in normalized_carcs:
-            return True, "CARC 45 and RARC N56: Unilateral downcoding and fee reduction applied by payer."
-        return True, "RARC N56: Payer downcoded the procedure code alleging insufficient documentation of acuity/complexity."
+            return True, "CARC 150 with CARC 45: Payer unilaterally downcoded the level of service and reduced reimbursement."
+        return True, "CARC 150: Payer downcoded the procedure code alleging submitted documentation does not support the level of service."
 
     return False, "No downcoding patterns detected."

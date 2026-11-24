@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
-import os
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from backend.app.core.database import get_db
+from backend.app.modules.provider_preidr.agents.a06_deadline_intelligence.assessment_repository import resolve_workflow_events
+from backend.app.modules.provider_preidr.models.canonical_claim import CanonicalClaim
+from backend.app.modules.provider_preidr.services.provider_context import (
+    ProviderContext, get_provider_context, require_active_dispute_party,
+)
 from backend.app.modules.provider_preidr.graph.state import ProviderPreIdrState
 from backend.app.modules.provider_preidr.graph.workflow import (
     build_provider_preidr_graph,
@@ -17,17 +25,6 @@ router = APIRouter(
     prefix="/workflow",
     tags=["Workflow Orchestration"],
 )
-
-
-def _resolve_provider_context() -> UUID:
-    org_str = os.getenv("DEV_PROVIDER_ORGANIZATION_ID", "11111111-1111-4111-8111-111111111111")
-    try:
-        return UUID(org_str.strip())
-    except (ValueError, TypeError) as error:
-        raise HTTPException(
-            status_code=500,
-            detail="Development provider identity is invalid.",
-        ) from error
 
 
 class WorkflowRunResponse(BaseModel):
@@ -44,6 +41,7 @@ class WorkflowRunResponse(BaseModel):
     snapshot_hash: str | None = None
     underpayment_status: str | None = None
     potential_underpayment_amount: str | None = None
+    deadline_analysis: dict | None = None
     halt_reason: str | None = None
     errors: list[str] = Field(default_factory=list)
 
@@ -56,21 +54,42 @@ class WorkflowRunResponse(BaseModel):
 def run_claim_workflow(
     claim_id: str,
     evidence_stage: str = Query("INITIATION"),
+    dispute_id: UUID | None = Query(None),
+    run_deadline_intelligence: bool = Query(False),
+    run_underpayment_detection: bool = Query(False),
+    run_batching_intelligence: bool = Query(False),
+    provider: ProviderContext = Depends(get_provider_context),
+    db: Session = Depends(get_db),
 ):
     """Execute the connected agent flow across A01 -> A08 -> A09 -> A10 -> Remittance -> A02 -> A03."""
-    org_id = _resolve_provider_context()
+    org_id = provider.organization_id
 
     try:
         clean_claim_id = UUID(claim_id.strip())
     except (ValueError, TypeError):
         raise HTTPException(status_code=400, detail="Invalid claim ID format.")
 
+    claim = db.scalar(select(CanonicalClaim).where(
+        CanonicalClaim.canonical_claim_id == clean_claim_id,
+        CanonicalClaim.provider_organization_id == org_id,
+    ))
+    if claim is None:
+        raise HTTPException(status_code=404, detail="Canonical claim not found.")
+    if dispute_id:
+        require_active_dispute_party(dispute_id=dispute_id, organization_id=org_id)
+    facts = resolve_workflow_events(db, clean_claim_id, dispute_id) if run_deadline_intelligence else {}
     graph = build_provider_preidr_graph()
 
     initial_state: ProviderPreIdrState = {
         "organization_id": org_id,
         "claim_id": clean_claim_id,
+        "db_session": db,
+        "run_deadline_intelligence": run_deadline_intelligence,
+        "run_underpayment_detection": run_underpayment_detection,
+        "run_batching_intelligence": run_batching_intelligence,
         "is_claim_registered": True,
+        "canonical_claim": claim.normalized_claim,
+        **facts,
         "evidence_stage": evidence_stage,
         "input_files": [],
         "errors": [],
@@ -93,6 +112,12 @@ def run_claim_workflow(
             snapshot_hash=result.get("snapshot_hash"),
             underpayment_status=result.get("underpayment_status"),
             potential_underpayment_amount=result.get("potential_underpayment_amount"),
+            deadline_analysis=(result.get("deadline_analysis") or {
+                "execution_status": "BLOCKED",
+                "unresolved_reason": (
+                    "A06 was not reached. Verify the receipt evidence and the workflow prerequisites."
+                ),
+            }) if run_deadline_intelligence else None,
             halt_reason=result.get("halt_reason"),
             errors=result.get("errors", []),
         )

@@ -31,6 +31,9 @@ from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.rout
 from backend.app.modules.provider_preidr.agents.a06_deadline_intelligence.router import (
     router as deadline_intelligence_router,
 )
+from backend.app.modules.provider_preidr.agents.a07_batching_intelligence.router import (
+    router as batching_router,
+)
 from backend.app.modules.provider_preidr.api.workflow import (
     router as workflow_router,
 )
@@ -76,6 +79,10 @@ app.include_router(
 )
 app.include_router(
     deadline_intelligence_router,
+    prefix="/api/v1/provider-preidr",
+)
+app.include_router(
+    batching_router,
     prefix="/api/v1/provider-preidr",
 )
 app.include_router(

@@ -246,3 +246,56 @@ def test_federal_idr_api_endpoints(api_client, sample_claim_id):
     claim_res = api_client.post(f"/api/v1/provider-preidr/federal-idr/claims/{sample_claim_id}", json=payload)
     assert claim_res.status_code == 200
     assert claim_res.json()["claim_id"] == str(sample_claim_id)
+
+    # 4. Claim endpoint without payload fails closed (400 Bad Request)
+    missing_payload_res = api_client.post(f"/api/v1/provider-preidr/federal-idr/claims/{sample_claim_id}")
+    assert missing_payload_res.status_code == 400
+
+
+def test_federal_admin_fee_effective_date_gating(agent, sample_claim_id):
+    """Scenario 12: Administrative fee is $15 on/after June 11, 2026; $115 prior."""
+    from datetime import date
+
+    # Case A: Post-June 11, 2026 dispute initiation ($15 fee)
+    req_2026 = A05EligibilityRequest(
+        claim_id=sample_claim_id,
+        coverage_type=CoverageType.COMMERCIAL_SELF_INSURED,
+        network_status=NetworkStatus.OUT_OF_NETWORK,
+        place_of_service="23",
+        dispute_filing_date=date(2026, 6, 11),
+    )
+    out_2026 = agent.evaluate(req_2026)
+    assert out_2026.is_eligible is True
+    assert out_2026.federal_admin_fee == Decimal("15.00")
+
+    # Case B: Pre-June 11, 2026 dispute initiation ($115 fee)
+    req_pre = A05EligibilityRequest(
+        claim_id=sample_claim_id,
+        coverage_type=CoverageType.COMMERCIAL_SELF_INSURED,
+        network_status=NetworkStatus.OUT_OF_NETWORK,
+        place_of_service="23",
+        dispute_filing_date=date(2026, 3, 1),
+    )
+    out_pre = agent.evaluate(req_pre)
+    assert out_pre.is_eligible is True
+    assert out_pre.federal_admin_fee == Decimal("115.00")
+
+
+def test_a05_node_fails_closed_on_missing_facts(sample_claim_id):
+    """Scenario 13: Workflow node fails closed when mandatory eligibility facts are missing."""
+    from backend.app.modules.provider_preidr.graph.nodes import node_a05_federal_idr_eligibility
+
+    # Missing coverage_type and place_of_service
+    state = {
+        "claim_id": sample_claim_id,
+        "organization_id": sample_claim_id,
+        "network_status": "OUT_OF_NETWORK",
+    }
+    result = node_a05_federal_idr_eligibility(state)
+
+    assert result["is_idr_eligible"] is False
+    assert result["idr_statutory_regime"] == "INELIGIBLE_EXCLUDED"
+    assert result["halt_reason"] == "MISSING_MANDATORY_ELIGIBILITY_FACTS"
+    assert "coverage_type" in result["missing_evidence_required"]
+    assert "place_of_service" in result["missing_evidence_required"]
+

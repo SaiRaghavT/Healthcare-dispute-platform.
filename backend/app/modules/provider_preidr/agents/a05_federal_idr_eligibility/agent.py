@@ -7,16 +7,21 @@ qualifying service scope, network and plan conditions, and mandatory administrat
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 
+from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.eligibility_repository import (
+    IdrEligibilityRepository,
+    a05_repository,
+)
 from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.schemas import (
     A05EligibilityRequest,
     A05Output,
     CoverageType,
     NetworkStatus,
+    SavedIdrEligibilityDetermination,
     ServiceType,
     StatutoryRegime,
 )
@@ -30,13 +35,25 @@ from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.stat
     POS_EMERGENCY_ROOM,
     POS_GROUND_AMBULANCE,
     STATUTORY_RULE_VERSION,
+    calculate_federal_admin_fee,
 )
 
 
 class FederalIdrEligibilityAgent:
     """Agent A05 orchestrator for statutory dispute eligibility auditing."""
 
-    def evaluate(self, request: A05EligibilityRequest) -> A05Output:
+    def __init__(
+        self,
+        repository: Optional[IdrEligibilityRepository] = None,
+    ) -> None:
+        self.repository = repository or a05_repository
+
+    def evaluate(
+        self,
+        request: A05EligibilityRequest,
+        db: Optional[Any] = None,
+        persist: bool = False,
+    ) -> A05Output:
         """
         Evaluate claim statutory eligibility against 45 CFR § 149 criteria.
         
@@ -51,6 +68,52 @@ class FederalIdrEligibilityAgent:
         missing_evidence: List[str] = []
         is_eligible = True
         state_process_name: Optional[str] = None
+
+        # Fail-closed check: Validate presence of mandatory statutory facts
+        missing_mandatory = []
+        if not request.coverage_type or str(request.coverage_type).strip().upper() in ("", "NONE", "UNKNOWN"):
+            missing_mandatory.append("coverage_type")
+        if not request.network_status or str(request.network_status).strip().upper() in ("", "NONE", "UNKNOWN"):
+            missing_mandatory.append("network_status")
+        if not request.place_of_service or str(request.place_of_service).strip().upper() in ("", "NONE", "UNKNOWN"):
+            missing_mandatory.append("place_of_service")
+
+        if missing_mandatory:
+            err_msg = (
+                f"Statutory Evaluation Halted: Missing mandatory eligibility facts ({', '.join(missing_mandatory)}). "
+                f"Cannot evaluate IDR eligibility without explicit coverage, network status, and place of service."
+            )
+            exclusions.append(err_msg)
+            missing_evidence.extend(missing_mandatory)
+            det_id = uuid4()
+            halted_out = A05Output(
+                determination_id=det_id,
+                claim_id=request.claim_id,
+                provider_organization_id=request.organization_id,
+                claim_version=1,
+                agent_id="A05_FEDERAL_IDR_ELIGIBILITY",
+                run_id=det_id,
+                is_eligible=False,
+                status="INSUFFICIENT_DATA",
+                statutory_regime=StatutoryRegime.INELIGIBLE_EXCLUDED,
+                service_type=ServiceType.OTHER,
+                coverage_type=CoverageType.OTHER,
+                federal_admin_fee=Decimal("0.00"),
+                estimated_entity_fee_range={},
+                eligibility_rationale=[],
+                exclusion_reasons=exclusions,
+                missing_evidence_required=missing_evidence,
+                state_specified_process_name=None,
+                evaluated_facts={"place_of_service": request.place_of_service},
+                unresolved_facts=missing_mandatory,
+                confidence=Decimal("1.00"),
+                rule_version=STATUTORY_RULE_VERSION,
+                executed_at=datetime.now(timezone.utc),
+                execution_status="FAILED",
+            )
+            if persist or db is not None:
+                self.repository.save_determination(request, halted_out, db=db)
+            return halted_out
 
         # Normalize coverage type
         cov_str = str(request.coverage_type).upper()
@@ -76,6 +139,7 @@ class FederalIdrEligibilityAgent:
         # Normalize network status
         net_str = str(request.network_status).upper()
         is_oon = "OUT" in net_str
+        network_enum = NetworkStatus.OUT_OF_NETWORK if is_oon else NetworkStatus.IN_NETWORK
 
         # ---------------------------------------------------------------------
         # Pillar 1: Coverage Type Verification
@@ -220,30 +284,99 @@ class FederalIdrEligibilityAgent:
             )
 
         # ---------------------------------------------------------------------
-        # Fee Structure (CMS revised rulemaking effective June 11, 2026)
+        # Fee Structure (CMS statutory fee schedule with effective date gating)
         # ---------------------------------------------------------------------
+        dispute_dt: Optional[date] = None
+        if request.dispute_filing_date:
+            dispute_dt = request.dispute_filing_date
+        elif request.date_of_service:
+            try:
+                dispute_dt = date.fromisoformat(str(request.date_of_service)[:10])
+            except (ValueError, TypeError):
+                dispute_dt = None
+
+        admin_fee = calculate_federal_admin_fee(dispute_dt)
+        if is_eligible:
+            rationale.append(
+                f"Statutory Administrative Fee: ${admin_fee} per party per 45 CFR § 149.510(d)(2) "
+                f"(fee schedule for dispute date: {dispute_dt or 'effective June 11, 2026 onwards'})."
+            )
+
         entity_fees = {
             "single_low": str(CERTIFIED_ENTITY_SINGLE_FEE_RANGE["low"]),
             "single_high": str(CERTIFIED_ENTITY_SINGLE_FEE_RANGE["high"]),
         }
 
-        return A05Output(
+        evaluated_facts = {
+            "coverage_type": coverage_enum.value,
+            "network_status": network_enum.value,
+            "place_of_service": request.place_of_service,
+            "facility_network_status": request.facility_network_status,
+            "provider_specialty": request.provider_specialty,
+            "state_of_service": request.state_of_service,
+            "notice_and_consent_given": request.notice_and_consent_given,
+            "procedure_codes": request.procedure_codes or [],
+            "date_of_service": request.date_of_service,
+        }
+
+        outcome_status = "ELIGIBLE" if is_eligible else ("INELIGIBLE" if regime == StatutoryRegime.INELIGIBLE_EXCLUDED else "UNRESOLVED")
+        det_id = uuid4()
+
+        out = A05Output(
+            determination_id=det_id,
             claim_id=request.claim_id,
+            provider_organization_id=request.organization_id,
             claim_version=1,
             agent_id="A05_FEDERAL_IDR_ELIGIBILITY",
-            run_id=uuid4(),
+            run_id=det_id,
             is_eligible=is_eligible,
+            status=outcome_status,
             statutory_regime=regime,
             service_type=service_enum,
             coverage_type=coverage_enum,
-            federal_admin_fee=FEDERAL_ADMIN_FEE_AMOUNT,
+            federal_admin_fee=admin_fee,
             estimated_entity_fee_range=entity_fees,
             eligibility_rationale=rationale,
             exclusion_reasons=exclusions,
             missing_evidence_required=missing_evidence,
             state_specified_process_name=state_process_name,
+            evaluated_facts=evaluated_facts,
+            unresolved_facts=missing_evidence,
             confidence=Decimal("1.00"),
             rule_version=STATUTORY_RULE_VERSION,
             executed_at=datetime.now(timezone.utc),
             execution_status="COMPLETED",
         )
+
+        if persist or db is not None:
+            self.repository.save_determination(request, out, db=db)
+
+        return out
+
+    def get_determination(
+        self,
+        organization_id: UUID,
+        determination_id: UUID,
+        db: Optional[Any] = None,
+    ) -> Optional[SavedIdrEligibilityDetermination]:
+        """Retrieve a specific Federal IDR eligibility determination by ID with tenant isolation."""
+        return self.repository.get_by_id(organization_id, determination_id, db=db)
+
+    def get_latest_claim_determination(
+        self,
+        organization_id: UUID,
+        claim_id: UUID,
+        db: Optional[Any] = None,
+    ) -> Optional[SavedIdrEligibilityDetermination]:
+        """Retrieve latest determination for a claim with tenant isolation."""
+        return self.repository.get_latest_for_claim(organization_id, claim_id, db=db)
+
+    def list_claim_determinations(
+        self,
+        organization_id: UUID,
+        claim_id: UUID,
+        db: Optional[Any] = None,
+        limit: int = 20,
+    ) -> List[SavedIdrEligibilityDetermination]:
+        """List historical determinations for a claim with tenant isolation."""
+        return self.repository.list_for_claim(organization_id, claim_id, db=db, limit=limit)

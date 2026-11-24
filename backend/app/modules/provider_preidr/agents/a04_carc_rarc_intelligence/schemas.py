@@ -15,6 +15,7 @@ class DenialCategory(str, Enum):
     """Authoritative categorization of claim adjustment and denial causes."""
     CONTRACTUAL_DISALLOWANCE = "CONTRACTUAL_DISALLOWANCE"
     IMPROPER_DOWNCODING = "IMPROPER_DOWNCODING"
+    BILLING_DISCREPANCY = "BILLING_DISCREPANCY"
     MEDICAL_NECESSITY = "MEDICAL_NECESSITY"
     UNBUNDLING = "UNBUNDLING"
     MISSING_DOCUMENTATION = "MISSING_DOCUMENTATION"
@@ -59,7 +60,9 @@ class CarcRarcInterpretationRequest(BaseModel):
 
 class A04Output(BaseModel):
     """Standardized output of Agent A04 (CARC/RARC Intelligence)."""
+    assessment_id: UUID = Field(default_factory=uuid4, description="Unique assessment record UUID")
     claim_id: UUID = Field(..., description="Canonical claim UUID")
+    provider_organization_id: Optional[UUID] = Field(default=None, description="Provider Organization UUID")
     claim_version: int = Field(default=1, description="Claim version number")
     agent_id: str = Field(default="A04_CARC_RARC_INTELLIGENCE", description="Agent identifier")
     run_id: UUID = Field(default_factory=uuid4, description="Unique execution run ID")
@@ -77,3 +80,14 @@ class A04Output(BaseModel):
     recommended_dispute_arguments: List[str] = Field(default_factory=list, description="Key arguments for open negotiation")
     confidence: Decimal = Field(default=Decimal("0.95"), description="Overall agent confidence score")
     llm_enhanced: bool = Field(default=False, description="Whether LLM was utilized to synthesize clinical rebuttal")
+
+
+class SavedCarcRarcAssessment(BaseModel):
+    """Persisted snapshot record for CARC/RARC assessment."""
+    assessment_id: UUID = Field(..., description="Assessment record UUID")
+    claim_id: UUID = Field(..., description="Canonical claim UUID")
+    provider_organization_id: UUID = Field(..., description="Provider organization UUID")
+    input_hash: str = Field(..., description="Deterministic SHA256 input hash")
+    claim_version: int = Field(default=1, description="Claim version")
+    created_at: datetime = Field(..., description="Creation timestamp")
+    result: A04Output = Field(..., description="Full evaluation outcome")
