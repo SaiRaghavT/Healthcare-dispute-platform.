@@ -19,7 +19,10 @@ from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas impor
     EvidenceReadinessRequest,
     EvidenceReadinessResponse,
     EvidenceReadinessStatus,
+    EvidenceRequirementReview,
     EvidenceRequirementStatus,
+    EvidenceReviewDecisionStatus,
+    EvidenceSourceReference,
 )
 from .evidence_retrieval import EvidenceRetrievalService
 
@@ -113,7 +116,10 @@ class EvidenceReadinessService:
             document
             for document in documents
             if document.processing_status
-            == DocumentProcessingStatus.PROCESSED
+            in {
+                DocumentProcessingStatus.PROCESSED,
+                DocumentProcessingStatus.PARTIAL,
+            }
         ]
 
         if not processed_documents:
@@ -219,6 +225,150 @@ class EvidenceReadinessService:
             checklist_version="1.0",
             assessed_at=datetime.now(timezone.utc),
             limitations=limitations,
+        )
+
+    @staticmethod
+    def apply_human_review(
+        *,
+        response: EvidenceReadinessResponse,
+        decisions: list[EvidenceRequirementReview],
+        reviewer_id: UUID,
+    ) -> EvidenceReadinessResponse:
+        """Apply reviewer decisions to current candidate findings."""
+        findings_by_code = {
+            finding.requirement_code: finding
+            for finding in response.findings
+        }
+        reviewed_at = datetime.now(timezone.utc)
+        updated_findings = list(response.findings)
+
+        def reference_key(reference: EvidenceSourceReference) -> tuple:
+            return (
+                reference.document_id,
+                reference.page_number,
+                reference.chunk_id,
+                reference.chunk_index,
+            )
+
+        for decision in decisions:
+            finding = findings_by_code.get(decision.requirement_code)
+            if finding is None:
+                raise ValueError(
+                    f"Unknown evidence requirement: {decision.requirement_code}."
+                )
+            if finding.status != EvidenceRequirementStatus.REQUIRES_REVIEW:
+                raise ValueError(
+                    f"Requirement {decision.requirement_code} has no reviewable candidate."
+                )
+
+            trusted_references = {
+                reference_key(reference): reference
+                for reference in finding.matched_documents
+            }
+            selected_key_list = list(dict.fromkeys(
+                reference_key(reference)
+                for reference in decision.source_references
+            ))
+            selected_keys = set(selected_key_list)
+            if not selected_keys.issubset(trusted_references):
+                raise ValueError(
+                    f"Review for {decision.requirement_code} contains a source "
+                    "reference that was not returned by this assessment."
+                )
+            if (
+                decision.decision == EvidenceReviewDecisionStatus.SATISFIED
+                and not selected_keys
+            ):
+                raise ValueError(
+                    "A requirement can be marked SATISFIED only with a "
+                    "selected source reference."
+                )
+
+            updated = finding.model_copy(
+                update={
+                    "automated_status": finding.status,
+                    "status": EvidenceRequirementStatus(decision.decision.value),
+                    "reviewed_by": reviewer_id,
+                    "reviewed_at": reviewed_at,
+                    "review_notes": decision.review_notes,
+                    "reviewed_source_references": [
+                        trusted_references[key] for key in selected_key_list
+                    ],
+                    "matched_documents": (
+                        [trusted_references[key] for key in selected_key_list]
+                        if selected_keys
+                        else finding.matched_documents
+                    ),
+                    "explanation": (
+                        "Reviewer marked this evidence requirement "
+                        f"{decision.decision.value.lower()}."
+                    ),
+                    "recommended_action": None,
+                }
+            )
+            updated_findings[
+                updated_findings.index(finding)
+            ] = updated
+
+        satisfied = sum(
+            finding.status == EvidenceRequirementStatus.SATISFIED
+            for finding in updated_findings
+        )
+        missing = sum(
+            finding.status == EvidenceRequirementStatus.MISSING
+            for finding in updated_findings
+        )
+        incomplete = sum(
+            finding.status
+            in {
+                EvidenceRequirementStatus.INCOMPLETE,
+                EvidenceRequirementStatus.UNREADABLE,
+            }
+            for finding in updated_findings
+        )
+        review_required = sum(
+            finding.status == EvidenceRequirementStatus.REQUIRES_REVIEW
+            for finding in updated_findings
+        )
+
+        blocking = [
+            finding
+            for finding in updated_findings
+            if finding.blocks_readiness
+            and finding.status != EvidenceRequirementStatus.NOT_APPLICABLE
+        ]
+        unresolved_statuses = {
+            EvidenceRequirementStatus.MISSING,
+            EvidenceRequirementStatus.INCOMPLETE,
+            EvidenceRequirementStatus.UNREADABLE,
+            EvidenceRequirementStatus.REQUIRES_REVIEW,
+        }
+        unresolved = [
+            finding for finding in blocking
+            if finding.status in unresolved_statuses
+        ]
+
+        if response.readiness_status == EvidenceReadinessStatus.INSUFFICIENT_DATA:
+            readiness_status = EvidenceReadinessStatus.INSUFFICIENT_DATA
+        elif not unresolved:
+            readiness_status = EvidenceReadinessStatus.READY
+        elif any(
+            finding.status == EvidenceRequirementStatus.SATISFIED
+            for finding in blocking
+        ):
+            readiness_status = EvidenceReadinessStatus.PARTIALLY_READY
+        else:
+            readiness_status = EvidenceReadinessStatus.NOT_READY
+
+        return response.model_copy(
+            update={
+                "findings": updated_findings,
+                "satisfied_requirements": satisfied,
+                "missing_requirements": missing,
+                "incomplete_requirements": incomplete,
+                "review_required_count": review_required,
+                "readiness_status": readiness_status,
+            }
         )
 
     @staticmethod

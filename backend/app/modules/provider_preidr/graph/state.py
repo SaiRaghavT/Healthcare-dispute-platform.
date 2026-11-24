@@ -14,6 +14,7 @@ class ProviderPreIdrState(TypedDict, total=False):
     # -------------------------------------------------------------------------
     organization_id: UUID
     claim_id: Optional[UUID]
+    dispute_id: Optional[UUID]
     claim_version: int
     raw_payload: Optional[Dict[str, Any]]
     db_session: Optional[Any]
@@ -68,6 +69,7 @@ class ProviderPreIdrState(TypedDict, total=False):
     readiness_status: Optional[str]
     readiness_findings: List[Dict[str, Any]]
     missing_requirements: List[str]
+    a10_readiness: Optional[Dict[str, Any]]
 
     # -------------------------------------------------------------------------
     # Payer Remittance Linkage Gate

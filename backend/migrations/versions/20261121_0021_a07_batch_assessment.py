@@ -1,7 +1,7 @@
 """Create A07 Batch Assessment persistence table.
 
 Revision ID: 20261121_0021
-Revises: 20261120_0020
+Revises: 20261119_0019
 Create Date: 2026-11-21
 """
 
@@ -10,7 +10,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 revision = "20261121_0021"
-down_revision = "20261120_0020"
+down_revision = "20261119_0019"
 branch_labels = None
 depends_on = None
 

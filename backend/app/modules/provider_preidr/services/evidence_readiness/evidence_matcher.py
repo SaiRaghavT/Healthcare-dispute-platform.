@@ -385,7 +385,7 @@ def _matches_requirement(
     if document is None:
         return False
 
-    if document.processing_status.value != "PROCESSED":
+    if document.processing_status.value not in {"PROCESSED", "PARTIAL"}:
         return False
 
     if document.dispute_id is None:
@@ -464,8 +464,69 @@ def match_evidence(
                     is_complete=False,
                     is_readable=True,
                     conflict_detected=False,
+                    requires_review=True,
                     relevance_score=chunk.relevance_score,
                 )
             )
+
+    # A09 extracted entities are additional candidates. Their field-level
+    # values retain A09's page/source context, but still require review.
+    for document in documents:
+        if document.processing_status.value not in {"PROCESSED", "PARTIAL"}:
+            continue
+
+        entities = document.extracted_metadata.get("entities", [])
+        if not isinstance(entities, list):
+            continue
+
+        for entity in entities:
+            if not isinstance(entity, dict):
+                continue
+
+            field_name = str(entity.get("field_name") or "")
+            value = str(entity.get("extracted_value") or "")
+            source_context = str(entity.get("source_context") or "")
+            candidate_text = " ".join((field_name, value, source_context)).strip()
+            if not candidate_text:
+                continue
+
+            for requirement in requirements:
+                if not requirement.applicable:
+                    continue
+
+                keywords = REQUIREMENT_KEYWORDS.get(
+                    requirement.requirement_code,
+                    (),
+                )
+                if not keywords or not _contains_any(candidate_text, keywords):
+                    continue
+
+                page_number = entity.get("page_number")
+                if page_number is not None:
+                    try:
+                        page_number = int(page_number)
+                    except (TypeError, ValueError):
+                        page_number = None
+                    if page_number is not None and page_number < 1:
+                        page_number = None
+
+                source_text = source_context or f"{field_name}: {value}"
+                results.append(
+                    EvidenceMatch(
+                        requirement_code=requirement.requirement_code,
+                        source_reference=EvidenceSourceReference(
+                            document_id=document.document_id,
+                            page_number=page_number,
+                            source_text=source_text[:1000],
+                        ),
+                        evidence_text=source_text,
+                        is_relevant=True,
+                        is_complete=False,
+                        is_readable=True,
+                        conflict_detected=False,
+                        requires_review=True,
+                        relevance_score=None,
+                    )
+                )
 
     return results

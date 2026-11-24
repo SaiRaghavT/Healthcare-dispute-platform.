@@ -239,6 +239,19 @@ class DocumentService:
             organization_id=organization_id,
         )
 
+    def record_document_intelligence_result(
+        self,
+        document_id: str,
+        organization_id: str,
+        result: dict,
+    ) -> None:
+        """Persist an A09 processing result in the authorized document record."""
+        self.repository.append_document_intelligence_result(
+            document_id=document_id,
+            organization_id=organization_id,
+            result=result,
+        )
+
     def get_document(
         self,
         document_id: str,

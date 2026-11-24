@@ -2,7 +2,8 @@
 from threading import Lock
 from uuid import UUID
 
-from sqlalchemy import MetaData, Table, insert, select
+from sqlalchemy import MetaData, Table, Text, func, insert, literal, select, update
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.engine import Engine
 
 from backend.app.core.database import get_engine
@@ -231,6 +232,43 @@ class DocumentRepository:
 
         return [dict(result) for result in results]
 
+    def append_document_intelligence_result(
+        self,
+        document_id: str,
+        organization_id: str,
+        result: dict,
+    ) -> None:
+        """Append an A09 result to the document's existing JSON metadata."""
+        engine, document_table = self._database("document")
+
+        metadata_value = func.coalesce(
+            document_table.c.metadata,
+            literal({}, type_=JSONB()),
+        )
+        existing_runs = func.coalesce(
+            document_table.c.metadata["document_intelligence_runs"],
+            literal([], type_=JSONB()),
+        )
+        updated_metadata = func.jsonb_set(
+            metadata_value,
+            literal(["document_intelligence_runs"], type_=ARRAY(Text)),
+            existing_runs.op("||")(literal([result], type_=JSONB())),
+            True,
+        )
+        statement = (
+            update(document_table)
+            .where(
+                document_table.c.document_id == UUID(str(document_id)),
+                document_table.c.organization_id == UUID(str(organization_id)),
+            )
+            .values(metadata=updated_metadata)
+        )
+
+        with engine.begin() as connection:
+            updated = connection.execute(statement)
+            if updated.rowcount != 1:
+                raise ValueError("Document not found or access denied.")
+
     def find_by_claim_id(
         self,
         claim_id: str,
@@ -269,8 +307,6 @@ class DocumentRepository:
         with engine.connect() as connection:
             result = connection.execute(query).mappings().first()
         return dict(result) if result else None
-
-
 
     def find_evidence_version(self, document_id: UUID, organization_id: UUID, version: int):
         """Resolve an immutable evidence version under the document owner's scope."""

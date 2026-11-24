@@ -24,6 +24,7 @@ from .deadline_assessment import DeadlineAssessment
 from .batch_assessment import BatchAssessmentRecord
 from .carc_rarc_assessment import CarcRarcAssessmentRecord
 from .idr_eligibility_determination import IdrEligibilityDeterminationRecord
+from .evidence_readiness import EvidenceReadinessReview
 
 from .analysis import (
     ClaimAnalysis,
@@ -54,6 +55,7 @@ __all__ = [
     "ClaimIntakeLine",
     "CanonicalClaim",
     "CanonicalClaimAnalysis",
+    "EvidenceReadinessReview",
 
     # A02 claim analysis
     "ClaimAnalysis",
@@ -91,4 +93,7 @@ __all__ = [
 
     # A05 Federal IDR Eligibility
     "IdrEligibilityDeterminationRecord",
+
+    # A10 Evidence Readiness
+    "EvidenceReadinessReview",
 ]
