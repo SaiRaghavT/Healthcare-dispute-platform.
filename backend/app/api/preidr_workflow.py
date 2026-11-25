@@ -95,7 +95,12 @@ class WorkflowData(BaseModel):
     deadline_compliance_result: dict[str, Any] | None = None
     evidence_readiness_result: dict[str, Any] | None = None
     communication_quality_result: dict[str, Any] | None = None
+    batching_result: dict[str, Any] | None = None
+    financial_exposure_result: dict[str, Any] | None = None
+    dispute_triage_result: dict[str, Any] | None = None
     similar_dispute_result: dict[str, Any] | None = None
+    negotiation_strategy_result: dict[str, Any] | None = None
+    idr_readiness_result: dict[str, Any] | None = None
     review_lifecycle: dict[str, Any] | None = None
 
 
@@ -168,7 +173,12 @@ def _workflow_response(
                 "deadline_compliance_result",
                 "evidence_readiness_result",
                 "communication_quality_result",
+                "batching_result",
+                "financial_exposure_result",
+                "dispute_triage_result",
                 "similar_dispute_result",
+                "negotiation_strategy_result",
+                "idr_readiness_result",
                 "review_lifecycle",
             )
         },

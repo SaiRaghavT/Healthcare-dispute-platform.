@@ -31,7 +31,12 @@ _OUTPUT_FIELD_BY_AGENT: dict[str, str] = {
     "PY-08": "deadline_compliance_result",
     "PY-09": "evidence_readiness_result",
     "PY-10": "communication_quality_result",
+    "PY-11": "batching_result",
+    "PY-12": "financial_exposure_result",
+    "PY-13": "dispute_triage_result",
     "PY-14": "similar_dispute_result",
+    "PY-15": "negotiation_strategy_result",
+    "PY-16": "idr_readiness_result",
 }
 
 
@@ -183,7 +188,12 @@ def build_handoff_payload(
         py08_deadline_compliance=_mapping_or_none(state.get("deadline_compliance_result")),
         py09_evidence_readiness=_mapping_or_none(state.get("evidence_readiness_result")),
         py10_communication_quality=_mapping_or_none(state.get("communication_quality_result")),
+        py11_batching=_mapping_or_none(state.get("batching_result")),
+        py12_financial_exposure=_mapping_or_none(state.get("financial_exposure_result")),
+        py13_dispute_triage=_mapping_or_none(state.get("dispute_triage_result")),
         py14_similar_disputes=_mapping_or_none(state.get("similar_dispute_result")),
+        py15_negotiation_strategy=_mapping_or_none(state.get("negotiation_strategy_result")),
+        py16_idr_readiness=_mapping_or_none(state.get("idr_readiness_result")),
         review_lifecycle=_mapping_or_none(state.get("review_lifecycle")),
     )
 

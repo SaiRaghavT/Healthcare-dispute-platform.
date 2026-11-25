@@ -63,7 +63,12 @@ class HandoffAgentOutputs(StrictCrmModel):
     py08_deadline_compliance: dict[str, Any] | None = None
     py09_evidence_readiness: dict[str, Any] | None = None
     py10_communication_quality: dict[str, Any] | None = None
+    py11_batching: dict[str, Any] | None = None
+    py12_financial_exposure: dict[str, Any] | None = None
+    py13_dispute_triage: dict[str, Any] | None = None
     py14_similar_disputes: dict[str, Any] | None = None
+    py15_negotiation_strategy: dict[str, Any] | None = None
+    py16_idr_readiness: dict[str, Any] | None = None
     review_lifecycle: dict[str, Any] | None = None
 
 

@@ -255,7 +255,12 @@ def test_py07_graph_recovery_and_crm_handoff():
             "PY-08": "PENDING",
             "PY-09": "PENDING",
             "PY-10": "PENDING",
+            "PY-11": "PENDING",
+            "PY-12": "PENDING",
+            "PY-13": "PENDING",
             "PY-14": "PENDING",
+            "PY-15": "PENDING",
+            "PY-16": "PENDING",
         },
         "errors": [],
     }
@@ -300,7 +305,8 @@ def test_py07_graph_recovery_and_crm_handoff():
     assert by_id["PY-07"].implemented is True
     assert by_id["PY-07"].available is True
     assert by_id["PY-08"].implemented is True
-    assert by_id["PY-11"].execution_status == "NOT_IMPLEMENTED"
+    assert by_id["PY-11"].implemented is True
+    assert by_id["PY-16"].implemented is True
 
 
 def test_py07_api_endpoint_and_rbac():

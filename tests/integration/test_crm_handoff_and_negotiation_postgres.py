@@ -239,17 +239,17 @@ def test_py01_to_crm_handoff_settlement_and_tenant_isolation_postgres():
             assert len(detail["handoff"]["outputs"]["py08_deadline_compliance"]["upcoming_deadlines"]) == 1
             assert detail["handoff"]["outputs"]["py09_evidence_readiness"] is not None
             assert detail["handoff"]["outputs"]["py10_communication_quality"] is not None
+            assert detail["handoff"]["outputs"]["py11_batching"] is not None
+            assert detail["handoff"]["outputs"]["py12_financial_exposure"] is not None
+            assert detail["handoff"]["outputs"]["py13_dispute_triage"] is not None
             assert detail["handoff"]["outputs"]["py14_similar_disputes"] is not None
+            assert detail["handoff"]["outputs"]["py15_negotiation_strategy"] is not None
+            assert detail["handoff"]["outputs"]["py16_idr_readiness"] is not None
             catalog = {item["agent_id"]: item for item in detail["agentCatalog"]}
-            assert catalog["PY-05"]["implemented"] is True
-            assert catalog["PY-05"]["execution_status"] == "COMPLETED"
-            assert catalog["PY-07"]["implemented"] is True
-            assert catalog["PY-07"]["execution_status"] == "COMPLETED"
-            assert catalog["PY-08"]["implemented"] is True
-            assert catalog["PY-08"]["execution_status"] == "COMPLETED"
-            assert catalog["PY-11"]["execution_status"] == "NOT_IMPLEMENTED"
-            assert catalog["PY-15"]["execution_status"] == "NOT_IMPLEMENTED"
-            assert catalog["PY-16"]["execution_status"] == "NOT_IMPLEMENTED"
+            for aid in ("PY-05", "PY-07", "PY-08", "PY-11", "PY-12", "PY-13", "PY-15", "PY-16"):
+                assert catalog[aid]["implemented"] is True
+                assert catalog[aid]["execution_status"] == "COMPLETED"
+            assert detail["handoff"]["provenance"]["unimplemented_agent_ids"] == []
 
             # 4. Negotiation & settlement flow
             assert client.post(
@@ -376,7 +376,8 @@ def test_failed_negotiation_human_idr_lifecycle_postgres():
             fail_body = fail_resp.json()
             assert fail_body["case"]["negotiationStatus"] == "FAILED"
             assert fail_body["case"]["idrStatus"] == "READINESS_PENDING"
-            assert fail_body["idrReadinessAssessment"]["status"] == "NOT_IMPLEMENTED"
+            assert fail_body["idrReadinessAssessment"]["implemented"] is True
+            assert fail_body["idrReadinessAssessment"]["status"] == "PENDING"
 
             # Human authorization required before submission
             blocked_submit = client.post(

@@ -134,7 +134,7 @@ def test_e2e_twelve_step_happy_path_with_all_eight_agents_and_human_approval():
         ],
         "agent_status": {
             f"PY-{idx:02d}": "PENDING"
-            for idx in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14)
+            for idx in range(1, 17)
         },
         "errors": [],
     }
@@ -190,6 +190,17 @@ def test_e2e_twelve_step_happy_path_with_all_eight_agents_and_human_approval():
     # 10. Similar Dispute & Pattern Analysis (PY-14)
     assert final_state["agent_status"]["PY-14"] == "COMPLETED"
     assert "similar_dispute_result" in final_state
+
+    # 10b. Source Agents (PY-11, PY-12, PY-13, PY-15, PY-16)
+    for aid, key in (
+        ("PY-11", "batching_result"),
+        ("PY-12", "financial_exposure_result"),
+        ("PY-13", "dispute_triage_result"),
+        ("PY-15", "negotiation_strategy_result"),
+        ("PY-16", "idr_readiness_result"),
+    ):
+        assert final_state["agent_status"][aid] == "COMPLETED"
+        assert key in final_state
 
     # 11. Initial Reviewer Lifecycle Setup
     review_lifecycle = final_state.get("review_lifecycle")
@@ -295,7 +306,7 @@ def test_edge_case_missing_evidence_detection():
         },
         "filename": "integration_eob.txt",
         "content": EOB_PATH.read_bytes(),
-        "agent_status": {f"PY-{idx:02d}": "PENDING" for idx in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14)},
+        "agent_status": {f"PY-{idx:02d}": "PENDING" for idx in range(1, 17)},
         "errors": [],
     }
 
@@ -365,7 +376,7 @@ def test_edge_case_llm_unavailable_deterministic_fallback():
         },
         "filename": "integration_eob.txt",
         "content": EOB_PATH.read_bytes(),
-        "agent_status": {f"PY-{idx:02d}": "PENDING" for idx in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14)},
+        "agent_status": {f"PY-{idx:02d}": "PENDING" for idx in range(1, 17)},
         "errors": [],
     }
 
@@ -377,7 +388,7 @@ def test_edge_case_llm_unavailable_deterministic_fallback():
         result = asyncio.run(preidr_workflow_graph.preidr_workflow_graph.ainvoke(state))
 
     # All registered agents should still succeed using deterministic fallbacks
-    for agent_id in ("PY-01", "PY-02", "PY-03", "PY-04", "PY-05", "PY-06", "PY-07", "PY-08", "PY-09", "PY-10", "PY-14"):
+    for agent_id in tuple(f"PY-{idx:02d}" for idx in range(1, 17)):
         assert result["agent_status"][agent_id] == "COMPLETED"
 
     # Workflow status should be COMPLETED

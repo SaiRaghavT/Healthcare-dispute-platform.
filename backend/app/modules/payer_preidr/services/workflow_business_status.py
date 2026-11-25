@@ -13,7 +13,12 @@ _AGENT_OUTPUTS = {
     "PY-08": "deadline_compliance_result",
     "PY-09": "evidence_readiness_result",
     "PY-10": "communication_quality_result",
+    "PY-11": "batching_result",
+    "PY-12": "financial_exposure_result",
+    "PY-13": "dispute_triage_result",
     "PY-14": "similar_dispute_result",
+    "PY-15": "negotiation_strategy_result",
+    "PY-16": "idr_readiness_result",
 }
 
 
@@ -101,6 +106,38 @@ def derive_business_status(state: Mapping[str, Any]) -> str:
     if (
         communication.get("communication_status") != "NO_DRAFT"
         or communication.get("human_review_required") is True
+    ):
+        outcomes.append("REVIEW_REQUIRED")
+
+    batching = state["batching_result"]
+    if batching.get("overall_status") != "PASS" or batching.get("human_review_required") is True:
+        outcomes.append("REVIEW_REQUIRED")
+
+    financial = state["financial_exposure_result"]
+    if financial.get("status") != "PASS" or financial.get("human_review_required") is True:
+        outcomes.append("REVIEW_REQUIRED")
+
+    triage = state["dispute_triage_result"]
+    if (
+        triage.get("priority_status") != "CONFIGURED"
+        or triage.get("escalation_required") is True
+        or triage.get("human_review_required") is True
+    ):
+        outcomes.append("REVIEW_REQUIRED")
+
+    neg_strategy = state["negotiation_strategy_result"]
+    if (
+        neg_strategy.get("recommendation_status") != "RECOMMENDED"
+        or neg_strategy.get("escalation_required") is True
+        or neg_strategy.get("human_review_required") is True
+    ):
+        outcomes.append("REVIEW_REQUIRED")
+
+    idr_readiness = state["idr_readiness_result"]
+    if (
+        idr_readiness.get("overall_status") != "READY_FOR_NEXT_STAGE"
+        or bool(idr_readiness.get("human_review_requirements"))
+        or idr_readiness.get("human_review_required") is True
     ):
         outcomes.append("REVIEW_REQUIRED")
 

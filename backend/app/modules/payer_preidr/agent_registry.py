@@ -9,7 +9,12 @@ PAYER_PREIDR_AGENT_IDS = (
     "PY-08",
     "PY-09",
     "PY-10",
+    "PY-11",
+    "PY-12",
+    "PY-13",
     "PY-14",
+    "PY-15",
+    "PY-16",
 )
 
 PAYER_PREIDR_NODE_BY_AGENT = {
@@ -23,5 +28,10 @@ PAYER_PREIDR_NODE_BY_AGENT = {
     "PY-08": "py08_deadline_compliance",
     "PY-09": "py09_evidence_readiness",
     "PY-10": "py10_communication_quality",
+    "PY-11": "py11_batching",
+    "PY-12": "py12_financial_exposure",
+    "PY-13": "py13_dispute_triage",
     "PY-14": "py14_similar_dispute",
+    "PY-15": "py15_negotiation_strategy",
+    "PY-16": "py16_idr_readiness",
 }

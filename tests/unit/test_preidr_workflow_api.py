@@ -22,10 +22,7 @@ class PreIDRWorkflowAPITests(unittest.TestCase):
         self.workflow_result = {
             "workflow_status": "COMPLETED",
             "agent_status": {
-                **{f"PY-0{i}": "COMPLETED" for i in range(1, 9)},
-                "PY-09": "COMPLETED",
-                "PY-10": "COMPLETED",
-                "PY-14": "COMPLETED",
+                f"PY-{i:02d}": "COMPLETED" for i in range(1, 17)
             },
             "errors": [],
             "dispute": {"id": "PD-1"},
@@ -76,6 +73,28 @@ class PreIDRWorkflowAPITests(unittest.TestCase):
             "communication_quality_result": {
                 "agent_id": "PY-10",
                 "communication_status": "NO_DRAFT",
+                "human_review_required": False,
+            },
+            "batching_result": {
+                "overall_status": "PASS",
+                "human_review_required": False,
+            },
+            "financial_exposure_result": {
+                "status": "PASS",
+                "human_review_required": False,
+            },
+            "dispute_triage_result": {
+                "priority_status": "CONFIGURED",
+                "escalation_required": False,
+                "human_review_required": False,
+            },
+            "negotiation_strategy_result": {
+                "recommendation_status": "RECOMMENDED",
+                "escalation_required": False,
+                "human_review_required": False,
+            },
+            "idr_readiness_result": {
+                "overall_status": "READY_FOR_NEXT_STAGE",
                 "human_review_required": False,
             },
             "similar_dispute_result": {

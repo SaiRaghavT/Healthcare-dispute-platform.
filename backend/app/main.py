@@ -34,6 +34,21 @@ from backend.app.api.eligibility_pathway import (
 from backend.app.api.deadline_compliance import (
     router as deadline_compliance_router,
 )
+from backend.app.api.batching_intelligence import (
+    router as batching_intelligence_router,
+)
+from backend.app.api.financial_exposure import (
+    router as financial_exposure_router,
+)
+from backend.app.api.dispute_triage import (
+    router as dispute_triage_router,
+)
+from backend.app.api.negotiation_strategy import (
+    router as negotiation_strategy_router,
+)
+from backend.app.api.idr_readiness import (
+    router as idr_readiness_router,
+)
 from backend.app.api.preidr_workflow import (
     router as preidr_workflow_router,
 )
@@ -122,6 +137,13 @@ app.include_router(eligibility_pathway_router)
 
 # Register PY-08 Deadline & Compliance API
 app.include_router(deadline_compliance_router)
+
+# Register PY-11 Batching, PY-12 Exposure, PY-13 Triage, PY-15 Strategy, PY-16 Readiness APIs
+app.include_router(batching_intelligence_router)
+app.include_router(financial_exposure_router)
+app.include_router(dispute_triage_router)
+app.include_router(negotiation_strategy_router)
+app.include_router(idr_readiness_router)
 
 # Coordinated PY-01 to PY-04 workflow API
 app.include_router(preidr_workflow_router)

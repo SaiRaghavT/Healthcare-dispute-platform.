@@ -38,7 +38,12 @@ def _workflow_state(payload, *, workflow_id=None):
                 "PY-08",
                 "PY-09",
                 "PY-10",
+                "PY-11",
+                "PY-12",
+                "PY-13",
                 "PY-14",
+                "PY-15",
+                "PY-16",
             )
         },
         "errors": [],
@@ -116,7 +121,12 @@ def test_actual_eight_agent_workflow_checkpoints_and_resumes_after_py04():
             "PY-08": "COMPLETED",
             "PY-09": "COMPLETED",
             "PY-10": "COMPLETED",
+            "PY-11": "COMPLETED",
+            "PY-12": "COMPLETED",
+            "PY-13": "COMPLETED",
             "PY-14": "COMPLETED",
+            "PY-15": "COMPLETED",
+            "PY-16": "COMPLETED",
         }
         assert result["dispute"]["id"].startswith("PD-")
         assert result["dispute"]["auditHistory"][0]["user"] == "authenticated-subject"
@@ -164,7 +174,12 @@ def test_actual_eight_agent_workflow_checkpoints_and_resumes_after_py04():
             "PY-08",
             "PY-09",
             "PY-10",
+            "PY-11",
+            "PY-12",
+            "PY-13",
             "PY-14",
+            "PY-15",
+            "PY-16",
             "FINALIZE",
         ]
         py05_checkpoint = checkpoint.call_args_list[4].kwargs["workflow_state"]

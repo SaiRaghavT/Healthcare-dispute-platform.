@@ -1,0 +1,334 @@
+"""Strict Pydantic v2 contracts for PY-11 batch assessment."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from enum import StrEnum
+from typing import Any, Literal
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class FactAvailability(StrEnum):
+    AVAILABLE = "available"
+    MISSING = "missing"
+    CONFLICT = "conflict"
+
+
+class RuleApprovalStatus(StrEnum):
+    DRAFT = "draft"
+    PENDING_APPROVAL = "pending_approval"
+    APPROVED = "approved"
+    REVOKED = "revoked"
+
+
+class AssessmentStatus(StrEnum):
+    PASS = "PASS"
+    FAIL = "FAIL"
+    UNKNOWN = "UNKNOWN"
+    CONFLICT = "CONFLICT"
+    NEEDS_REVIEW = "NEEDS_REVIEW"
+
+
+class FindingStatus(StrEnum):
+    PASS = "PASS"
+    FAIL = "FAIL"
+    UNKNOWN = "UNKNOWN"
+    CONFLICT = "CONFLICT"
+    NEEDS_REVIEW = "NEEDS_REVIEW"
+
+
+class CompatibilityField(StrEnum):
+    ENCOUNTER_ID = "encounter_id"
+    SERVICE_CODE = "service_code"
+    PROVIDER_ID = "provider_id"
+    SPECIALTY = "specialty"
+    SERVICE_DATE = "service_date"
+    CLAIM_REFERENCE = "claim_reference"
+
+
+class CompatibilityMode(StrEnum):
+    MUST_MATCH = "must_match"
+    ALLOWED_GROUP = "allowed_group"
+    REQUIRE_PRESENT = "require_present"
+
+
+class DuplicateHandling(StrEnum):
+    EXCLUDE_CONFIRMED = "exclude_confirmed"
+    FLAG_ONLY = "flag_only"
+    EXCLUDE_POTENTIAL = "exclude_potential"
+
+
+class OverflowHandling(StrEnum):
+    SPLIT_GROUPS = "split_groups"
+    LEAVE_OVERFLOW_UNASSIGNED = "leave_overflow_unassigned"
+
+
+class ConflictHandling(StrEnum):
+    EXCLUDE_CONFLICTING_ITEMS = "exclude_conflicting_items"
+    REJECT_GROUP = "reject_group"
+
+
+class ApplicabilityDateBasis(StrEnum):
+    ASSESSMENT_DATE = "assessment_date"
+    SERVICE_DATE = "service_date"
+
+
+class FactValue(StrictModel):
+    value: Any = None
+    availability: FactAvailability = FactAvailability.MISSING
+    source_reference: str | None = None
+    observed_at: datetime | None = None
+    evidence_references: list[str] = Field(default_factory=list)
+    explanation: str | None = None
+
+    @field_validator("observed_at")
+    @classmethod
+    def observed_at_must_be_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("observed_at must include a timezone offset")
+        return value
+
+    @model_validator(mode="after")
+    def validate_availability(self) -> FactValue:
+        if self.availability == FactAvailability.AVAILABLE and self.value is None:
+            raise ValueError("available facts must contain a value")
+        if self.availability != FactAvailability.AVAILABLE and self.value is not None:
+            raise ValueError("missing/conflicting facts must not contain a single value")
+        self.evidence_references = list(dict.fromkeys(
+            value.strip() for value in self.evidence_references if value.strip()
+        ))
+        return self
+
+
+def missing_fact() -> FactValue:
+    return FactValue(availability=FactAvailability.MISSING)
+
+
+class LineItem(StrictModel):
+    line_item_id: str = Field(min_length=1)
+    encounter_id: FactValue = Field(default_factory=missing_fact)
+    service_code: FactValue = Field(default_factory=missing_fact)
+    provider_id: FactValue = Field(default_factory=missing_fact)
+    specialty: FactValue = Field(default_factory=missing_fact)
+    service_date: FactValue = Field(default_factory=missing_fact)
+    claim_reference: FactValue = Field(default_factory=missing_fact)
+    source_references: list[str] = Field(default_factory=list)
+    provenance: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("service_date")
+    @classmethod
+    def service_date_value_must_be_date(cls, value: FactValue) -> FactValue:
+        if value.availability == FactAvailability.AVAILABLE:
+            if isinstance(value.value, datetime):
+                value.value = value.value.date()
+            elif isinstance(value.value, str):
+                try:
+                    value.value = date.fromisoformat(value.value)
+                except ValueError as exc:
+                    raise ValueError("available service_date must be an ISO date") from exc
+            elif not isinstance(value.value, date):
+                raise ValueError("available service_date must be a date")
+        return value
+
+    @field_validator("source_references")
+    @classmethod
+    def normalize_source_references(cls, values: list[str]) -> list[str]:
+        return list(dict.fromkeys(value.strip() for value in values if value.strip()))
+
+
+class BatchAssessmentRequest(StrictModel):
+    dispute_id: str = Field(min_length=1)
+    assessment_id: UUID = Field(default_factory=uuid4)
+    assessment_timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    correlation_id: str = Field(default_factory=lambda: str(uuid4()), min_length=1)
+    line_items: list[LineItem] = Field(min_length=1)
+    py07_context: dict[str, Any] | None = None
+    py08_context: dict[str, Any] | None = None
+    py05_qpa_context: dict[str, Any] | None = None
+    requested_rule_id: str | None = None
+    jurisdiction_context: dict[str, Any] = Field(default_factory=dict)
+    plan_context: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("assessment_timestamp")
+    @classmethod
+    def assessment_timestamp_must_be_aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("assessment_timestamp must include a timezone offset")
+        return value
+
+
+class GroupingCriterion(StrictModel):
+    field: CompatibilityField
+    mode: CompatibilityMode
+    allowed_value_groups: list[list[str]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_allowed_groups(self) -> GroupingCriterion:
+        if self.mode == CompatibilityMode.ALLOWED_GROUP and not self.allowed_value_groups:
+            raise ValueError("allowed_group criteria require configured allowed_value_groups")
+        return self
+
+
+class ExclusionCondition(StrictModel):
+    field: CompatibilityField
+    excluded_values: list[str] = Field(min_length=1)
+    reason: str = Field(min_length=1)
+
+
+class BatchingRule(StrictModel):
+    rule_id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    description: str = ""
+    rule_version: str = Field(min_length=1)
+    approval_status: RuleApprovalStatus = RuleApprovalStatus.DRAFT
+    enabled: bool = False
+    fixture_only: bool = False
+    source_reference: str = Field(min_length=1)
+    source_pinpoint: str | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
+    applicability_date_basis: ApplicabilityDateBasis = ApplicabilityDateBasis.ASSESSMENT_DATE
+    applicability_conditions: dict[str, Any] = Field(default_factory=dict)
+    grouping_criteria: list[GroupingCriterion] = Field(min_length=1)
+    exclusions: list[ExclusionCondition] = Field(default_factory=list)
+    min_line_count: int = Field(default=1, ge=1)
+    max_line_count: int = Field(default=100, ge=1)
+    overflow_handling: OverflowHandling = OverflowHandling.LEAVE_OVERFLOW_UNASSIGNED
+    duplicate_handling: DuplicateHandling = DuplicateHandling.FLAG_ONLY
+    conflict_handling: ConflictHandling = ConflictHandling.EXCLUDE_CONFLICTING_ITEMS
+    review_on_confirmed_duplicates: bool = True
+    review_on_potential_duplicates: bool = True
+    human_review_required: bool = True
+    owner: str | None = None
+    approver: str | None = None
+
+    @model_validator(mode="after")
+    def validate_rule(self) -> BatchingRule:
+        if self.effective_from and self.effective_to and self.effective_to < self.effective_from:
+            raise ValueError("effective_to must be on or after effective_from")
+        if self.max_line_count < self.min_line_count:
+            raise ValueError("max_line_count must be greater than or equal to min_line_count")
+        if self.approval_status == RuleApprovalStatus.APPROVED and not self.fixture_only:
+            missing = []
+            if not self.owner or not self.approver:
+                missing.append("owner and approver")
+            if not self.source_pinpoint:
+                missing.append("source_pinpoint")
+            if self.effective_from is None:
+                missing.append("effective_from")
+            if missing:
+                raise ValueError("approved production rules require " + ", ".join(missing))
+        if self.enabled and self.approval_status != RuleApprovalStatus.APPROVED:
+            self.enabled = False
+        return self
+
+
+class BatchingConfig(StrictModel):
+    ruleset_version: str = "py11-empty-production-v1"
+    rules: list[BatchingRule] = Field(default_factory=list)
+    allow_test_fixtures: bool = False
+    software_version: str = "py11-phase1"
+
+
+class CompatibilityResult(StrictModel):
+    field: CompatibilityField
+    status: FindingStatus
+    line_item_ids: list[str] = Field(default_factory=list)
+    explanation: str
+    evidence_references: list[str] = Field(default_factory=list)
+
+
+class LineCountValidation(StrictModel):
+    actual_count: int = Field(ge=0)
+    minimum_count: int = Field(ge=1)
+    maximum_count: int = Field(ge=1)
+    status: FindingStatus
+    explanation: str
+
+
+class AppliedRuleReference(StrictModel):
+    rule_id: str
+    rule_version: str
+    source_reference: str
+    source_pinpoint: str | None = None
+
+
+class ProposedBatchGroup(StrictModel):
+    group_id: str
+    included_line_item_ids: list[str]
+    rule_reference: AppliedRuleReference
+    grouping_rationale: str
+    compatibility_results: list[CompatibilityResult] = Field(default_factory=list)
+    line_count_validation: LineCountValidation
+    warnings: list[str] = Field(default_factory=list)
+    exclusions: list[str] = Field(default_factory=list)
+    human_review_required: bool
+
+
+class UnassignedLineItem(StrictModel):
+    line_item_id: str
+    status: FindingStatus
+    reason_code: str
+    explanation: str
+    related_line_item_ids: list[str] = Field(default_factory=list)
+    evidence_references: list[str] = Field(default_factory=list)
+
+
+class DuplicateFinding(StrictModel):
+    duplicate_type: Literal["CONFIRMED", "POTENTIAL", "SOURCE_REFERENCE_REUSED", "CONFLICTING_REPRESENTATION"]
+    line_item_ids: list[str]
+    source_references: list[str] = Field(default_factory=list)
+    explanation: str
+    human_review_required: bool
+
+
+class ConflictFinding(StrictModel):
+    code: str
+    line_item_ids: list[str]
+    field: CompatibilityField | None = None
+    explanation: str
+    evidence_references: list[str] = Field(default_factory=list)
+
+
+class IncompatibilityFinding(StrictModel):
+    rule_id: str
+    line_item_ids: list[str]
+    field: CompatibilityField
+    explanation: str
+    evidence_references: list[str] = Field(default_factory=list)
+
+
+class BatchAssessmentResponse(StrictModel):
+    dispute_id: str
+    assessment_id: UUID
+    correlation_id: str
+    overall_status: AssessmentStatus
+    proposed_groups: list[ProposedBatchGroup] = Field(default_factory=list)
+    unassigned_line_items: list[UnassignedLineItem] = Field(default_factory=list)
+    duplicate_findings: list[DuplicateFinding] = Field(default_factory=list)
+    conflict_findings: list[ConflictFinding] = Field(default_factory=list)
+    incompatibility_findings: list[IncompatibilityFinding] = Field(default_factory=list)
+    missing_information: list[str] = Field(default_factory=list)
+    applied_rules: list[AppliedRuleReference] = Field(default_factory=list)
+    human_review_required: bool
+    human_review_reasons: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    ruleset_version: str
+    software_version: str
+    assessment_timestamp: datetime
+    is_legal_determination: Literal[False] = False
+    is_submission_authorization: Literal[False] = False
+    validation_errors: list[str] = Field(default_factory=list)
+
+    @field_validator("assessment_timestamp")
+    @classmethod
+    def response_timestamp_must_be_aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("assessment_timestamp must include a timezone offset")
+        return value

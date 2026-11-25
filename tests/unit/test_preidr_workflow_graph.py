@@ -118,6 +118,11 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             "confidence": None,
             "recommended_actions": [],
         }
+        self.batching = {"overall_status": "PASS", "human_review_required": False}
+        self.financial_exposure = {"status": "PASS", "human_review_required": False}
+        self.dispute_triage = {"priority_status": "CONFIGURED", "escalation_required": False, "human_review_required": False}
+        self.negotiation_strategy = {"recommendation_status": "RECOMMENDED", "escalation_required": False, "human_review_required": False}
+        self.idr_readiness = {"overall_status": "READY_FOR_NEXT_STAGE", "human_review_requirements": []}
 
     def invoke(self, persistent=False, state_updates=None):
         state = {
@@ -226,6 +231,11 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             patch.object(workflow.evidence_readiness_agent, "assess", side_effect=assess_evidence),
             patch.object(workflow.communication_quality_agent, "evaluate", side_effect=assess_communication),
             patch.object(workflow.similar_dispute_agent, "analyze", side_effect=find_similar),
+            patch.object(workflow, "run_py11_for_workflow", side_effect=lambda s: order.append("PY-11") or self.batching),
+            patch.object(workflow, "run_py12_for_workflow", side_effect=lambda s: order.append("PY-12") or self.financial_exposure),
+            patch.object(workflow, "run_py13_for_workflow", side_effect=lambda s: order.append("PY-13") or self.dispute_triage),
+            patch.object(workflow, "run_py15_for_workflow", side_effect=lambda s: order.append("PY-15") or self.negotiation_strategy),
+            patch.object(workflow, "run_py16_for_workflow", side_effect=lambda s: order.append("PY-16") or self.idr_readiness),
         ):
             result = self.invoke()
 
@@ -242,7 +252,12 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                 "PY-08",
                 "PY-09",
                 "PY-10",
+                "PY-11",
+                "PY-12",
+                "PY-13",
                 "PY-14",
+                "PY-15",
+                "PY-16",
             ],
         )
         self.assertEqual(result["workflow_status"], "COMPLETED")
@@ -307,12 +322,17 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                 "analyze",
                 return_value=self.similar_dispute,
             ),
+            patch.object(workflow, "run_py11_for_workflow", return_value=self.batching),
+            patch.object(workflow, "run_py12_for_workflow", return_value=self.financial_exposure),
+            patch.object(workflow, "run_py13_for_workflow", return_value=self.dispute_triage),
+            patch.object(workflow, "run_py15_for_workflow", return_value=self.negotiation_strategy),
+            patch.object(workflow, "run_py16_for_workflow", return_value=self.idr_readiness),
             patch.object(workflow.workflow_repository, "checkpoint") as checkpoint,
         ):
             result = self.invoke(persistent=True)
 
         self.assertEqual(result["workflow_status"], "COMPLETED")
-        self.assertEqual(checkpoint.call_count, 12)
+        self.assertEqual(checkpoint.call_count, 17)
         first_state = checkpoint.call_args_list[0].kwargs["workflow_state"]
         self.assertEqual(first_state["agent_status"]["PY-01"], "COMPLETED")
         self.assertNotIn("content", first_state)
@@ -381,6 +401,11 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                 "communication_status": "NO_DRAFT",
                 "human_review_required": False,
             },
+            "batching_result": {"overall_status": "PASS", "human_review_required": False},
+            "financial_exposure_result": {"status": "PASS", "human_review_required": False},
+            "dispute_triage_result": {"priority_status": "CONFIGURED", "escalation_required": False, "human_review_required": False},
+            "negotiation_strategy_result": {"recommendation_status": "RECOMMENDED", "escalation_required": False, "human_review_required": False},
+            "idr_readiness_result": {"overall_status": "READY_FOR_NEXT_STAGE", "human_review_required": False},
             "similar_dispute_result": {"status": "INSUFFICIENT_DATA"},
         }
 
@@ -518,6 +543,11 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                 "analyze",
                 side_effect=lambda state, organization_id: order.append("PY-14") or self.similar_dispute,
             ),
+            patch.object(workflow, "run_py11_for_workflow", side_effect=lambda s: order.append("PY-11") or self.batching),
+            patch.object(workflow, "run_py12_for_workflow", side_effect=lambda s: order.append("PY-12") or self.financial_exposure),
+            patch.object(workflow, "run_py13_for_workflow", side_effect=lambda s: order.append("PY-13") or self.dispute_triage),
+            patch.object(workflow, "run_py15_for_workflow", side_effect=lambda s: order.append("PY-15") or self.negotiation_strategy),
+            patch.object(workflow, "run_py16_for_workflow", side_effect=lambda s: order.append("PY-16") or self.idr_readiness),
         ):
             result = self.invoke(
                 state_updates={
@@ -530,6 +560,11 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                         "PY-06": "PENDING",
                         "PY-07": "PENDING",
                         "PY-08": "PENDING",
+                        "PY-11": "PENDING",
+                        "PY-12": "PENDING",
+                        "PY-13": "PENDING",
+                        "PY-15": "PENDING",
+                        "PY-16": "PENDING",
                     },
                     "dispute": self.dispute,
                 }
@@ -537,7 +572,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
 
         self.assertEqual(
             order,
-            ["PY-02", "PY-03", "PY-04", "PY-05", "PY-06", "PY-07", "PY-08", "PY-09", "PY-10", "PY-14"],
+            ["PY-02", "PY-03", "PY-04", "PY-05", "PY-06", "PY-07", "PY-08", "PY-09", "PY-10", "PY-11", "PY-12", "PY-13", "PY-14", "PY-15", "PY-16"],
         )
         self.assertEqual(result["workflow_status"], "COMPLETED")
 
@@ -639,9 +674,9 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             "similar_dispute_result": self.similar_dispute,
         }
         cases = (
-            ("PY-09", ["PY-09", "PY-10", "PY-14"]),
-            ("PY-10", ["PY-10", "PY-14"]),
-            ("PY-14", ["PY-14"]),
+            ("PY-09", ["PY-09", "PY-10", "PY-11", "PY-12", "PY-13", "PY-14", "PY-15", "PY-16"]),
+            ("PY-10", ["PY-10", "PY-11", "PY-12", "PY-13", "PY-14", "PY-15", "PY-16"]),
+            ("PY-14", ["PY-14", "PY-15", "PY-16"]),
         )
 
         for start_agent, expected_order in cases:
@@ -737,6 +772,11 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                         "analyze",
                         side_effect=find_similar,
                     ),
+                    patch.object(workflow, "run_py11_for_workflow", side_effect=lambda s: order.append("PY-11") or self.batching),
+                    patch.object(workflow, "run_py12_for_workflow", side_effect=lambda s: order.append("PY-12") or self.financial_exposure),
+                    patch.object(workflow, "run_py13_for_workflow", side_effect=lambda s: order.append("PY-13") or self.dispute_triage),
+                    patch.object(workflow, "run_py15_for_workflow", side_effect=lambda s: order.append("PY-15") or self.negotiation_strategy),
+                    patch.object(workflow, "run_py16_for_workflow", side_effect=lambda s: order.append("PY-16") or self.idr_readiness),
                 ):
                     result = self.invoke(
                         state_updates={

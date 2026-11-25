@@ -1,11 +1,11 @@
 import { useState } from 'react'
 
 function StatusPill({ value }) {
-  const tone = ['FAILED', 'REJECTED', 'NOT_IMPLEMENTED', 'DISCREPANCIES_FOUND', 'INVALID', 'INCOMPLETE', 'FLAGGED', 'INELIGIBLE', 'OVERDUE'].includes(value)
+  const tone = ['FAILED', 'REJECTED', 'NOT_IMPLEMENTED', 'DISCREPANCIES_FOUND', 'INVALID', 'INCOMPLETE', 'FLAGGED', 'INELIGIBLE', 'OVERDUE', 'CONFLICT', 'BLOCKED', 'NOT_READY', 'FAIL', 'CRITICAL', 'VALIDATION_ERROR'].includes(value)
     ? 'danger'
-    : ['COMPLETED', 'PASSED', 'VALID', 'VALIDATED', 'ELIGIBLE', 'RECONCILED', 'READY', 'AGREEMENT_REACHED', 'FULFILLED', 'RESOLVED', 'CLOSED', 'AUTHORIZED', 'MATCHES_FOUND', 'FIELDS_EXTRACTED'].includes(value)
+    : ['COMPLETED', 'PASSED', 'VALID', 'VALIDATED', 'ELIGIBLE', 'RECONCILED', 'READY', 'AGREEMENT_REACHED', 'FULFILLED', 'RESOLVED', 'CLOSED', 'AUTHORIZED', 'MATCHES_FOUND', 'FIELDS_EXTRACTED', 'PASS', 'CONFIGURED', 'RECOMMENDED', 'READY_FOR_NEXT_STAGE'].includes(value)
       ? 'success'
-      : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'DETERMINATION_RECORDED', 'NEEDS_REVIEW', 'NEEDS_ATTENTION', 'DUE_SOON', 'UNABLE_TO_VALIDATE', 'UNABLE_TO_DETERMINE', 'UNABLE_TO_CALCULATE', 'ALTERNATIVE_PATHWAY'].includes(value)
+      : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'DETERMINATION_RECORDED', 'NEEDS_REVIEW', 'NEEDS_ATTENTION', 'DUE_SOON', 'UNABLE_TO_VALIDATE', 'UNABLE_TO_DETERMINE', 'UNABLE_TO_CALCULATE', 'ALTERNATIVE_PATHWAY', 'READY_FOR_HUMAN_REVIEW', 'UNCONFIGURED', 'NO_RECOMMENDATION', 'HIGH'].includes(value)
         ? 'info'
         : 'neutral'
   return <span className={`lc-status ${tone}`}>{value || 'UNKNOWN'}</span>
@@ -96,7 +96,12 @@ export default function NegotiationWorkspace({
   const deadlineCompliance = outputs.py08_deadline_compliance
   const evidenceReadiness = outputs.py09_evidence_readiness
   const communicationQuality = outputs.py10_communication_quality
+  const batching = outputs.py11_batching
+  const financialExposure = outputs.py12_financial_exposure
+  const disputeTriage = outputs.py13_dispute_triage
   const similarDisputes = outputs.py14_similar_disputes
+  const negotiationStrategy = outputs.py15_negotiation_strategy
+  const idrReadiness = outputs.py16_idr_readiness
 
   const offerEvents = negotiationEvents.filter((ev) =>
     ['OFFER', 'COUNTEROFFER', 'RESPONSE_ACCEPT', 'RESPONSE_REJECT'].includes(ev.event_type),
@@ -471,12 +476,97 @@ export default function NegotiationWorkspace({
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
-              <strong>PY-11 Batching · PY-12 Exposure · PY-13 Priority · PY-15 Strategy</strong>
-              <StatusPill value="NOT_IMPLEMENTED" />
+              <strong>PY-11 · Batching Intelligence</strong>
+              <StatusPill value={batching?.overall_status || 'NOT_RUN'} />
             </div>
-            <p className="lc-muted">
-              PY-11, PY-12, PY-13, and PY-15 are not implemented in the registry. Available intake context: Disputed <Money value={dispute.amount} />, Priority {dispute.priority || '—'}.
-            </p>
+            {batching ? (
+              <>
+                <p className="lc-muted">
+                  Proposed groups: {batching.proposed_groups?.length ?? 0} · Unassigned: {batching.unassigned_line_items?.length ?? 0} · Human review: {String(Boolean(batching.human_review_required))}
+                </p>
+                {batching.warnings?.length ? <p className="lc-muted">{batching.warnings.join(' | ')}</p> : null}
+                <details>
+                  <summary>View PY-11 batching groups &amp; rules</summary>
+                  <pre className="lc-json">{JSON.stringify({ overall_status: batching.overall_status, proposed_groups: batching.proposed_groups, unassigned_line_items: batching.unassigned_line_items, missing_information: batching.missing_information, applied_rules: batching.applied_rules }, null, 2)}</pre>
+                </details>
+              </>
+            ) : <p className="lc-muted">No PY-11 batching assessment persisted yet.</p>}
+          </div>
+
+          <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
+            <div className="lc-panel-head">
+              <strong>PY-12 · Financial Exposure</strong>
+              <StatusPill value={financialExposure?.status || 'NOT_RUN'} />
+            </div>
+            {financialExposure ? (
+              <>
+                <p className="lc-muted">
+                  Baseline exposure: <Money value={financialExposure.baseline_exposure} /> · Remaining disputed: <Money value={financialExposure.remaining_disputed_amount} /> · Current payments: <Money value={financialExposure.current_payment_total} />
+                </p>
+                {financialExposure.warnings?.length ? <p className="lc-muted">{financialExposure.warnings.join(' | ')}</p> : null}
+                <details>
+                  <summary>View PY-12 exposure scenarios &amp; calculations</summary>
+                  <pre className="lc-json">{JSON.stringify({ status: financialExposure.status, baseline_exposure: financialExposure.baseline_exposure, remaining_disputed_amount: financialExposure.remaining_disputed_amount, scenarios: financialExposure.scenarios, limitations: financialExposure.limitations }, null, 2)}</pre>
+                </details>
+              </>
+            ) : <p className="lc-muted">No PY-12 financial exposure assessment persisted yet.</p>}
+          </div>
+
+          <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
+            <div className="lc-panel-head">
+              <strong>PY-13 · Dispute Triage &amp; Prioritization</strong>
+              <StatusPill value={disputeTriage?.priority || disputeTriage?.priority_status || 'NOT_RUN'} />
+            </div>
+            {disputeTriage ? (
+              <>
+                <p className="lc-muted">
+                  Status: {disputeTriage.priority_status} · Score: {disputeTriage.overall_score ?? 'N/A'} · Escalation: {String(Boolean(disputeTriage.escalation_required))}
+                </p>
+                {disputeTriage.warnings?.length ? <p className="lc-muted">{disputeTriage.warnings.join(' | ')}</p> : null}
+                <details>
+                  <summary>View PY-13 triage dimensions &amp; actions</summary>
+                  <pre className="lc-json">{JSON.stringify({ priority: disputeTriage.priority, priority_status: disputeTriage.priority_status, overall_score: disputeTriage.overall_score, dimensions: disputeTriage.dimensions, recommended_actions: disputeTriage.recommended_actions, human_review_reasons: disputeTriage.human_review_reasons }, null, 2)}</pre>
+                </details>
+              </>
+            ) : <p className="lc-muted">No PY-13 triage assessment persisted yet.</p>}
+          </div>
+
+          <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
+            <div className="lc-panel-head">
+              <strong>PY-15 · Negotiation Strategy</strong>
+              <StatusPill value={negotiationStrategy?.recommendation_status || 'NOT_RUN'} />
+            </div>
+            {negotiationStrategy ? (
+              <>
+                <p className="lc-muted">
+                  Strategy: <strong>{negotiationStrategy.strategy || '—'}</strong> · Offer range: <Money value={negotiationStrategy.offer_range?.minimum_offer} /> – <Money value={negotiationStrategy.offer_range?.maximum_offer} /> · Target: <Money value={negotiationStrategy.offer_range?.target_offer} />
+                </p>
+                {negotiationStrategy.rationale?.length ? <p>{negotiationStrategy.rationale.join(' ')}</p> : null}
+                <details>
+                  <summary>View PY-15 strategy factors &amp; next actions</summary>
+                  <pre className="lc-json">{JSON.stringify({ recommendation_status: negotiationStrategy.recommendation_status, strategy: negotiationStrategy.strategy, offer_range: negotiationStrategy.offer_range, initial_offer_recommendation: negotiationStrategy.initial_offer_recommendation, next_actions: negotiationStrategy.next_actions, escalation_reasons: negotiationStrategy.escalation_reasons }, null, 2)}</pre>
+                </details>
+              </>
+            ) : <p className="lc-muted">No PY-15 negotiation strategy persisted yet.</p>}
+          </div>
+
+          <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
+            <div className="lc-panel-head">
+              <strong>PY-16 · IDR Readiness</strong>
+              <StatusPill value={idrReadiness?.overall_status || 'NOT_RUN'} />
+            </div>
+            {idrReadiness ? (
+              <>
+                <p>{idrReadiness.overall_explanation}</p>
+                {idrReadiness.blockers?.length ? (
+                  <p className="lc-muted">Blockers: {idrReadiness.blockers.join(' | ')}</p>
+                ) : null}
+                <details>
+                  <summary>View PY-16 readiness dimensions &amp; corrective actions</summary>
+                  <pre className="lc-json">{JSON.stringify({ overall_status: idrReadiness.overall_status, blockers: idrReadiness.blockers, missing_requirements: idrReadiness.missing_requirements, recommended_corrective_actions: idrReadiness.recommended_corrective_actions, dimensions: idrReadiness.dimensions }, null, 2)}</pre>
+                </details>
+              </>
+            ) : <p className="lc-muted">No PY-16 IDR readiness assessment persisted yet.</p>}
           </div>
         </article>
       </div>
@@ -672,7 +762,7 @@ export default function NegotiationWorkspace({
                 <StatusPill value={c.idrStatus} />
               </div>
               <p className="lc-muted">
-                PY-16 IDR Readiness: <StatusPill value="NOT_IMPLEMENTED" /> (PY-16 is not registered; human reviewer authorization is required before IDR submission).
+                PY-16 IDR Readiness: <StatusPill value={idrReadiness?.overall_status || 'NOT_RUN'} /> {idrReadiness?.overall_explanation || 'Human reviewer authorization is required before IDR submission.'}
               </p>
               {c.idrAuthorizedBy ? (
                 <p className="lc-muted">Authorized by {c.idrAuthorizedBy} at <Timestamp value={c.idrAuthorizedAt} /> — {c.idrAuthorizationReason}</p>

@@ -114,7 +114,12 @@ def test_handoff_payload_exposes_only_registered_py_agents_and_marks_unimplement
         },
         "evidence_readiness_result": {"agent_id": "PY-09", "readiness_status": "READY", "review_required": False},
         "communication_quality_result": {"agent_id": "PY-10", "communication_status": "NO_DRAFT", "human_review_required": False},
+        "batching_result": {"overall_status": "PASS", "human_review_required": False},
+        "financial_exposure_result": {"status": "PASS", "human_review_required": False},
+        "dispute_triage_result": {"priority_status": "CONFIGURED", "escalation_required": False, "human_review_required": False},
         "similar_dispute_result": {"agent_id": "PY-14", "status": "INSUFFICIENT_DATA", "similar_disputes": []},
+        "negotiation_strategy_result": {"recommendation_status": "RECOMMENDED", "escalation_required": False, "human_review_required": False},
+        "idr_readiness_result": {"overall_status": "READY_FOR_NEXT_STAGE", "human_review_required": False},
     }
     handoff = handoff_service.build_handoff_payload(
         handoff_id=str(uuid4()),
@@ -133,9 +138,7 @@ def test_handoff_payload_exposes_only_registered_py_agents_and_marks_unimplement
     assert handoff.payer == "Alpha Health Plan"
     assert handoff.claim_record_id == str(TENANT_B)
     assert handoff.provenance.registered_agent_ids == list(PAYER_PREIDR_AGENT_IDS)
-    assert handoff.provenance.unimplemented_agent_ids == [
-        "PY-11", "PY-12", "PY-13", "PY-15", "PY-16"
-    ]
+    assert handoff.provenance.unimplemented_agent_ids == []
     by_id = {entry.agent_id: entry for entry in handoff.agent_catalog}
     assert by_id["PY-03"].implemented is True
     assert by_id["PY-03"].available is True
@@ -145,14 +148,20 @@ def test_handoff_payload_exposes_only_registered_py_agents_and_marks_unimplement
     assert by_id["PY-07"].available is True
     assert by_id["PY-08"].implemented is True
     assert by_id["PY-08"].available is True
-    assert by_id["PY-11"].execution_status == "NOT_IMPLEMENTED"
-    assert by_id["PY-15"].execution_status == "NOT_IMPLEMENTED"
-    assert by_id["PY-16"].execution_status == "NOT_IMPLEMENTED"
+    assert by_id["PY-11"].implemented is True
+    assert by_id["PY-11"].available is True
+    assert by_id["PY-15"].implemented is True
+    assert by_id["PY-15"].available is True
+    assert by_id["PY-16"].implemented is True
+    assert by_id["PY-16"].available is True
     assert handoff.outputs.py03_reconciliation["status"] == "RECONCILED"
     assert handoff.outputs.py05_qpa_validation["status"] == "VALIDATED"
     assert handoff.outputs.py06_payment_validation["status"] == "PASSED"
     assert handoff.outputs.py07_eligibility_pathway["status"] == "ELIGIBLE"
     assert handoff.outputs.py08_deadline_compliance["status"] == "COMPLETED"
+    assert handoff.outputs.py11_batching["overall_status"] == "PASS"
+    assert handoff.outputs.py15_negotiation_strategy["recommendation_status"] == "RECOMMENDED"
+    assert handoff.outputs.py16_idr_readiness["overall_status"] == "READY_FOR_NEXT_STAGE"
 
 
 def test_auditor_is_strictly_read_only_across_negotiation_and_idr_endpoints():

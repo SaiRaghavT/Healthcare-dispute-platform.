@@ -246,6 +246,11 @@ def _run_workflow_with_fixtures(fixtures, extra_state=None):
             return_value=dict(fixtures["communication_quality"]),
         ),
         patch.object(workflow.similar_dispute_agent, "analyze", return_value=dict(fixtures["similar_dispute"])),
+        patch.object(workflow, "run_py11_for_workflow", return_value={"overall_status": "PASS", "human_review_required": False}),
+        patch.object(workflow, "run_py12_for_workflow", return_value={"status": "PASS", "human_review_required": False}),
+        patch.object(workflow, "run_py13_for_workflow", return_value={"priority_status": "CONFIGURED", "escalation_required": False, "human_review_required": False}),
+        patch.object(workflow, "run_py15_for_workflow", return_value={"recommendation_status": "RECOMMENDED", "escalation_required": False, "human_review_required": False}),
+        patch.object(workflow, "run_py16_for_workflow", return_value={"overall_status": "READY_FOR_NEXT_STAGE", "human_review_requirements": []}),
     ):
         return asyncio.run(workflow.preidr_workflow_graph.ainvoke(state))
 

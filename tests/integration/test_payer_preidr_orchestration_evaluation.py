@@ -4,7 +4,7 @@ from backend.app.api.preidr_workflow import _workflow_response
 from backend.app.modules.payer_preidr.graph import preidr_workflow_graph
 
 
-_AGENTS = ("PY-01", "PY-02", "PY-03", "PY-04", "PY-05", "PY-06", "PY-07", "PY-08", "PY-09", "PY-10", "PY-14")
+_AGENTS = tuple(f"PY-{i:02d}" for i in range(1, 17))
 
 
 def test_missing_py03_result_is_rejected_before_downstream_execution(monkeypatch):
@@ -119,6 +119,11 @@ def test_api_distinguishes_execution_completion_from_business_failure():
             "status": "INSUFFICIENT_DATA",
             "similar_disputes": [],
         },
+        "batching_result": {"overall_status": "PASS", "human_review_required": False},
+        "financial_exposure_result": {"status": "PASS", "human_review_required": False},
+        "dispute_triage_result": {"priority_status": "CONFIGURED", "escalation_required": False, "human_review_required": False},
+        "negotiation_strategy_result": {"recommendation_status": "RECOMMENDED", "escalation_required": False, "human_review_required": False},
+        "idr_readiness_result": {"overall_status": "READY_FOR_NEXT_STAGE", "human_review_required": False},
     }
 
     finalized = asyncio.run(

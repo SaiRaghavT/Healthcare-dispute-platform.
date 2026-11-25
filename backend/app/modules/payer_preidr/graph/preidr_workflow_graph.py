@@ -49,6 +49,13 @@ from backend.app.modules.payer_preidr.agents.deadline_compliance_agent import (
 from backend.app.modules.payer_preidr.agents.similar_dispute_agent import (
     similar_dispute_agent,
 )
+from backend.app.modules.payer_preidr.services.upstream_adapter_service import (
+    run_py11_for_workflow,
+    run_py12_for_workflow,
+    run_py13_for_workflow,
+    run_py15_for_workflow,
+    run_py16_for_workflow,
+)
 from backend.app.modules.payer_preidr.agent_registry import (
     PAYER_PREIDR_AGENT_IDS,
     PAYER_PREIDR_NODE_BY_AGENT,
@@ -119,6 +126,21 @@ class PreIDRWorkflowState(TypedDict, total=False):
     communication_template: str
     communication_quality_result: dict[str, Any]
     similar_dispute_result: dict[str, Any]
+    batching_input: dict[str, Any]
+    batching_config: dict[str, Any]
+    batching_result: dict[str, Any]
+    financial_input: dict[str, Any]
+    financial_config: dict[str, Any]
+    financial_exposure_result: dict[str, Any]
+    triage_input: dict[str, Any]
+    triage_config: dict[str, Any]
+    dispute_triage_result: dict[str, Any]
+    negotiation_input: dict[str, Any]
+    negotiation_config: dict[str, Any]
+    negotiation_strategy_result: dict[str, Any]
+    readiness_input: dict[str, Any]
+    readiness_config: dict[str, Any]
+    idr_readiness_result: dict[str, Any]
     review_lifecycle: dict[str, Any]
     agent_status: dict[str, str]
     errors: list[dict[str, Any]]
@@ -360,6 +382,21 @@ def _persistable_state(state: PreIDRWorkflowState, duration_ms: int) -> dict[str
         "communication_template",
         "communication_quality_result",
         "similar_dispute_result",
+        "batching_input",
+        "batching_config",
+        "batching_result",
+        "financial_input",
+        "financial_config",
+        "financial_exposure_result",
+        "triage_input",
+        "triage_config",
+        "dispute_triage_result",
+        "negotiation_input",
+        "negotiation_config",
+        "negotiation_strategy_result",
+        "readiness_input",
+        "readiness_config",
+        "idr_readiness_result",
         "review_lifecycle",
         "agent_status",
         "errors",
@@ -1722,6 +1759,138 @@ def run_py14(state: PreIDRWorkflowState) -> dict[str, Any]:
     return output
 
 
+def run_py11(state: PreIDRWorkflowState) -> dict[str, Any]:
+    try:
+        result = run_py11_for_workflow(state)
+        result = _validate_agent_output(
+            "PY-11",
+            result,
+            status_field="overall_status",
+            valid_statuses=("PASS", "FAIL", "UNKNOWN", "CONFLICT", "NEEDS_REVIEW"),
+            required_types={"human_review_required": bool},
+        )
+    except Exception as exc:
+        category, retryable = _failure_category(exc)
+        return _failed(
+            state,
+            "PY-11",
+            "BATCHING_FAILED",
+            "Batching intelligence assessment could not be completed.",
+            retryable=retryable,
+            failure_category=category,
+        )
+    statuses = dict(state.get("agent_status", {}))
+    statuses["PY-11"] = "COMPLETED"
+    return {"batching_result": result, "agent_status": statuses}
+
+
+def run_py12(state: PreIDRWorkflowState) -> dict[str, Any]:
+    try:
+        result = run_py12_for_workflow(state)
+        result = _validate_agent_output(
+            "PY-12",
+            result,
+            status_field="status",
+            valid_statuses=("PASS", "FAIL", "UNKNOWN", "CONFLICT", "NEEDS_REVIEW"),
+            required_types={"human_review_required": bool},
+        )
+    except Exception as exc:
+        category, retryable = _failure_category(exc)
+        return _failed(
+            state,
+            "PY-12",
+            "FINANCIAL_EXPOSURE_FAILED",
+            "Financial exposure modeling could not be completed.",
+            retryable=retryable,
+            failure_category=category,
+        )
+    statuses = dict(state.get("agent_status", {}))
+    statuses["PY-12"] = "COMPLETED"
+    return {"financial_exposure_result": result, "agent_status": statuses}
+
+
+def run_py13(state: PreIDRWorkflowState) -> dict[str, Any]:
+    try:
+        result = run_py13_for_workflow(state)
+        result = _validate_agent_output(
+            "PY-13",
+            result,
+            status_field="priority_status",
+            valid_statuses=("CONFIGURED", "UNCONFIGURED", "CONFLICT", "UNKNOWN"),
+            required_types={"human_review_required": bool, "escalation_required": bool},
+        )
+    except Exception as exc:
+        category, retryable = _failure_category(exc)
+        return _failed(
+            state,
+            "PY-13",
+            "DISPUTE_TRIAGE_FAILED",
+            "Dispute triage and prioritization could not be completed.",
+            retryable=retryable,
+            failure_category=category,
+        )
+    statuses = dict(state.get("agent_status", {}))
+    statuses["PY-13"] = "COMPLETED"
+    return {"dispute_triage_result": result, "agent_status": statuses}
+
+
+def run_py15(state: PreIDRWorkflowState) -> dict[str, Any]:
+    try:
+        result = run_py15_for_workflow(state)
+        result = _validate_agent_output(
+            "PY-15",
+            result,
+            status_field="recommendation_status",
+            valid_statuses=("RECOMMENDED", "NO_RECOMMENDATION", "REVIEW_REQUIRED", "VALIDATION_ERROR"),
+            required_types={"human_review_required": bool, "escalation_required": bool},
+        )
+    except Exception as exc:
+        category, retryable = _failure_category(exc)
+        return _failed(
+            state,
+            "PY-15",
+            "NEGOTIATION_STRATEGY_FAILED",
+            "Negotiation strategy evaluation could not be completed.",
+            retryable=retryable,
+            failure_category=category,
+        )
+    statuses = dict(state.get("agent_status", {}))
+    statuses["PY-15"] = "COMPLETED"
+    return {"negotiation_strategy_result": result, "agent_status": statuses}
+
+
+def run_py16(state: PreIDRWorkflowState) -> dict[str, Any]:
+    try:
+        result = run_py16_for_workflow(state)
+        result = _validate_agent_output(
+            "PY-16",
+            result,
+            status_field="overall_status",
+            valid_statuses=(
+                "READY_FOR_NEXT_STAGE",
+                "READY_FOR_HUMAN_REVIEW",
+                "NOT_READY",
+                "BLOCKED",
+                "UNKNOWN",
+                "CONFLICT",
+            ),
+            required_types={"human_review_requirements": (list, tuple)},
+        )
+    except Exception as exc:
+        category, retryable = _failure_category(exc)
+        return _failed(
+            state,
+            "PY-16",
+            "IDR_READINESS_FAILED",
+            "IDR readiness evaluation could not be completed.",
+            retryable=retryable,
+            failure_category=category,
+        )
+    statuses = dict(state.get("agent_status", {}))
+    statuses["PY-16"] = "COMPLETED"
+    return {"idr_readiness_result": result, "agent_status": statuses}
+
+
 def finalize(state: PreIDRWorkflowState) -> dict[str, Any]:
     statuses = dict(state.get("agent_status", {}))
     for agent in _AGENTS:
@@ -1782,7 +1951,12 @@ def build_preidr_workflow_graph():
     graph.add_node("py08_deadline_compliance", _checkpoint_node("PY-08", run_py08))
     graph.add_node("py09_evidence_readiness", _checkpoint_node("PY-09", run_py09))
     graph.add_node("py10_communication_quality", _checkpoint_node("PY-10", run_py10))
+    graph.add_node("py11_batching", _checkpoint_node("PY-11", run_py11))
+    graph.add_node("py12_financial_exposure", _checkpoint_node("PY-12", run_py12))
+    graph.add_node("py13_dispute_triage", _checkpoint_node("PY-13", run_py13))
     graph.add_node("py14_similar_dispute", _checkpoint_node("PY-14", run_py14))
+    graph.add_node("py15_negotiation_strategy", _checkpoint_node("PY-15", run_py15))
+    graph.add_node("py16_idr_readiness", _checkpoint_node("PY-16", run_py16))
     graph.add_node("finalize", _checkpoint_node("FINALIZE", finalize))
     graph.add_conditional_edges(
         START,
@@ -1805,7 +1979,12 @@ def build_preidr_workflow_graph():
             "py08_deadline_compliance": "py08_deadline_compliance",
             "py09_evidence_readiness": "py09_evidence_readiness",
             "py10_communication_quality": "py10_communication_quality",
+            "py11_batching": "py11_batching",
+            "py12_financial_exposure": "py12_financial_exposure",
+            "py13_dispute_triage": "py13_dispute_triage",
             "py14_similar_dispute": "py14_similar_dispute",
+            "py15_negotiation_strategy": "py15_negotiation_strategy",
+            "py16_idr_readiness": "py16_idr_readiness",
             "finalize": "finalize",
         },
     )
@@ -1869,6 +2048,23 @@ def build_preidr_workflow_graph():
             "finalize": "finalize",
         },
     )
+    _tail_candidates = (
+        ("PY-11", "py11_batching"),
+        ("PY-12", "py12_financial_exposure"),
+        ("PY-13", "py13_dispute_triage"),
+        ("PY-14", "py14_similar_dispute"),
+        ("PY-15", "py15_negotiation_strategy"),
+        ("PY-16", "py16_idr_readiness"),
+    )
+    _tail_map = {
+        "py11_batching": "py11_batching",
+        "py12_financial_exposure": "py12_financial_exposure",
+        "py13_dispute_triage": "py13_dispute_triage",
+        "py14_similar_dispute": "py14_similar_dispute",
+        "py15_negotiation_strategy": "py15_negotiation_strategy",
+        "py16_idr_readiness": "py16_idr_readiness",
+        "finalize": "finalize",
+    }
     graph.add_conditional_edges(
         "py08_deadline_compliance",
         lambda state: _next(
@@ -1879,15 +2075,14 @@ def build_preidr_workflow_graph():
                 (
                     ("PY-09", "py09_evidence_readiness"),
                     ("PY-10", "py10_communication_quality"),
-                    ("PY-14", "py14_similar_dispute"),
+                    *_tail_candidates,
                 ),
             ),
         ),
         {
             "py09_evidence_readiness": "py09_evidence_readiness",
             "py10_communication_quality": "py10_communication_quality",
-            "py14_similar_dispute": "py14_similar_dispute",
-            "finalize": "finalize",
+            **_tail_map,
         },
     )
     graph.add_conditional_edges(
@@ -1899,29 +2094,62 @@ def build_preidr_workflow_graph():
                 state,
                 (
                     ("PY-10", "py10_communication_quality"),
-                    ("PY-14", "py14_similar_dispute"),
+                    *_tail_candidates,
                 ),
             ),
         ),
         {
             "py10_communication_quality": "py10_communication_quality",
-            "py14_similar_dispute": "py14_similar_dispute",
-            "finalize": "finalize",
+            **_tail_map,
         },
     )
     graph.add_conditional_edges(
         "py10_communication_quality",
-        # PY-14 is informational and does not depend on a PY-10 draft.
+        # PY-11..PY-14 do not require a PY-10 draft; continue pending stages even if PY-10 failed.
         lambda state: _next_pending(
             state,
-            (("PY-14", "py14_similar_dispute"),),
+            _tail_candidates,
         ),
+        _tail_map,
+    )
+    graph.add_conditional_edges(
+        "py11_batching",
+        lambda state: _next(state, "PY-11", _next_pending(state, _tail_candidates[1:])),
+        {k: v for k, v in _tail_map.items() if k != "py11_batching"},
+    )
+    graph.add_conditional_edges(
+        "py12_financial_exposure",
+        lambda state: _next(state, "PY-12", _next_pending(state, _tail_candidates[2:])),
+        {k: v for k, v in _tail_map.items() if k not in ("py11_batching", "py12_financial_exposure")},
+    )
+    graph.add_conditional_edges(
+        "py13_dispute_triage",
+        lambda state: _next(state, "PY-13", _next_pending(state, _tail_candidates[3:])),
         {
             "py14_similar_dispute": "py14_similar_dispute",
+            "py15_negotiation_strategy": "py15_negotiation_strategy",
+            "py16_idr_readiness": "py16_idr_readiness",
             "finalize": "finalize",
         },
     )
-    graph.add_edge("py14_similar_dispute", "finalize")
+    graph.add_conditional_edges(
+        "py14_similar_dispute",
+        lambda state: _next(state, "PY-14", _next_pending(state, _tail_candidates[4:])),
+        {
+            "py15_negotiation_strategy": "py15_negotiation_strategy",
+            "py16_idr_readiness": "py16_idr_readiness",
+            "finalize": "finalize",
+        },
+    )
+    graph.add_conditional_edges(
+        "py15_negotiation_strategy",
+        lambda state: _next(state, "PY-15", _next_pending(state, _tail_candidates[5:])),
+        {
+            "py16_idr_readiness": "py16_idr_readiness",
+            "finalize": "finalize",
+        },
+    )
+    graph.add_edge("py16_idr_readiness", "finalize")
     graph.add_edge("finalize", END)
     return graph.compile()
 

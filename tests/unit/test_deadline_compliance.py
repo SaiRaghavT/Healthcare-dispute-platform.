@@ -348,7 +348,12 @@ def test_py08_langgraph_recovery_and_crm_handoff():
             "PY-08": "COMPLETED",
             "PY-09": "PENDING",
             "PY-10": "PENDING",
+            "PY-11": "PENDING",
+            "PY-12": "PENDING",
+            "PY-13": "PENDING",
             "PY-14": "PENDING",
+            "PY-15": "PENDING",
+            "PY-16": "PENDING",
         },
         "errors": [],
     }
@@ -390,7 +395,8 @@ def test_py08_langgraph_recovery_and_crm_handoff():
     by_id = {entry.agent_id: entry for entry in handoff.agent_catalog}
     assert by_id["PY-08"].implemented is True
     assert by_id["PY-08"].available is True
-    assert by_id["PY-11"].execution_status == "NOT_IMPLEMENTED"
+    assert by_id["PY-11"].implemented is True
+    assert by_id["PY-16"].implemented is True
 
 
 def test_py08_api_endpoint_and_rbac():

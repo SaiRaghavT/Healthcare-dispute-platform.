@@ -230,7 +230,7 @@ async function main() {
   const workflowNotice = await waitForWorkflow(page, apiFailures)
   console.log(`E2E: PY workflow response: ${workflowNotice}`)
   assert.match(workflowNotice, /finished with status COMPLETED\./)
-  for (const agent of ['PY-01', 'PY-03', 'PY-06', 'PY-07', 'PY-08']) assert.equal(pyWorkflow.agent_status[agent], 'COMPLETED', `${agent} should complete.`)
+  for (const agent of ['PY-01', 'PY-03', 'PY-06', 'PY-07', 'PY-08', 'PY-11', 'PY-12', 'PY-13', 'PY-15', 'PY-16']) assert.equal(pyWorkflow.agent_status[agent], 'COMPLETED', `${agent} should complete.`)
 
   const pages = [
     'Payments', 'Remittance', 'Disputes', 'Agent Monitoring', 'Reports', 'Dashboard',
@@ -259,7 +259,9 @@ async function main() {
   await page.getByText('PY-07 · Eligibility & Pathway', { exact: true }).first().waitFor()
   await page.getByText('PY-08 · Deadlines & Compliance', { exact: true }).first().waitFor()
   await page.getByText('Unable to calculate compliance deadlines', { exact: false }).first().waitFor()
-  await page.getByText('NOT_IMPLEMENTED', { exact: false }).first().waitFor()
+  await page.getByText('PY-11 · Batching Intelligence', { exact: true }).first().waitFor()
+  await page.getByText('PY-15 · Negotiation Strategy', { exact: true }).first().waitFor()
+  await page.getByText('PY-16 · IDR Readiness', { exact: true }).first().waitFor()
 
   await page.getByRole('button', { name: 'Open Negotiation', exact: true }).click()
   await waitForNotice(page, 'Open negotiation initiated.', apiFailures, apiResponses, apiRequests)
