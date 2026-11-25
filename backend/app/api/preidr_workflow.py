@@ -211,6 +211,29 @@ def _reject_nonfinite_json(value: str):
     raise ValueError(f"Invalid JSON numeric constant: {value}")
 
 
+def _parse_optional_json_object(
+    raw_value: str | None,
+    field_name: str,
+    size_label: str,
+) -> dict[str, Any] | None:
+    """Parse and size-check an optional JSON object form field preserving Decimals."""
+    if raw_value is None:
+        return None
+    if len(raw_value.encode("utf-8")) > MAX_INTAKE_JSON_SIZE:
+        raise HTTPException(status_code=413, detail=f"{size_label} payload is too large.")
+    try:
+        loaded = json.loads(
+            raw_value,
+            parse_float=Decimal,
+            parse_constant=_reject_nonfinite_json,
+        )
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail=f"{field_name} must be a valid JSON object.") from exc
+    if not isinstance(loaded, dict):
+        raise HTTPException(status_code=400, detail=f"{field_name} must be a JSON object.")
+    return loaded
+
+
 @router.post("/run", response_model=WorkflowResponse)
 async def run_preidr_workflow(
     request: Request,
@@ -262,6 +285,46 @@ async def run_preidr_workflow(
         default=None,
         description="Optional JSON object containing versioned PY-08 deadline rules",
     ),
+    batching_input: str | None = Form(
+        default=None,
+        description="Optional JSON object containing PY-11 batching line-item overrides",
+    ),
+    batching_config: str | None = Form(
+        default=None,
+        description="Optional JSON object containing versioned PY-11 batching rules",
+    ),
+    financial_input: str | None = Form(
+        default=None,
+        description="Optional JSON object containing PY-12 scenario assumptions or overrides",
+    ),
+    financial_config: str | None = Form(
+        default=None,
+        description="Optional JSON object containing versioned PY-12 financial rules",
+    ),
+    triage_input: str | None = Form(
+        default=None,
+        description="Optional JSON object containing PY-13 operational/triage overrides",
+    ),
+    triage_config: str | None = Form(
+        default=None,
+        description="Optional JSON object containing versioned PY-13 triage rules",
+    ),
+    negotiation_input: str | None = Form(
+        default=None,
+        description="Optional JSON object containing PY-15 negotiation history/counteroffer overrides",
+    ),
+    negotiation_config: str | None = Form(
+        default=None,
+        description="Optional JSON object containing versioned PY-15 negotiation rules",
+    ),
+    readiness_input: str | None = Form(
+        default=None,
+        description="Optional JSON object containing PY-16 evidence/approval overrides",
+    ),
+    readiness_config: str | None = Form(
+        default=None,
+        description="Optional JSON object containing versioned PY-16 readiness rules",
+    ),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     """Run or safely resume the durable payer Pre-IDR workflow."""
@@ -277,81 +340,27 @@ async def run_preidr_workflow(
                 status_code=413,
                 detail="Communication draft is too large.",
             )
-        parsed_qpa_input: dict[str, Any] | None = None
-        if qpa_input is not None:
-            if len(qpa_input.encode("utf-8")) > MAX_INTAKE_JSON_SIZE:
-                raise HTTPException(status_code=413, detail="QPA input payload is too large.")
-            try:
-                loaded_qpa = json.loads(
-                    qpa_input,
-                    parse_float=Decimal,
-                    parse_constant=_reject_nonfinite_json,
-                )
-            except (TypeError, ValueError, json.JSONDecodeError) as exc:
-                raise HTTPException(status_code=400, detail="qpa_input must be a valid JSON object.") from exc
-            if not isinstance(loaded_qpa, dict):
-                raise HTTPException(status_code=400, detail="qpa_input must be a JSON object.")
-            parsed_qpa_input = loaded_qpa
-        parsed_elig_input: dict[str, Any] | None = None
-        if eligibility_input is not None:
-            if len(eligibility_input.encode("utf-8")) > MAX_INTAKE_JSON_SIZE:
-                raise HTTPException(status_code=413, detail="Eligibility input payload is too large.")
-            try:
-                loaded_elig = json.loads(
-                    eligibility_input,
-                    parse_float=Decimal,
-                    parse_constant=_reject_nonfinite_json,
-                )
-            except (TypeError, ValueError, json.JSONDecodeError) as exc:
-                raise HTTPException(status_code=400, detail="eligibility_input must be a valid JSON object.") from exc
-            if not isinstance(loaded_elig, dict):
-                raise HTTPException(status_code=400, detail="eligibility_input must be a JSON object.")
-            parsed_elig_input = loaded_elig
-        parsed_elig_rules: dict[str, Any] | None = None
-        if eligibility_rules is not None:
-            if len(eligibility_rules.encode("utf-8")) > MAX_INTAKE_JSON_SIZE:
-                raise HTTPException(status_code=413, detail="Eligibility rules payload is too large.")
-            try:
-                loaded_rules = json.loads(
-                    eligibility_rules,
-                    parse_float=Decimal,
-                    parse_constant=_reject_nonfinite_json,
-                )
-            except (TypeError, ValueError, json.JSONDecodeError) as exc:
-                raise HTTPException(status_code=400, detail="eligibility_rules must be a valid JSON object.") from exc
-            if not isinstance(loaded_rules, dict):
-                raise HTTPException(status_code=400, detail="eligibility_rules must be a JSON object.")
-            parsed_elig_rules = loaded_rules
-        parsed_deadline_input: dict[str, Any] | None = None
-        if deadline_input is not None:
-            if len(deadline_input.encode("utf-8")) > MAX_INTAKE_JSON_SIZE:
-                raise HTTPException(status_code=413, detail="Deadline input payload is too large.")
-            try:
-                loaded_dl_in = json.loads(
-                    deadline_input,
-                    parse_float=Decimal,
-                    parse_constant=_reject_nonfinite_json,
-                )
-            except (TypeError, ValueError, json.JSONDecodeError) as exc:
-                raise HTTPException(status_code=400, detail="deadline_input must be a valid JSON object.") from exc
-            if not isinstance(loaded_dl_in, dict):
-                raise HTTPException(status_code=400, detail="deadline_input must be a JSON object.")
-            parsed_deadline_input = loaded_dl_in
-        parsed_deadline_rules: dict[str, Any] | None = None
-        if deadline_rules is not None:
-            if len(deadline_rules.encode("utf-8")) > MAX_INTAKE_JSON_SIZE:
-                raise HTTPException(status_code=413, detail="Deadline rules payload is too large.")
-            try:
-                loaded_dl_rules = json.loads(
-                    deadline_rules,
-                    parse_float=Decimal,
-                    parse_constant=_reject_nonfinite_json,
-                )
-            except (TypeError, ValueError, json.JSONDecodeError) as exc:
-                raise HTTPException(status_code=400, detail="deadline_rules must be a valid JSON object.") from exc
-            if not isinstance(loaded_dl_rules, dict):
-                raise HTTPException(status_code=400, detail="deadline_rules must be a JSON object.")
-            parsed_deadline_rules = loaded_dl_rules
+        optional_json_inputs: dict[str, dict[str, Any]] = {}
+        for field_name, raw_value, size_label in (
+            ("qpa_input", qpa_input, "QPA input"),
+            ("eligibility_input", eligibility_input, "Eligibility input"),
+            ("eligibility_rules", eligibility_rules, "Eligibility rules"),
+            ("deadline_input", deadline_input, "Deadline input"),
+            ("deadline_rules", deadline_rules, "Deadline rules"),
+            ("batching_input", batching_input, "Batching input"),
+            ("batching_config", batching_config, "Batching config"),
+            ("financial_input", financial_input, "Financial input"),
+            ("financial_config", financial_config, "Financial config"),
+            ("triage_input", triage_input, "Triage input"),
+            ("triage_config", triage_config, "Triage config"),
+            ("negotiation_input", negotiation_input, "Negotiation input"),
+            ("negotiation_config", negotiation_config, "Negotiation config"),
+            ("readiness_input", readiness_input, "Readiness input"),
+            ("readiness_config", readiness_config, "Readiness config"),
+        ):
+            parsed_obj = _parse_optional_json_object(raw_value, field_name, size_label)
+            if parsed_obj is not None:
+                optional_json_inputs[field_name] = parsed_obj
         try:
             intake_payload = json.loads(
                 dispute,
@@ -454,39 +463,11 @@ async def run_preidr_workflow(
             b"\0communication_template\0"
             + communication_template.encode("ascii")
         )
-        if parsed_qpa_input is not None:
+        for field_name, parsed_obj in optional_json_inputs.items():
             request_material += (
-                b"\0qpa_input\0"
+                f"\0{field_name}\0".encode("ascii")
                 + json_dumps_with_decimals(
-                    parsed_qpa_input, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-                ).encode("utf-8")
-            )
-        if parsed_elig_input is not None:
-            request_material += (
-                b"\0eligibility_input\0"
-                + json_dumps_with_decimals(
-                    parsed_elig_input, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-                ).encode("utf-8")
-            )
-        if parsed_elig_rules is not None:
-            request_material += (
-                b"\0eligibility_rules\0"
-                + json_dumps_with_decimals(
-                    parsed_elig_rules, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-                ).encode("utf-8")
-            )
-        if parsed_deadline_input is not None:
-            request_material += (
-                b"\0deadline_input\0"
-                + json_dumps_with_decimals(
-                    parsed_deadline_input, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-                ).encode("utf-8")
-            )
-        if parsed_deadline_rules is not None:
-            request_material += (
-                b"\0deadline_rules\0"
-                + json_dumps_with_decimals(
-                    parsed_deadline_rules, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                    parsed_obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False
                 ).encode("utf-8")
             )
         request_hash = hashlib.sha256(request_material).hexdigest()
@@ -649,11 +630,7 @@ async def run_preidr_workflow(
                     "communication_draft": communication_draft,
                     "generate_communication_draft": generate_communication_draft,
                     "communication_template": communication_template,
-                    **({"qpa_input": parsed_qpa_input} if parsed_qpa_input is not None else {}),
-                    **({"eligibility_input": parsed_elig_input} if parsed_elig_input is not None else {}),
-                    **({"eligibility_rules": parsed_elig_rules} if parsed_elig_rules is not None else {}),
-                    **({"deadline_input": parsed_deadline_input} if parsed_deadline_input is not None else {}),
-                    **({"deadline_rules": parsed_deadline_rules} if parsed_deadline_rules is not None else {}),
+                    **optional_json_inputs,
                     "agent_status": statuses,
                     "errors": errors,
                 }

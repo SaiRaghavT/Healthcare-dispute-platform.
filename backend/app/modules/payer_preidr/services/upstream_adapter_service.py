@@ -300,30 +300,27 @@ def run_py11_for_workflow(state: Mapping[str, Any]) -> dict[str, Any]:
     custom = state.get("batching_input") if isinstance(state.get("batching_input"), Mapping) else {}
     config_raw = _load_env_or_override_json(state.get("batching_config"), "PREIDR_PY11_CONFIG_JSON")
 
-    if custom and "line_items" in custom:
-        payload = {"dispute_id": dispute_id, "correlation_id": str(state.get("workflow_id") or dispute_id), **dict(custom)}
-        req = BatchAssessmentRequest.model_validate(payload)
-    else:
-        service_date = _parse_iso_date(dispute.get("serviceDate"))
-        claim_ref = dispute.get("claimId") or dispute.get("claim_id")
-        line_item = LineItem(
-            line_item_id=str(claim_ref or f"{dispute_id}-LINE-1"),
-            provider_id=_fact(dispute.get("provider"), "py01.dispute.provider"),
-            service_date=FactValue(
-                value=service_date,
-                availability=FactAvailability.AVAILABLE if service_date else FactAvailability.MISSING,
-                source_reference="py01.dispute.serviceDate" if service_date else None,
-            ),
-            claim_reference=_fact(claim_ref, "py01.dispute.claimId"),
-        )
-        req = BatchAssessmentRequest(
-            dispute_id=dispute_id,
-            correlation_id=str(state.get("workflow_id") or dispute_id),
-            line_items=[line_item],
-            py07_context=dict(state["eligibility_pathway_result"]) if isinstance(state.get("eligibility_pathway_result"), Mapping) else None,
-            py08_context=dict(state["deadline_compliance_result"]) if isinstance(state.get("deadline_compliance_result"), Mapping) else None,
-            py05_qpa_context=dict(state["qpa_validation_result"]) if isinstance(state.get("qpa_validation_result"), Mapping) else None,
-        )
+    service_date = _parse_iso_date(dispute.get("serviceDate"))
+    claim_ref = dispute.get("claimId") or dispute.get("claim_id")
+    default_line_item = LineItem(
+        line_item_id=str(claim_ref or f"{dispute_id}-LINE-1"),
+        provider_id=_fact(dispute.get("provider"), "py01.dispute.provider"),
+        service_date=FactValue(
+            value=service_date,
+            availability=FactAvailability.AVAILABLE if service_date else FactAvailability.MISSING,
+            source_reference="py01.dispute.serviceDate" if service_date else None,
+        ),
+        claim_reference=_fact(claim_ref, "py01.dispute.claimId"),
+    )
+    base_payload: dict[str, Any] = {
+        "dispute_id": dispute_id,
+        "correlation_id": str(state.get("workflow_id") or dispute_id),
+        "line_items": [default_line_item],
+        "py07_context": dict(state["eligibility_pathway_result"]) if isinstance(state.get("eligibility_pathway_result"), Mapping) else None,
+        "py08_context": dict(state["deadline_compliance_result"]) if isinstance(state.get("deadline_compliance_result"), Mapping) else None,
+        "py05_qpa_context": dict(state["qpa_validation_result"]) if isinstance(state.get("qpa_validation_result"), Mapping) else None,
+    }
+    req = BatchAssessmentRequest.model_validate({**base_payload, **dict(custom)})
     cfg = BatchingConfig.model_validate(config_raw) if config_raw else None
     resp = run_py11(req, cfg)
     return decimal_safe_json_value(resp.model_dump(mode="json"))
@@ -335,40 +332,37 @@ def run_py12_for_workflow(state: Mapping[str, Any]) -> dict[str, Any]:
     custom = state.get("financial_input") if isinstance(state.get("financial_input"), Mapping) else {}
     config_raw = _load_env_or_override_json(state.get("financial_config"), "PREIDR_PY12_CONFIG_JSON")
 
-    if custom and "financials" in custom:
-        payload = {"dispute_id": dispute_id, "correlation_id": str(state.get("workflow_id") or dispute_id), **dict(custom)}
-        req = FinancialAssessmentRequest.model_validate(payload)
-    else:
-        paid = _safe_decimal(dispute.get("paidAmount"))
-        init_pay = (
-            MoneyEntry(
-                entry_id="py01-initial-payment",
-                amount=paid,
-                currency="USD",
-                source_reference="py01.dispute.paidAmount",
-            )
-            if paid is not None
-            else None
+    paid = _safe_decimal(dispute.get("paidAmount"))
+    init_pay = (
+        MoneyEntry(
+            entry_id="py01-initial-payment",
+            amount=paid,
+            currency="USD",
+            source_reference="py01.dispute.paidAmount",
         )
-        disputed_amt = _safe_decimal(dispute.get("amount"))
-        req = FinancialAssessmentRequest(
-            dispute_id=dispute_id,
-            correlation_id=str(state.get("workflow_id") or dispute_id),
-            tenant_reference=str(state.get("organization_id")) if state.get("organization_id") else None,
-            financials=ClaimFinancials(
-                currency="USD",
-                billed_amount=_safe_decimal(dispute.get("billedAmount")),
-                allowed_amount=_safe_decimal(dispute.get("allowedAmount")),
-                disputed_amount=disputed_amt,
-                remaining_disputed_amount=disputed_amt,
-                initial_payment=init_pay,
-                source_references=["py01.dispute"],
-            ),
-            py05_qpa_validation=dict(state["qpa_validation_result"]) if isinstance(state.get("qpa_validation_result"), Mapping) else None,
-            py07_eligibility=dict(state["eligibility_pathway_result"]) if isinstance(state.get("eligibility_pathway_result"), Mapping) else None,
-            py08_deadline=dict(state["deadline_compliance_result"]) if isinstance(state.get("deadline_compliance_result"), Mapping) else None,
-            py11_batching=dict(state["batching_result"]) if isinstance(state.get("batching_result"), Mapping) else None,
-        )
+        if paid is not None
+        else None
+    )
+    disputed_amt = _safe_decimal(dispute.get("amount"))
+    base_payload: dict[str, Any] = {
+        "dispute_id": dispute_id,
+        "correlation_id": str(state.get("workflow_id") or dispute_id),
+        "tenant_reference": str(state.get("organization_id")) if state.get("organization_id") else None,
+        "financials": ClaimFinancials(
+            currency="USD",
+            billed_amount=_safe_decimal(dispute.get("billedAmount")),
+            allowed_amount=_safe_decimal(dispute.get("allowedAmount")),
+            disputed_amount=disputed_amt,
+            remaining_disputed_amount=disputed_amt,
+            initial_payment=init_pay,
+            source_references=["py01.dispute"],
+        ),
+        "py05_qpa_validation": dict(state["qpa_validation_result"]) if isinstance(state.get("qpa_validation_result"), Mapping) else None,
+        "py07_eligibility": dict(state["eligibility_pathway_result"]) if isinstance(state.get("eligibility_pathway_result"), Mapping) else None,
+        "py08_deadline": dict(state["deadline_compliance_result"]) if isinstance(state.get("deadline_compliance_result"), Mapping) else None,
+        "py11_batching": dict(state["batching_result"]) if isinstance(state.get("batching_result"), Mapping) else None,
+    }
+    req = FinancialAssessmentRequest.model_validate({**base_payload, **dict(custom)})
     cfg = PY12Config.model_validate(config_raw) if config_raw else None
     resp = run_py12(req, cfg)
     return decimal_safe_json_value(resp.model_dump(mode="json"))
@@ -380,46 +374,43 @@ def run_py13_for_workflow(state: Mapping[str, Any]) -> dict[str, Any]:
     custom = state.get("triage_input") if isinstance(state.get("triage_input"), Mapping) else {}
     config_raw = _load_env_or_override_json(state.get("triage_config"), "PREIDR_PY13_CONFIG_JSON")
 
-    if custom:
-        payload = {"dispute_id": dispute_id, "correlation_id": str(state.get("workflow_id") or dispute_id), **dict(custom)}
-        req = TriageAssessmentRequest.model_validate(payload)
-    else:
-        py11_resp = BatchAssessmentResponse.model_validate(state["batching_result"]) if isinstance(state.get("batching_result"), Mapping) else None
-        py12_resp = FinancialAssessmentResponse.model_validate(state["financial_exposure_result"]) if isinstance(state.get("financial_exposure_result"), Mapping) else None
-        ev_raw = state.get("evidence_readiness_result")
-        ev_ctx = None
-        if isinstance(ev_raw, Mapping):
-            avail = list(ev_raw.get("available_evidence") or [])
-            missing_ev = list(ev_raw.get("missing_evidence") or [])
-            req_cnt = len(avail) + len(missing_ev)
-            ev_ctx = EvidenceContext(
-                required_count=req_cnt,
-                available_count=len(avail),
-                missing_references=[str(x) for x in missing_ev],
-                verification_status=str(ev_raw.get("readiness_status") or "UNKNOWN"),
-            )
-        req = TriageAssessmentRequest(
-            dispute_id=dispute_id,
-            correlation_id=str(state.get("workflow_id") or dispute_id),
-            claim_number=str(dispute.get("claimId") or "") or None,
-            provider_id=str(dispute.get("provider") or "") or None,
-            tenant_reference=str(state.get("organization_id")) if state.get("organization_id") else None,
-            dispute_status=str(dispute.get("status") or "") or None,
-            py05_qpa_context=to_py05_contract(dispute, state.get("qpa_validation_result")),
-            py07_eligibility_context=to_py07_contract(dispute_id, state.get("eligibility_pathway_result")),
-            py08_deadline_context=to_py08_contract(dispute_id, state.get("deadline_compliance_result")),
-            py11_batching_context=py11_resp,
-            py12_financial_context=py12_resp,
-            evidence=ev_ctx,
-            operational=OperationalContext(
-                workflow_status=str(state.get("workflow_status") or "RUNNING"),
-                manual_review_required=bool(
-                    (isinstance(state.get("payment_validation_result"), Mapping) and state["payment_validation_result"].get("review_required"))
-                    or (isinstance(ev_raw, Mapping) and ev_raw.get("review_required"))
-                ),
-            ),
-            source_references=["py01.dispute", "py05", "py07", "py08", "py09", "py11", "py12"],
+    py11_resp = BatchAssessmentResponse.model_validate(state["batching_result"]) if isinstance(state.get("batching_result"), Mapping) else None
+    py12_resp = FinancialAssessmentResponse.model_validate(state["financial_exposure_result"]) if isinstance(state.get("financial_exposure_result"), Mapping) else None
+    ev_raw = state.get("evidence_readiness_result")
+    ev_ctx = None
+    if isinstance(ev_raw, Mapping):
+        avail = list(ev_raw.get("available_evidence") or [])
+        missing_ev = list(ev_raw.get("missing_evidence") or [])
+        req_cnt = len(avail) + len(missing_ev)
+        ev_ctx = EvidenceContext(
+            required_count=req_cnt,
+            available_count=len(avail),
+            missing_references=[str(x) for x in missing_ev],
+            verification_status=str(ev_raw.get("readiness_status") or "UNKNOWN"),
         )
+    base_payload: dict[str, Any] = {
+        "dispute_id": dispute_id,
+        "correlation_id": str(state.get("workflow_id") or dispute_id),
+        "claim_number": str(dispute.get("claimId") or "") or None,
+        "provider_id": str(dispute.get("provider") or "") or None,
+        "tenant_reference": str(state.get("organization_id")) if state.get("organization_id") else None,
+        "dispute_status": str(dispute.get("status") or "") or None,
+        "py05_qpa_context": to_py05_contract(dispute, state.get("qpa_validation_result")),
+        "py07_eligibility_context": to_py07_contract(dispute_id, state.get("eligibility_pathway_result")),
+        "py08_deadline_context": to_py08_contract(dispute_id, state.get("deadline_compliance_result")),
+        "py11_batching_context": py11_resp,
+        "py12_financial_context": py12_resp,
+        "evidence": ev_ctx,
+        "operational": OperationalContext(
+            workflow_status=str(state.get("workflow_status") or "RUNNING"),
+            manual_review_required=bool(
+                (isinstance(state.get("payment_validation_result"), Mapping) and state["payment_validation_result"].get("review_required"))
+                or (isinstance(ev_raw, Mapping) and ev_raw.get("review_required"))
+            ),
+        ),
+        "source_references": ["py01.dispute", "py05", "py07", "py08", "py09", "py11", "py12"],
+    }
+    req = TriageAssessmentRequest.model_validate({**base_payload, **dict(custom)})
     cfg = PY13Config.model_validate(config_raw) if config_raw else None
     resp = run_py13(req, cfg)
     return decimal_safe_json_value(resp.model_dump(mode="json"))
@@ -431,26 +422,23 @@ def run_py15_for_workflow(state: Mapping[str, Any]) -> dict[str, Any]:
     custom = state.get("negotiation_input") if isinstance(state.get("negotiation_input"), Mapping) else {}
     config_raw = _load_env_or_override_json(state.get("negotiation_config"), "PREIDR_PY15_CONFIG_JSON")
 
-    if custom:
-        payload = {"dispute_id": dispute_id, "correlation_id": str(state.get("workflow_id") or dispute_id), **dict(custom)}
-        req = NegotiationAssessmentRequest.model_validate(payload)
-    else:
-        py11_resp = BatchAssessmentResponse.model_validate(state["batching_result"]) if isinstance(state.get("batching_result"), Mapping) else None
-        py12_resp = FinancialAssessmentResponse.model_validate(state["financial_exposure_result"]) if isinstance(state.get("financial_exposure_result"), Mapping) else None
-        py13_resp = TriageAssessmentResponse.model_validate(state["dispute_triage_result"]) if isinstance(state.get("dispute_triage_result"), Mapping) else None
-        req = NegotiationAssessmentRequest(
-            dispute_id=dispute_id,
-            correlation_id=str(state.get("workflow_id") or dispute_id),
-            claim_number=str(dispute.get("claimId") or "") or None,
-            provider_id=str(dispute.get("provider") or "") or None,
-            tenant_reference=str(state.get("organization_id")) if state.get("organization_id") else None,
-            py05_qpa_context=to_py05_contract(dispute, state.get("qpa_validation_result")),
-            py07_eligibility_context=to_py07_contract(dispute_id, state.get("eligibility_pathway_result")),
-            py08_deadline_context=to_py08_contract(dispute_id, state.get("deadline_compliance_result")),
-            py11_batching_context=py11_resp,
-            py12_financial_context=py12_resp,
-            py13_triage_context=py13_resp,
-        )
+    py11_resp = BatchAssessmentResponse.model_validate(state["batching_result"]) if isinstance(state.get("batching_result"), Mapping) else None
+    py12_resp = FinancialAssessmentResponse.model_validate(state["financial_exposure_result"]) if isinstance(state.get("financial_exposure_result"), Mapping) else None
+    py13_resp = TriageAssessmentResponse.model_validate(state["dispute_triage_result"]) if isinstance(state.get("dispute_triage_result"), Mapping) else None
+    base_payload: dict[str, Any] = {
+        "dispute_id": dispute_id,
+        "correlation_id": str(state.get("workflow_id") or dispute_id),
+        "claim_number": str(dispute.get("claimId") or "") or None,
+        "provider_id": str(dispute.get("provider") or "") or None,
+        "tenant_reference": str(state.get("organization_id")) if state.get("organization_id") else None,
+        "py05_qpa_context": to_py05_contract(dispute, state.get("qpa_validation_result")),
+        "py07_eligibility_context": to_py07_contract(dispute_id, state.get("eligibility_pathway_result")),
+        "py08_deadline_context": to_py08_contract(dispute_id, state.get("deadline_compliance_result")),
+        "py11_batching_context": py11_resp,
+        "py12_financial_context": py12_resp,
+        "py13_triage_context": py13_resp,
+    }
+    req = NegotiationAssessmentRequest.model_validate({**base_payload, **dict(custom)})
     cfg = PY15Config.model_validate(config_raw) if config_raw else None
     resp = run_py15(req, cfg)
     return decimal_safe_json_value(resp.model_dump(mode="json"))
@@ -462,61 +450,58 @@ def run_py16_for_workflow(state: Mapping[str, Any]) -> dict[str, Any]:
     custom = state.get("readiness_input") if isinstance(state.get("readiness_input"), Mapping) else {}
     config_raw = _load_env_or_override_json(state.get("readiness_config"), "PREIDR_PY16_CONFIG_JSON")
 
-    if custom:
-        payload = {"dispute_id": dispute_id, "correlation_id": str(state.get("workflow_id") or dispute_id), **dict(custom)}
-        req = PY16Request.model_validate(payload)
-    else:
-        py11_resp = BatchAssessmentResponse.model_validate(state["batching_result"]) if isinstance(state.get("batching_result"), Mapping) else None
-        py12_resp = FinancialAssessmentResponse.model_validate(state["financial_exposure_result"]) if isinstance(state.get("financial_exposure_result"), Mapping) else None
-        py13_resp = TriageAssessmentResponse.model_validate(state["dispute_triage_result"]) if isinstance(state.get("dispute_triage_result"), Mapping) else None
-        py15_resp = NegotiationAssessmentResponse.model_validate(state["negotiation_strategy_result"]) if isinstance(state.get("negotiation_strategy_result"), Mapping) else None
-        evidence_items: list[EvidenceItem] = []
-        ev_raw = state.get("evidence_readiness_result")
-        if isinstance(ev_raw, Mapping):
-            for ev in ev_raw.get("available_evidence") or []:
-                if isinstance(ev, Mapping):
-                    evidence_items.append(
-                        EvidenceItem(
-                            evidence_type=str(ev.get("document_type") or "EVIDENCE"),
-                            status=EvidenceStatus.AVAILABLE,
-                            reference=str(ev.get("filename") or ev.get("document_id") or "") or None,
-                            source="PY-09",
-                        )
-                    )
-            for miss in ev_raw.get("missing_evidence") or []:
+    py11_resp = BatchAssessmentResponse.model_validate(state["batching_result"]) if isinstance(state.get("batching_result"), Mapping) else None
+    py12_resp = FinancialAssessmentResponse.model_validate(state["financial_exposure_result"]) if isinstance(state.get("financial_exposure_result"), Mapping) else None
+    py13_resp = TriageAssessmentResponse.model_validate(state["dispute_triage_result"]) if isinstance(state.get("dispute_triage_result"), Mapping) else None
+    py15_resp = NegotiationAssessmentResponse.model_validate(state["negotiation_strategy_result"]) if isinstance(state.get("negotiation_strategy_result"), Mapping) else None
+    evidence_items: list[EvidenceItem] = []
+    ev_raw = state.get("evidence_readiness_result")
+    if isinstance(ev_raw, Mapping):
+        for ev in ev_raw.get("available_evidence") or []:
+            if isinstance(ev, Mapping):
                 evidence_items.append(
                     EvidenceItem(
-                        evidence_type=str(miss),
-                        status=EvidenceStatus.UNAVAILABLE,
+                        evidence_type=str(ev.get("document_type") or "EVIDENCE"),
+                        status=EvidenceStatus.AVAILABLE,
+                        reference=str(ev.get("filename") or ev.get("document_id") or "") or None,
                         source="PY-09",
                     )
                 )
-        approvals: list[ApprovalRequirement] = []
-        rev_raw = state.get("review_lifecycle")
-        if isinstance(rev_raw, Mapping):
-            approved = bool(rev_raw.get("human_approved"))
-            approvals.append(
-                ApprovalRequirement(
-                    approval_id="human-review-lifecycle",
-                    description="Human Pre-IDR reviewer lifecycle sign-off",
-                    status=ApprovalStatus.APPROVED if approved else ApprovalStatus.PENDING,
-                    approved_by=str(rev_raw.get("decided_by") or "") or None,
-                    approved_at=_parse_iso_datetime(rev_raw.get("decided_at")) if approved and rev_raw.get("decided_at") else None,
+        for miss in ev_raw.get("missing_evidence") or []:
+            evidence_items.append(
+                EvidenceItem(
+                    evidence_type=str(miss),
+                    status=EvidenceStatus.UNAVAILABLE,
+                    source="PY-09",
                 )
             )
-        req = PY16Request(
-            dispute_id=dispute_id,
-            correlation_id=str(state.get("workflow_id") or dispute_id),
-            py05_qpa_result=to_py05_contract(dispute, state.get("qpa_validation_result")),
-            py07_eligibility_result=to_py07_contract(dispute_id, state.get("eligibility_pathway_result")),
-            py08_deadline_result=to_py08_contract(dispute_id, state.get("deadline_compliance_result")),
-            py11_batching_result=py11_resp,
-            py12_financial_result=py12_resp,
-            py13_triage_result=py13_resp,
-            py15_negotiation_result=py15_resp,
-            evidence=evidence_items,
-            approvals=approvals,
+    approvals: list[ApprovalRequirement] = []
+    rev_raw = state.get("review_lifecycle")
+    if isinstance(rev_raw, Mapping):
+        approved = bool(rev_raw.get("human_approved"))
+        approvals.append(
+            ApprovalRequirement(
+                approval_id="human-review-lifecycle",
+                description="Human Pre-IDR reviewer lifecycle sign-off",
+                status=ApprovalStatus.APPROVED if approved else ApprovalStatus.PENDING,
+                approved_by=str(rev_raw.get("decided_by") or "") or None,
+                approved_at=_parse_iso_datetime(rev_raw.get("decided_at")) if approved and rev_raw.get("decided_at") else None,
+            )
         )
+    base_payload: dict[str, Any] = {
+        "dispute_id": dispute_id,
+        "correlation_id": str(state.get("workflow_id") or dispute_id),
+        "py05_qpa_result": to_py05_contract(dispute, state.get("qpa_validation_result")),
+        "py07_eligibility_result": to_py07_contract(dispute_id, state.get("eligibility_pathway_result")),
+        "py08_deadline_result": to_py08_contract(dispute_id, state.get("deadline_compliance_result")),
+        "py11_batching_result": py11_resp,
+        "py12_financial_result": py12_resp,
+        "py13_triage_result": py13_resp,
+        "py15_negotiation_result": py15_resp,
+        "evidence": evidence_items,
+        "approvals": approvals,
+    }
+    req = PY16Request.model_validate({**base_payload, **dict(custom)})
     cfg = PY16Config.model_validate(config_raw) if config_raw else None
     resp = run_py16(req, cfg)
     return decimal_safe_json_value(resp.model_dump(mode="json"))

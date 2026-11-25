@@ -421,3 +421,357 @@ def test_failed_negotiation_human_idr_lifecycle_postgres():
         else:
             app.dependency_overrides[get_current_actor] = original
         _cleanup_org(org_id)
+
+
+def test_phase2_16agent_full_postgres_workflow_crm_handoff_and_rbac_postgres():
+    org_a = _create_org("P2_16AGENT_A")
+    org_b = _create_org("P2_16AGENT_B")
+    current_actor = AuthenticatedActor(
+        issuer="https://phase2-it.invalid",
+        subject=f"admin-p2-{uuid4().hex[:8]}",
+        organization_id=org_a,
+        role=Role.PAYER_ADMINISTRATOR,
+    )
+    original = app.dependency_overrides.get(get_current_actor)
+    app.dependency_overrides[get_current_actor] = lambda: current_actor
+
+    try:
+        with TestClient(app) as client:
+            claim_num = f"CLM-P2-{org_a.hex[:8]}"
+            claim_resp = client.post("/api/claims", json={
+                "claim_number": claim_num,
+                "provider_name": "Phase2 Integrated Hospital",
+                "provider_npi": "1234567893",
+                "member_id": "MEM-P2-IT",
+                "service_date": "2026-10-15",
+                "claim_type": "PROFESSIONAL",
+                "lines": [{"line_id": "1", "procedure_code": "99213", "units": "1", "billed_amount": "1500.00", "diagnosis_codes": ["J18.9"]}],
+            })
+            assert claim_resp.status_code == 201, claim_resp.text
+            claim_id = claim_resp.json()["claim_id"]
+            assert client.post(
+                f"/api/claims/{claim_id}/adjudicate",
+                json={"decisions": [{"line_id": "1", "covered": True, "allowed_amount": "1200.00", "member_responsibility": "0.00"}], "reviewer_note": "Adjudicated"},
+            ).status_code == 200
+            assert client.post(f"/api/claims/{claim_id}/process-payment").status_code == 200
+
+            disp_resp = client.post(f"/api/claims/{claim_id}/initiate-dispute", json={
+                "provider_formally_initiates": True,
+                "reason": "Provider disputes allowed amount.",
+                "amount_in_dispute": "300.00",
+                "received_date": "2026-11-01",
+                "deadline": "2027-01-15",
+                "assigned_reviewer": "p2-reviewer",
+            })
+            assert disp_resp.status_code == 201, disp_resp.text
+            dispute_id = disp_resp.json()["dispute"]["id"]
+
+            eob_bytes = (
+                "EXPLANATION OF BENEFITS (EOB)\n"
+                f"Claim Number: {claim_num}\n"
+                "Member ID: MEM-P2-IT\n"
+                "Provider NPI: 1234567893\n"
+                "Date of Service: 2026-10-15\n"
+                "Billed Amount: 1500.00\n"
+                "Allowed Amount: 1200.00\n"
+                "Paid Amount: 1200.00\n"
+                "Diagnosis Code: J18.9\n"
+                "CPT Code: 99213\n"
+            ).encode("utf-8")
+
+            dims = [
+                "deadline_urgency", "financial_exposure", "eligibility_pathway_risk",
+                "qpa_validation_risk", "evidence_completeness", "batching_grouping_issues",
+                "operational_risk", "dispute_age_workflow_delay", "data_uncertainty_conflicts",
+            ]
+            triage_scores = {d: {"unknown": 20, "known_unclassified": 20, "conflict": 70} for d in dims}
+            triage_scores.update({
+                "deadline_urgency": {"unknown": 20, "known_unclassified": 20, "conflict": 70, "overdue": 95, "due": 80, "approaching": 60, "on_track": 10, "risk_flag": 70},
+                "financial_exposure": {"unknown": 20, "known_unclassified": 20, "conflict": 70, "high": 90, "medium": 60, "low": 10},
+                "eligibility_pathway_risk": {"unknown": 35, "known_unclassified": 20, "conflict": 70, "pass": 10, "fail": 70},
+                "qpa_validation_risk": {"unknown": 30, "known_unclassified": 20, "conflict": 75, "pass": 10, "fail": 70},
+                "evidence_completeness": {"unknown": 30, "known_unclassified": 20, "conflict": 75, "incomplete": 85, "complete": 10},
+                "batching_grouping_issues": {"unknown": 25, "known_unclassified": 20, "conflict": 75, "duplicate": 85, "review": 45, "clear": 10},
+                "operational_risk": {"unknown": 20, "known_unclassified": 20, "conflict": 70, "escalation_indicated": 85, "manual_review": 50, "pending_tasks": 40, "workflow_active": 10},
+                "dispute_age_workflow_delay": {"unknown": 20, "known_unclassified": 20, "conflict": 70, "high": 80, "medium": 50, "low": 10},
+                "data_uncertainty_conflicts": {"unknown": 20, "known_unclassified": 20, "conflict": 80, "clear": 10},
+            })
+
+            wf_resp = client.post(
+                "/api/payer-preidr/workflows/run",
+                data={
+                    "dispute": json.dumps({
+                        "claimId": claim_num,
+                        "provider": "Phase2 Integrated Hospital",
+                        "member": "MEM-P2-IT",
+                        "serviceDate": "2026-10-15",
+                        "receivedDate": "2026-11-01",
+                        "deadline": "2027-01-15",
+                        "assignedUser": "p2-reviewer",
+                        "amount": "300.00",
+                        "billedAmount": "1500.00",
+                        "allowedAmount": "1200.00",
+                        "paidAmount": "1200.00",
+                        "adjustments": "300.00",
+                        "memberResponsibility": "0.00",
+                        "reason": "Provider disputes allowed amount.",
+                        "claimType": "PROFESSIONAL",
+                        "claimRecordId": claim_id,
+                    }),
+                    "qpa_input": json.dumps({
+                        "supplied_qpa": "1200.00",
+                        "plan_id": "PLAN-P2-IT",
+                        "procedure_codes": ["99213"],
+                        "methodology_type": "CONTRACTED_MEDIAN_2019_INDEXED",
+                        "calculation_inputs": {"median_contracted_rate_2019": "1000.00", "cpi_u_index_factor": "1.20"},
+                    }),
+                    "eligibility_input": json.dumps({
+                        "payer": "Alpha Health Plan",
+                        "plan_id": "PLAN-P2-IT",
+                        "plan_type": "ERISA_SELF_FUNDED",
+                        "network_status": "OUT_OF_NETWORK",
+                    }),
+                    "eligibility_rules": json.dumps({
+                        "ruleset_id": "SYNTH-ELIG-P2",
+                        "ruleset_version": "2026.1-synthetic",
+                        "effective_date": "2026-01-01",
+                        "provenance": "CONFIGURED",
+                        "source_description": "Synthetic test eligibility rules",
+                        "federal_idr": {
+                            "rule_id": "SYNTH-FED-IDR-P2",
+                            "rule_version": "2026.1-synthetic",
+                            "effective_date": "2022-01-01",
+                            "authoritative_source": "Synthetic Federal IDR Criteria",
+                            "eligible_dispute_types": ["OUT_OF_NETWORK_PAYMENT", "QPA_DISPUTE"],
+                            "eligible_plan_types": ["ERISA_SELF_FUNDED"],
+                            "excluded_plan_types": ["MEDICARE"],
+                            "min_service_date": "2022-01-01",
+                        },
+                    }),
+                    "deadline_input": json.dumps({"as_of": "2026-11-05"}),
+                    "deadline_rules": json.dumps({
+                        "ruleset_id": "SYNTH-DL-P2",
+                        "ruleset_version": "2026.1-synthetic",
+                        "effective_date": "2026-01-01",
+                        "provenance": "CONFIGURED",
+                        "source_description": "Synthetic test deadline rules",
+                        "timezone": "UTC",
+                        "holidays": [],
+                        "weekend_days": [5, 6],
+                        "default_due_soon_days": 5,
+                        "rules": [{
+                            "rule_id": "SYNTH-OPEN-NEG-P2",
+                            "deadline_name": "Open Negotiation Initiation",
+                            "stage": "OPEN_NEGOTIATION",
+                            "pathways": ["FEDERAL_IDR"],
+                            "trigger_event": "DISPUTE_RECEIVED",
+                            "trigger_field": "received_date",
+                            "calculation_method": "BUSINESS_DAYS",
+                            "offset_days": 15,
+                            "due_soon_threshold_days": 3,
+                            "effective_date": "2026-01-01",
+                            "rule_version": "2026.1-synthetic",
+                            "authoritative_source": "Synthetic Test Deadline Policy",
+                        }],
+                    }),
+                    "batching_input": json.dumps({
+                        "line_items": [{
+                            "line_item_id": "L1",
+                            "provider_id": {"value": "Phase2 Integrated Hospital", "availability": "available"},
+                            "service_code": {"value": "99213", "availability": "available"},
+                            "service_date": {"value": "2026-10-15", "availability": "available"},
+                            "claim_reference": {"value": claim_num, "availability": "available"},
+                        }],
+                    }),
+                    "batching_config": json.dumps({
+                        "ruleset_version": "py11-synthetic-it-v1",
+                        "allow_test_fixtures": True,
+                        "rules": [{
+                            "rule_id": "SYNTH-BATCH-P2",
+                            "name": "Synthetic test batching rule",
+                            "rule_version": "synthetic-1",
+                            "approval_status": "approved",
+                            "enabled": True,
+                            "fixture_only": True,
+                            "source_reference": "test-fixture://py11-it",
+                            "effective_from": "2022-01-01",
+                            "grouping_criteria": [{"field": "provider_id", "mode": "must_match"}],
+                            "min_line_count": 1,
+                            "max_line_count": 10,
+                            "human_review_required": False,
+                        }],
+                    }),
+                    "financial_input": json.dumps({
+                        "scenarios": [{
+                            "scenario_id": "settle-synth",
+                            "scenario_type": "settlement",
+                            "proposed_settlement_amount": "180.00",
+                            "administrative_fee": "10.00",
+                            "idre_fee": "0.00",
+                            "operating_cost": "15.00",
+                            "legal_cost": "0.00",
+                            "timing_cost": "5.00",
+                            "currency": "USD",
+                            "source_references": ["test-fixture://py12-it"],
+                        }],
+                    }),
+                    "triage_config": json.dumps({
+                        "ruleset_version": "py13-synthetic-it-v1",
+                        "allow_test_fixtures": True,
+                        "rules": [{
+                            "rule_id": "SYNTH-TRIAGE-P2",
+                            "rule_version": "synthetic-1",
+                            "name": "Synthetic triage matrix",
+                            "approval_status": "approved",
+                            "enabled": True,
+                            "fixture_only": True,
+                            "source_reference": "test-fixture://py13-it",
+                            "effective_from": "2022-01-01",
+                            "weights": {d: "1" for d in dims},
+                            "category_scores": triage_scores,
+                            "priority_thresholds": {"CRITICAL": 75, "HIGH": 50, "MEDIUM": 25, "LOW": 0},
+                            "financial_currency": "USD",
+                            "financial_amount_basis": "remaining_disputed_amount",
+                            "financial_medium_threshold": "500.00",
+                            "financial_high_threshold": "5000.00",
+                        }],
+                    }),
+                    "negotiation_config": json.dumps({
+                        "ruleset_version": "py15-synthetic-it-v1",
+                        "allow_test_fixtures": True,
+                        "negotiation_rules": [{
+                            "rule_id": "SYNTH-NEG-P2",
+                            "name": "Synthetic strategy rule",
+                            "rule_version": "synthetic-1",
+                            "strategy": "NEGOTIATE",
+                            "enabled": True,
+                            "approval_status": "approved",
+                            "fixture_only": True,
+                            "source_reference": "test-fixture://py15-it",
+                            "rationale": "Synthetic policy matched.",
+                            "next_action": "Await reviewer authorization.",
+                            "required_contexts": ["PY-07", "PY-08", "PY-12"],
+                            "conditions": [{"field": "py07_status", "any_of": ["PASS"]}],
+                        }],
+                        "offer_range_rules": [{
+                            "rule_id": "SYNTH-OFFER-P2",
+                            "name": "Synthetic offer range",
+                            "rule_version": "synthetic-1",
+                            "enabled": True,
+                            "approval_status": "approved",
+                            "fixture_only": True,
+                            "source_reference": "test-fixture://py15-offer-it",
+                            "minimum_offer": "120.00",
+                            "maximum_offer": "280.00",
+                            "recommended_initial_offer": "180.00",
+                            "currency": "USD",
+                            "exposure_basis": "remaining_disputed_amount",
+                            "required_eligibility_statuses": ["PASS"],
+                            "required_deadline_statuses": ["ON_TRACK"],
+                            "financial_authority": {
+                                "authority_id": "SYNTH-AUTH-P2",
+                                "authority_reference": "synthetic-auth://it",
+                                "approval_status": "approved",
+                                "approved_by": "finance-approver",
+                                "approved_at": "2026-01-01T00:00:00+00:00",
+                                "effective_from": "2026-01-01",
+                                "maximum_offer_amount": "250.00",
+                                "maximum_concession_amount": "70.00",
+                                "currency": "USD",
+                            },
+                        }],
+                    }),
+                    "readiness_config": json.dumps({
+                        "ruleset_version": "py16-synthetic-it-v1",
+                        "allow_test_fixtures": True,
+                        "rules": [{
+                            "rule_id": "SYNTH-READY-P2",
+                            "rule_version": "synthetic-1",
+                            "source_reference": "test-fixture://py16-it",
+                            "enabled": True,
+                            "approval_status": "approved",
+                            "fixture_only": True,
+                            "required_dimensions": ["qpa", "eligibility", "deadline", "batching", "financial", "triage", "evidence", "approval"],
+                            "critical_blocker_dimensions": ["eligibility", "deadline", "qpa", "evidence"],
+                            "required_approval_ids": ["human-review-lifecycle"],
+                        }],
+                    }),
+                },
+                files={"file": ("matching_eob.txt", eob_bytes, "text/plain")},
+                headers={"Idempotency-Key": f"p2-it-{org_a.hex}"},
+            )
+            assert wf_resp.status_code == 201, wf_resp.text
+            wf_body = wf_resp.json()
+            workflow_id = wf_body["workflow_id"]
+            assert wf_body["workflow_status"] == "COMPLETED"
+            for aid in (f"PY-{i:02d}" for i in range(1, 17)):
+                assert wf_body["agent_status"][aid] == "COMPLETED"
+
+            # Verify encrypted workflow checkpoint persistence & audit history
+            history_resp = client.get(f"/api/payer-preidr/workflows/{workflow_id}/history")
+            assert history_resp.status_code == 200
+            stages = {ev["stage"] for ev in history_resp.json()["history"]}
+            assert {"PY-01", "PY-05", "PY-08", "PY-11", "PY-15", "PY-16", "FINALIZE"} <= stages
+
+            # Sync & inspect CRM handoff containing all 16 configured agent outputs
+            sync_resp = client.post(
+                f"/api/payer-crm/cases/{dispute_id}/handoff",
+                headers={"Idempotency-Key": f"p2-sync-{dispute_id}"},
+            )
+            assert sync_resp.status_code == 200
+            outputs = sync_resp.json()["handoff"]["outputs"]
+            assert outputs["py11_batching"]["overall_status"] == "PASS"
+            assert len(outputs["py11_batching"]["proposed_groups"]) == 1
+            assert outputs["py12_financial_exposure"]["status"] == "PASS"
+            assert outputs["py12_financial_exposure"]["scenarios"][0]["total_exposure"] == "210.00"
+            assert outputs["py13_dispute_triage"]["priority_status"] == "CONFIGURED"
+            assert outputs["py15_negotiation_strategy"]["offer_range"]["minimum"] == "120.00"
+            assert outputs["py15_negotiation_strategy"]["offer_range"]["maximum"] == "250.00"
+            assert outputs["py15_negotiation_strategy"]["offer_range"]["authorized_maximum_amount"] == "250.00"
+            assert outputs["py15_negotiation_strategy"]["initial_offer_recommendation"]["recommended_amount"] == "180.00"
+            assert outputs["py15_negotiation_strategy"]["execution_authorized"] is False
+            assert outputs["py16_idr_readiness"]["overall_status"] in ("READY_FOR_HUMAN_REVIEW", "READY_FOR_NEXT_STAGE")
+            assert outputs["py16_idr_readiness"]["is_submission_authorization"] is False
+
+            # Human authorization gates for settlement and IDR submission
+            assert client.post(
+                f"/api/payer-crm/cases/{dispute_id}/negotiation/open",
+                json={"reason": "Open negotiation under synthetic P2 verification."},
+            ).status_code == 200
+            assert client.post(
+                f"/api/payer-crm/cases/{dispute_id}/settlement",
+                json={"settlement_amount": "180.00", "settlement_terms": "Unagreed", "agreed_by_both_parties": False},
+            ).status_code == 409
+            assert client.post(
+                f"/api/payer-crm/cases/{dispute_id}/negotiation/fail",
+                json={"reason": "Proceed to IDR gate check."},
+            ).status_code == 200
+            assert client.post(
+                f"/api/payer-crm/cases/{dispute_id}/idr/authorize",
+                json={"human_authorized": False, "authorization_reason": "Missing human confirmation"},
+            ).status_code == 409
+
+            # RBAC: read-only auditor cannot mutate CRM cases
+            current_actor = AuthenticatedActor(
+                issuer="https://phase2-it.invalid",
+                subject="auditor-a",
+                organization_id=org_a,
+                role=Role.READ_ONLY_AUDITOR,
+            )
+            assert client.post(f"/api/payer-crm/cases/{dispute_id}/idr/authorize", json={"human_authorized": True, "authorization_reason": "Blocked"}).status_code == 403
+
+            # Cross-tenant isolation: org_b receives 404
+            current_actor = AuthenticatedActor(
+                issuer="https://phase2-it.invalid",
+                subject="admin-b",
+                organization_id=org_b,
+                role=Role.PAYER_ADMINISTRATOR,
+            )
+            assert client.get(f"/api/payer-crm/cases/{dispute_id}").status_code == 404
+    finally:
+        if original is None:
+            app.dependency_overrides.pop(get_current_actor, None)
+        else:
+            app.dependency_overrides[get_current_actor] = original
+        _cleanup_org(org_a)
+        _cleanup_org(org_b)

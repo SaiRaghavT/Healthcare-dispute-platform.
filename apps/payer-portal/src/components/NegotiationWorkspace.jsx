@@ -539,7 +539,7 @@ export default function NegotiationWorkspace({
             {negotiationStrategy ? (
               <>
                 <p className="lc-muted">
-                  Strategy: <strong>{negotiationStrategy.strategy || '—'}</strong> · Offer range: <Money value={negotiationStrategy.offer_range?.minimum_offer} /> – <Money value={negotiationStrategy.offer_range?.maximum_offer} /> · Target: <Money value={negotiationStrategy.offer_range?.target_offer} />
+                  Strategy: <strong>{negotiationStrategy.strategy || '—'}</strong> · Offer range: <Money value={negotiationStrategy.offer_range?.minimum} /> – <Money value={negotiationStrategy.offer_range?.maximum} /> · Initial offer: <Money value={negotiationStrategy.initial_offer_recommendation?.recommended_amount} />
                 </p>
                 {negotiationStrategy.rationale?.length ? <p>{negotiationStrategy.rationale.join(' ')}</p> : null}
                 <details>
