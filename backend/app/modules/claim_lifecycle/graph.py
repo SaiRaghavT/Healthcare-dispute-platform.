@@ -14,6 +14,7 @@ class ClaimWorkflowState(TypedDict, total=False):
     organization_id: str
     claim: dict[str, Any]
     claim_status: str
+    claim_intake_result: dict[str, Any]
     agent_status: dict[str, str]
     current_stage: str
     errors: list[dict[str, Any]]

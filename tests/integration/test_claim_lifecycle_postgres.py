@@ -66,6 +66,14 @@ def test_claim_to_formally_initiated_preidr_dispute_e2e():
             assert payment_response.json()["payment_result"]["payment_status"] == "SIMULATED"
             assert payment_response.json()["payment_result"]["remittance"]["simulation_only"] is True
 
+            persisted_claim = client.get(f"/api/claims/{claim_id}")
+            assert persisted_claim.status_code == 200
+            persisted_state = persisted_claim.json()
+            assert persisted_state["claim_intake_result"]["total_billed"] == "1500.00"
+            assert persisted_state["adjudication_result"]["payer_amount"] == "1200.00"
+            assert persisted_state["payment_result"]["payment_amount"] == "1200.00"
+            assert len(persisted_state["audit_events"]) == 5
+
             dispute_response = client.post(f"/api/claims/{claim_id}/initiate-dispute", json={
                 "provider_formally_initiates": True,
                 "reason": "Provider requests review of allowed amount.",

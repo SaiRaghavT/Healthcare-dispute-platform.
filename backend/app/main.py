@@ -31,6 +31,7 @@ from backend.app.api.preidr_workflow import (
 from backend.app.api.tenant_admin import router as tenant_admin_router
 from backend.app.api.crm import router as payer_crm_router
 from backend.app.api.claims import router as claim_lifecycle_router
+from backend.app.api.auth_config import router as auth_config_router
 
 
 is_production = os.getenv("APP_ENV", "").casefold() == "production"
@@ -60,6 +61,8 @@ allowed_origins = [
 ]
 if "*" in allowed_origins:
     raise RuntimeError("CORS_ALLOWED_ORIGINS must contain explicit origins, not '*'.")
+if not allowed_origins and not is_production:
+    allowed_origins = ["http://127.0.0.1:5180"]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
@@ -107,6 +110,7 @@ app.include_router(preidr_workflow_router)
 app.include_router(tenant_admin_router)
 app.include_router(payer_crm_router)
 app.include_router(claim_lifecycle_router)
+app.include_router(auth_config_router)
 
 
 @app.get("/", tags=["Health"])

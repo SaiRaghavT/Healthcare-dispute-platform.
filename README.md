@@ -26,9 +26,8 @@ backend APIs for both claim and dispute lifecycles.
 - `backend/app/core/llm/` provides shared optional OpenAI-compatible enrichment,
   environment configuration, structured output validation, and PHI redaction.
 - `apps/payer-portal/` contains the API-connected CRM for Dashboard, Claims,
-  Payments, Remittance, Disputes, Agent Monitoring, and Reports. It uses an
-  in-memory bearer token for the current session; approved OIDC sign-in and
-  refresh are not implemented.
+  Payments, Remittance, Disputes, Agent Monitoring, and Reports. It supports
+  OIDC Authorization Code + PKCE and keeps access/refresh tokens in memory.
 - `backend/migrations/` contains ordered database migrations. Do not apply them
   to an existing database without checking which migrations have already run.
   Migration `005_create_claim_lifecycle.sql` adds claim lifecycle tables and an
@@ -121,14 +120,27 @@ npm run lint
 npm run build
 ```
 
+The browser E2E suite uses a local test issuer and an isolated temporary tenant.
+Run only against an approved development database; cleanup targets only rows
+created for that tenant:
+
+```powershell
+Set-Location apps/payer-portal
+$env:RUN_CRM_BROWSER_E2E = '1'
+npm run test:e2e
+```
+
 ## Current integration limits
 
 - The CRM supports the two separately tracked claim and dispute lifecycles and
   reads/writes their persisted records via the backend API. The original local
   demo portal remains available only as legacy source code and is not the
   default CRM experience.
-- The CRM accepts an OIDC access token for the current page session; it does
-  not yet perform an interactive OIDC login/refresh flow.
+- Interactive OIDC requires `OIDC_CLIENT_ID` in the backend environment and an
+  IdP registration for the CRM origin using Authorization Code + PKCE and
+  refresh-token support. The API exposes only the public issuer and SPA client
+  ID. It falls back to in-memory token entry only when browser OIDC settings
+  are incomplete. Production CORS origins must be set explicitly.
 - LLM configuration is environment-only. The CRM exposes safe configuration
   status, but no runtime settings endpoint or UI for entering an LLM key; model
   and provider changes must be made in the backend environment.

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   adjudicateClaim,
   getClaim,
@@ -16,6 +16,7 @@ import {
   submitWorkflowReview,
   submitClaim,
 } from '../services/crmApi'
+import { getOidcManager, handleOidcRedirect } from '../services/oidcClient'
 
 const claimStages = ['SUBMITTED', 'VALIDATED', 'ADJUDICATED', 'PAYMENT_PROCESSED', 'REMITTANCE_GENERATED']
 const disputeStages = ['INITIATED', 'REGISTERED', 'RECONCILED', 'VALIDATED', 'PRE_IDR_PREPARED', 'HUMAN_REVIEW', 'NEGOTIATION_IDR']
@@ -54,6 +55,7 @@ function DataTable({ headers, rows, empty = 'No records found.' }) {
 export default function ClaimLifecycleCRM() {
   const [tokenDraft, setTokenDraft] = useState('')
   const [token, setToken] = useState('')
+  const [oidcReady, setOidcReady] = useState(false)
   const [activePage, setActivePage] = useState('Dashboard')
   const [claims, setClaims] = useState([])
   const [payments, setPayments] = useState([])
@@ -100,6 +102,52 @@ export default function ClaimLifecycleCRM() {
     setSelectedId((current) => claimPage.claims.some((item) => item.id === current) ? current : (claimPage.claims[0]?.id ?? ''))
   }
 
+  useEffect(() => {
+    let active = true
+    let lastAccessToken = ''
+    const acceptUser = (user) => {
+      if (!active || !user?.access_token || user.access_token === lastAccessToken) return
+      lastAccessToken = user.access_token
+      setToken(user.access_token)
+      setError('')
+      refreshAll(user.access_token).catch((requestError) => setError(errorMessage(requestError)))
+    }
+    let manager
+    getOidcManager().then((oidcManager) => {
+      if (!active) return
+      manager = oidcManager
+      setOidcReady(Boolean(manager))
+      if (!manager) return
+      manager.events.addUserLoaded(acceptUser)
+      manager.events.addSilentRenewError(() => {
+        if (active) setError('Your sign-in session could not be renewed. Sign in again to continue.')
+      })
+      const callbackPending = new URLSearchParams(window.location.search).has('state')
+      if (callbackPending) {
+        handleOidcRedirect(manager)
+          .then(acceptUser)
+          .catch((callbackError) => { if (active) setError(errorMessage(callbackError)) })
+          .finally(() => window.history.replaceState({}, document.title, window.location.pathname))
+      } else {
+        manager.getUser().then(acceptUser).catch((loadError) => { if (active) setError(errorMessage(loadError)) })
+      }
+    }).catch((configError) => { if (active) setError(errorMessage(configError)) })
+    return () => {
+      active = false
+      if (manager) manager.events.removeUserLoaded(acceptUser)
+    }
+  }, [])
+
+  const signIn = async () => {
+    setBusy(true); setError('')
+    try {
+      const manager = await getOidcManager()
+      if (!manager) throw new Error('OIDC sign-in is not configured for this deployment.')
+      manager.startSilentRenew()
+      await manager.signinRedirect()
+    } catch (requestError) { setError(errorMessage(requestError)); setBusy(false) }
+  }
+
   const connect = async (event) => {
     event.preventDefault()
     const candidate = tokenDraft.trim()
@@ -114,6 +162,10 @@ export default function ClaimLifecycleCRM() {
   }
 
   const disconnect = () => {
+    getOidcManager().then((manager) => {
+      manager?.stopSilentRenew()
+      return manager?.removeUser()
+    }).catch(() => {})
     setToken(''); setTokenDraft(''); setClaims([]); setPayments([]); setRemittances([]); setDisputes([])
     setDashboard(null); setLlmStatus(null); setSelectedId(''); setSelectedClaim(null); setSelectedDispute(null)
     setWorkflowResult(null); setReview(null); setNotice(''); setError('')
@@ -217,7 +269,8 @@ export default function ClaimLifecycleCRM() {
         serviceDate: intakePayload.service_date, receivedDate: disputeForm.received_date,
         deadline: disputeForm.deadline, assignedUser: disputeForm.assigned_reviewer,
         amount: disputeForm.amount_in_dispute,
-        billedAmount: selectedClaim.claim_intake_result.total_billed,
+        billedAmount: selectedClaim.claim_intake_result?.total_billed
+          ?? selectedClaim.claim.lines.reduce((total, line) => total + Number(line.billed_amount), 0).toFixed(2),
         allowedAmount: selectedClaim.adjudication_result.total_allowed,
         paidAmount: selectedClaim.payment_result.payment_amount,
         adjustments: Math.max(0, Number(selectedClaim.claim_intake_result.total_billed) - Number(selectedClaim.adjudication_result.total_allowed)).toFixed(2),
@@ -263,7 +316,7 @@ export default function ClaimLifecycleCRM() {
       <main className="lc-main">
         <header className="lc-topbar"><div><p className="lc-eyebrow">PAYER CRM</p><h1>{activePage}</h1></div><div className="lc-top-actions">{token ? <><Status value={llmStatus?.status || 'unknown'} /><button className="lc-button secondary" onClick={refresh} disabled={busy}>Refresh</button><button className="lc-button secondary" onClick={disconnect}>Disconnect</button></> : null}</div></header>
         <section className="lc-content">
-          {!token ? <article className="lc-panel lc-connect"><h2>Connect to your authorized workspace</h2><p>Use an OIDC access token from your organization. It stays in memory and clears when you disconnect or reload.</p><form onSubmit={connect}><label>Bearer access token<input type="password" autoComplete="off" value={tokenDraft} onChange={(event) => setTokenDraft(event.target.value)} /></label><button className="lc-button primary" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</button></form></article> : null}
+          {!token ? <article className="lc-panel lc-connect"><h2>Connect to your authorized workspace</h2>{oidcReady ? <><p>Sign in through your organization. Authorization Code with PKCE is used; access and refresh tokens remain in memory.</p><button className="lc-button primary" type="button" onClick={signIn} disabled={busy}>{busy ? 'Redirecting…' : 'Sign in with your organization'}</button></> : <><p>OIDC sign-in is not configured for this deployment. For a controlled local session, enter an already issued bearer access token. It stays in memory and clears on reload.</p><form onSubmit={connect}><label>Bearer access token<input type="password" autoComplete="off" value={tokenDraft} onChange={(event) => setTokenDraft(event.target.value)} /></label><button className="lc-button primary" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</button></form></>}</article> : null}
           {error ? <div className="lc-alert error" role="alert">{error}</div> : null}
           {notice ? <div className="lc-alert success" role="status">{notice}</div> : null}
 
@@ -287,7 +340,7 @@ export default function ClaimLifecycleCRM() {
               <button className="lc-button primary" disabled={busy}>Submit and validate</button>
             </form></article>
             <article className="lc-panel"><div className="lc-panel-head"><h2>Claims</h2><div className="lc-filters"><input placeholder="Search claim, provider or member" value={query} onChange={(e) => setQuery(e.target.value)} /><select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}><option value="ALL">All statuses</option>{claimStages.map((status) => <option key={status}>{status}</option>)}</select></div></div><DataTable headers={['Claim', 'Provider', 'Member', 'Service date', 'Billed', 'Lifecycle']} rows={filteredClaims.map((claim) => <tr key={claim.id} className={selectedId === claim.id ? 'selected' : ''} onClick={() => selectClaim(claim.id)}><td>{claim.claim_number}</td><td>{claim.provider_name}</td><td>{claim.member_id}</td><td>{claim.service_date}</td><td>${claim.total_billed}</td><td><Status value={claim.status} /></td></tr>)} /></article>
-            {selectedClaim ? <article className="lc-panel"><h2>Claim detail · {selectedClaim.claim.claim_number}</h2><Lifecycle title="Claim lifecycle" stages={claimStages} active={claimActiveStage(selectedClaim)} /><p>Provider {selectedClaim.claim.provider_name} · Member {selectedClaim.claim.member_id} · Billed ${selectedClaim.claim_intake_result?.total_billed}</p><p>CL-01 · <Status value={selectedClaim.agent_status?.['CL-01']} />　CL-02 · <Status value={selectedClaim.agent_status?.['CL-02']} />　CL-03 · <Status value={selectedClaim.agent_status?.['CL-03']} /></p>
+            {selectedClaim ? <article className="lc-panel"><h2>Claim detail · {selectedClaim.claim.claim_number}</h2><Lifecycle title="Claim lifecycle" stages={claimStages} active={claimActiveStage(selectedClaim)} /><p>Provider {selectedClaim.claim.provider_name} · Member {selectedClaim.claim.member_id} · Billed ${selectedClaim.claim_intake_result?.total_billed ?? selectedClaim.claim.lines.reduce((total, line) => total + Number(line.billed_amount), 0).toFixed(2)}</p><p>CL-01 · <Status value={selectedClaim.agent_status?.['CL-01']} />　CL-02 · <Status value={selectedClaim.agent_status?.['CL-02']} />　CL-03 · <Status value={selectedClaim.agent_status?.['CL-03']} /></p>
               {selectedClaim.claim_status === 'VALIDATED' ? <form className="lc-form-grid compact" onSubmit={runAdjudication}><h3>CL-02 adjudication</h3><label>Allowed amount<input required type="number" min="0" step="0.01" value={adjudication.allowed_amount} onChange={(e) => setAdjudication({ ...adjudication, allowed_amount: e.target.value })} /></label><label>Member responsibility<input required type="number" min="0" step="0.01" value={adjudication.member_responsibility} onChange={(e) => setAdjudication({ ...adjudication, member_responsibility: e.target.value })} /></label><label>Coverage<select value={String(adjudication.covered)} onChange={(e) => setAdjudication({ ...adjudication, covered: e.target.value === 'true' })}><option value="true">Covered</option><option value="false">Not covered</option></select></label>{!adjudication.covered ? <label>Denial code<input required value={adjudication.denial_code} onChange={(e) => setAdjudication({ ...adjudication, denial_code: e.target.value })} /></label> : null}<label>Reviewer note<input value={adjudication.reviewer_note} onChange={(e) => setAdjudication({ ...adjudication, reviewer_note: e.target.value })} /></label><button className="lc-button primary" disabled={busy}>Adjudicate and calculate</button></form> : null}
               {selectedClaim.adjudication_result ? <p>Allowed ${selectedClaim.adjudication_result.total_allowed} · Member ${selectedClaim.adjudication_result.member_responsibility} · Simulated payer amount ${selectedClaim.adjudication_result.payer_amount}</p> : null}
               {selectedClaim.claim_status === 'ADJUDICATED' ? <button className="lc-button primary" onClick={simulatePayment} disabled={busy}>Process simulated payment &amp; generate remittance</button> : null}

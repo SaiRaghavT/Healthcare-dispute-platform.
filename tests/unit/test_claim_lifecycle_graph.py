@@ -24,6 +24,7 @@ def test_claim_graph_routes_cl01_then_cl02_and_checkpoints_without_payment():
     assert result["agent_status"] == {"CL-01": "COMPLETED", "CL-02": "COMPLETED", "CL-03": "PENDING"}
     assert result["workflow_status"] == "PARTIAL"
     assert "payment_result" not in result
+    assert result["claim_intake_result"]["total_billed"] == Decimal("100.00")
 
 
 def test_claim_graph_stops_after_invalid_cl02_and_does_not_run_cl03():

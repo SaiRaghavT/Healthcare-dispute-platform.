@@ -14,6 +14,14 @@ npm run dev
 
 The payer portal uses `http://127.0.0.1:5180/` and fails rather than silently switching to a port used by another app. Run `npm run build` for a production build and `npm run lint` for lint checks.
 
+The CRM discovers the public OIDC issuer and SPA client ID from
+`/api/auth/config`. Set `OIDC_CLIENT_ID` in the backend environment, then
+register `http://127.0.0.1:5180` as an OIDC SPA redirect URI with Authorization
+Code + PKCE and refresh-token support (`offline_access`). Keep the API resource
+audience (`OIDC_AUDIENCE`) configured separately for backend token validation.
+Production deployments must set explicit `CORS_ALLOWED_ORIGINS`; only the local
+development CRM origin is enabled by default outside production.
+
 ## Demo behavior
 
 - **CRM** connects to authenticated claims and payer-dispute APIs, persisted
@@ -37,3 +45,17 @@ The payer portal uses `http://127.0.0.1:5180/` and fails rather than silently sw
 
 The CRM API adapter lives in `src/services/crmApi.js`. The legacy local demo
 portal code is retained for reference and is not the default application.
+
+## Browser end-to-end test
+
+Install Google Chrome or Microsoft Edge and run the API-connected browser test
+only against the configured development PostgreSQL database. It creates a
+random test tenant and removes only rows created for that tenant:
+
+```powershell
+$env:RUN_CRM_BROWSER_E2E = '1'
+npm run test:e2e
+```
+
+The test uses a local test-only OIDC issuer and test signing key; it never uses
+or prints production credentials.
