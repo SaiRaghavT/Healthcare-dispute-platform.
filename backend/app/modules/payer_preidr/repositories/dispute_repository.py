@@ -680,3 +680,92 @@ def list_crm_disputes(
         ]
     finally:
         connection.close()
+
+
+def get_dispute_embeddings(
+    organization_id: str,
+    dispute_ids: list[str],
+    embedding_model: str,
+) -> dict[str, dict[str, Any]]:
+    """Load persisted tenant-scoped dispute embeddings for a specific model."""
+    cleaned_ids = [str(item).strip() for item in dispute_ids if isinstance(item, str) and str(item).strip()]
+    if not cleaned_ids or not embedding_model.strip():
+        return {}
+    tenant_id = UUID(organization_id)
+    connection = get_db_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT dispute_id, embedding_provider, embedding_model, dimensions, content_hash, embedding
+                FROM dispute_embeddings
+                WHERE organization_id = %s
+                  AND embedding_model = %s
+                  AND dispute_id = ANY(%s)
+                """,
+                (tenant_id, embedding_model.strip(), cleaned_ids),
+            )
+            rows = cursor.fetchall()
+        return {
+            row[0]: {
+                "dispute_id": row[0],
+                "embedding_provider": row[1],
+                "embedding_model": row[2],
+                "dimensions": row[3],
+                "content_hash": row[4],
+                "embedding": [float(v) for v in (row[5] or [])],
+            }
+            for row in rows
+        }
+    finally:
+        connection.close()
+
+
+def upsert_dispute_embeddings(
+    organization_id: str,
+    records: list[dict[str, Any]],
+) -> None:
+    """Persist or refresh tenant-scoped dispute vector embeddings in PostgreSQL."""
+    if not records:
+        return
+    tenant_id = UUID(organization_id)
+    connection = get_db_connection()
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                for rec in records:
+                    vector = [float(v) for v in rec["embedding"]]
+                    cursor.execute(
+                        """
+                        INSERT INTO dispute_embeddings (
+                            dispute_id,
+                            organization_id,
+                            embedding_provider,
+                            embedding_model,
+                            dimensions,
+                            content_hash,
+                            embedding,
+                            updated_at
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                        ON CONFLICT (dispute_id) DO UPDATE SET
+                            embedding_provider = EXCLUDED.embedding_provider,
+                            embedding_model = EXCLUDED.embedding_model,
+                            dimensions = EXCLUDED.dimensions,
+                            content_hash = EXCLUDED.content_hash,
+                            embedding = EXCLUDED.embedding,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE dispute_embeddings.organization_id = EXCLUDED.organization_id
+                        """,
+                        (
+                            str(rec["dispute_id"]),
+                            tenant_id,
+                            str(rec["embedding_provider"]),
+                            str(rec["embedding_model"]),
+                            int(rec["dimensions"]),
+                            str(rec["content_hash"]),
+                            vector,
+                        ),
+                    )
+    finally:
+        connection.close()

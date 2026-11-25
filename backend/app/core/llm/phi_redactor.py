@@ -744,6 +744,26 @@ class PHIRedactionSession:
                 sanitized.append(entry)
         return sanitized
 
+    def detokenize_text(self, text: str | None) -> str:
+        """Restore ephemeral per-call tokens in server-side structured AI outputs."""
+        if not isinstance(text, str) or not text:
+            return ""
+        restored = text
+        for raw_val, token in sorted(
+            self._known_tokenized_values,
+            key=lambda item: len(item[1]),
+            reverse=True,
+        ):
+            if token in restored:
+                restored = restored.replace(token, raw_val)
+        return restored
+
+    def detokenize_list(self, items: Sequence[str] | None) -> list[str]:
+        """Restore ephemeral session tokens across a sequence of strings."""
+        if not isinstance(items, Sequence) or isinstance(items, (str, bytes)):
+            return []
+        return [self.detokenize_text(str(item)) for item in items]
+
     def serialize(self, data: Any) -> str:
         """Deterministically serialize already-redacted structured data as compact JSON."""
         return json.dumps(data, sort_keys=True, ensure_ascii=True, default=str)

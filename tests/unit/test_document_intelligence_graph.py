@@ -1,6 +1,12 @@
+import os
 import unittest
 from unittest.mock import patch
 
+from backend.app.core.llm import (
+    AIDocumentClassificationResult,
+    SharedLLMService,
+    set_shared_llm_service,
+)
 from backend.app.modules.payer_preidr.graph.document_intelligence_graph import (
     document_intelligence_graph,
     extract_document_node,
@@ -17,6 +23,18 @@ from backend.app.modules.payer_preidr.services.document_extraction_service impor
 
 
 class DocumentIntelligenceGraphTests(unittest.TestCase):
+
+    def setUp(self):
+        set_shared_llm_service(None)
+        self._env_patch = patch.dict(
+            os.environ,
+            {"LLM_ENABLED": "true", "LLM_PROVIDER": "mock"},
+        )
+        self._env_patch.start()
+
+    def tearDown(self):
+        set_shared_llm_service(None)
+        self._env_patch.stop()
 
     def test_processes_eob_document(self):
         content = b"""
@@ -53,19 +71,22 @@ class DocumentIntelligenceGraphTests(unittest.TestCase):
         )
 
     def test_routes_unknown_document_to_manual_review(self):
-        classification = ClassificationResult(
+        classification = AIDocumentClassificationResult(
             document_type="UNKNOWN",
             confidence=0.0,
-            matched_keywords=(),
-            status="NEEDS_REVIEW",
-            method="KEYWORD_FALLBACK",
-            review_required=True,
-            review_reasons=("No matching document keywords detected",),
+            rationale="No matching document indicators detected",
+            key_indicators=[],
+            source="LLM_MOCK",
+            llm_status="MOCK",
+            provider="mock",
+            model="mock-model",
+            ai_enrichment_available=True,
         )
         content = b"Claim Number: CLM-UNKNOWN-1\nBilled Amount: $250.00"
 
-        with patch(
-            "backend.app.modules.payer_preidr.graph.document_intelligence_graph.classify_document",
+        with patch.object(
+            SharedLLMService,
+            "classify_document_ai_sync",
             return_value=classification,
         ):
             result = document_intelligence_graph.invoke({
@@ -104,17 +125,21 @@ class DocumentIntelligenceGraphTests(unittest.TestCase):
         )
 
     def test_known_document_type_uses_its_own_required_fields(self):
-        classification = ClassificationResult(
+        classification = AIDocumentClassificationResult(
             document_type="CLINICAL_NOTES",
             confidence=0.9,
-            matched_keywords=("clinical notes",),
-            status="CLASSIFIED",
-            method="ML",
-            review_required=False,
+            rationale="Clinical progress notes",
+            key_indicators=["clinical notes"],
+            source="LLM_MOCK",
+            llm_status="MOCK",
+            provider="mock",
+            model="mock-model",
+            ai_enrichment_available=True,
         )
 
-        with patch(
-            "backend.app.modules.payer_preidr.graph.document_intelligence_graph.classify_document",
+        with patch.object(
+            SharedLLMService,
+            "classify_document_ai_sync",
             return_value=classification,
         ):
             result = document_intelligence_graph.invoke({
@@ -290,16 +315,16 @@ class DocumentIntelligenceGraphTests(unittest.TestCase):
         self.assertTrue(any("exceeds billed" in r for r in result["review_reasons"]))
 
     def test_preserves_classifier_review_requirement_above_graph_threshold(self):
-        classification = ClassificationResult(
+        classification = AIDocumentClassificationResult(
             document_type="EOB",
             confidence=0.52,
-            matched_keywords=("explanation of benefits",),
-            status="NEEDS_REVIEW",
-            method="ML",
-            review_required=True,
-            review_reasons=(
-                "Classification confidence (0.52) below threshold (0.55)",
-            ),
+            rationale="Borderline EOB indicators",
+            key_indicators=["explanation of benefits"],
+            source="LLM_MOCK",
+            llm_status="MOCK",
+            provider="mock",
+            model="mock-model",
+            ai_enrichment_available=True,
         )
         content = b"""
         Explanation of Benefits
@@ -310,8 +335,9 @@ class DocumentIntelligenceGraphTests(unittest.TestCase):
         Paid Amount: $800.00
         """
 
-        with patch(
-            "backend.app.modules.payer_preidr.graph.document_intelligence_graph.classify_document",
+        with patch.object(
+            SharedLLMService,
+            "classify_document_ai_sync",
             return_value=classification,
         ):
             result = document_intelligence_graph.invoke(
@@ -320,10 +346,7 @@ class DocumentIntelligenceGraphTests(unittest.TestCase):
 
         self.assertTrue(result["review_required"])
         self.assertEqual(result["status"], "NEEDS_MANUAL_REVIEW")
-        self.assertIn(
-            "Classification confidence (0.52) below threshold (0.55)",
-            result["review_reasons"],
-        )
+        self.assertTrue(any("0.52" in r for r in result["review_reasons"]))
 
     def test_graph_populates_enrichment_metadata(self):
         content = b"""
@@ -378,10 +401,6 @@ class DocumentIntelligenceGraphTests(unittest.TestCase):
             patch(
                 "backend.app.modules.payer_preidr.graph.document_intelligence_graph.extract_document_text",
                 return_value=extraction,
-            ),
-            patch(
-                "backend.app.modules.payer_preidr.graph.document_intelligence_graph.classify_document",
-                return_value=classification,
             ),
         ):
             result = document_intelligence_graph.invoke({

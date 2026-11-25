@@ -94,6 +94,10 @@ async function main() {
       OIDC_CLIENT_ID: 'payer-crm-browser-e2e',
       OIDC_JWKS_URL: `${identityIssuer}/jwks`,
       CORS_ALLOWED_ORIGINS: webBase,
+      LLM_ENABLED: process.env.LLM_ENABLED || 'true',
+      LLM_PROVIDER: process.env.LLM_PROVIDER || 'mock',
+      LLM_EMBEDDING_ENABLED: process.env.LLM_EMBEDDING_ENABLED || 'true',
+      LLM_EMBEDDING_PROVIDER: process.env.LLM_EMBEDDING_PROVIDER || 'mock',
     },
   })
   await waitFor(`${apiBase}/ready`, 'test API')
@@ -254,12 +258,15 @@ async function main() {
   await page.getByRole('button', { name: 'Open Negotiation Workspace', exact: true }).click()
   await page.getByRole('heading', { name: /Dispute Case/ }).waitFor()
   await page.getByText('Pre-IDR Agent Registry & Assessment Status (PY-01 → PY-16)', { exact: true }).waitFor()
+  await page.getByText('PY-02 · Document Intelligence (AI)', { exact: true }).first().waitFor()
   await page.getByText('PY-03 · Claim Reconciliation', { exact: true }).first().waitFor()
   await page.getByText('PY-05 · QPA Validation', { exact: true }).first().waitFor()
   await page.getByText('PY-07 · Eligibility & Pathway', { exact: true }).first().waitFor()
   await page.getByText('PY-08 · Deadlines & Compliance', { exact: true }).first().waitFor()
   await page.getByText('Unable to calculate compliance deadlines', { exact: false }).first().waitFor()
+  await page.getByText('PY-10 · Communication Quality (AI)', { exact: true }).first().waitFor()
   await page.getByText('PY-11 · Batching Intelligence', { exact: true }).first().waitFor()
+  await page.getByText('PY-14 · Similar Historical Disputes (AI Vectors)', { exact: true }).first().waitFor()
   await page.getByText('PY-15 · Negotiation Strategy', { exact: true }).first().waitFor()
   await page.getByText('PY-16 · IDR Readiness', { exact: true }).first().waitFor()
 

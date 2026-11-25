@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import pytest
 
+from backend.app.core.llm import set_shared_embedding_service, set_shared_llm_service
 from backend.app.modules.payer_crm.services.handoff_service import build_handoff_payload
 from backend.app.modules.payer_preidr.agent_registry import (
     PAYER_PREIDR_AGENT_IDS,
@@ -19,6 +20,19 @@ from backend.app.modules.payer_preidr.agent_registry import (
 )
 from backend.app.modules.payer_preidr.graph import preidr_workflow_graph as workflow
 from backend.app.modules.payer_preidr.services import upstream_adapter_service
+
+
+@pytest.fixture(autouse=True)
+def _mock_ai_for_legacy_phase2(monkeypatch):
+    monkeypatch.setenv("LLM_ENABLED", "true")
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("LLM_EMBEDDING_ENABLED", "true")
+    monkeypatch.setenv("LLM_EMBEDDING_PROVIDER", "mock")
+    set_shared_llm_service(None)
+    set_shared_embedding_service(None)
+    yield
+    set_shared_llm_service(None)
+    set_shared_embedding_service(None)
 
 
 TENANT_A = "00000000-0000-0000-0000-0000000000a1"

@@ -4,9 +4,23 @@ from pathlib import Path
 
 import pytest
 
+from backend.app.core.llm import set_shared_embedding_service, set_shared_llm_service
 from backend.app.modules.payer_preidr.agents.dispute_intake_agent import (
     DisputeIntakeAgent,
 )
+
+
+@pytest.fixture(autouse=True)
+def _mock_ai_for_pipeline(monkeypatch):
+    monkeypatch.setenv("LLM_ENABLED", "true")
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("LLM_EMBEDDING_ENABLED", "true")
+    monkeypatch.setenv("LLM_EMBEDDING_PROVIDER", "mock")
+    set_shared_llm_service(None)
+    set_shared_embedding_service(None)
+    yield
+    set_shared_llm_service(None)
+    set_shared_embedding_service(None)
 from backend.app.modules.payer_preidr.agents.document_intelligence_agent import (
     document_intelligence_agent,
 )

@@ -1,7 +1,10 @@
 import io
+import os
 import unittest
+from unittest.mock import patch
 from fastapi.testclient import TestClient
 
+from backend.app.core.llm import set_shared_llm_service
 from backend.app.main import app
 from backend.app.modules.payer_preidr.agents.claim_reconciliation_agent import (
     claim_reconciliation_agent,
@@ -11,7 +14,17 @@ from backend.app.modules.payer_preidr.agents.claim_reconciliation_agent import (
 class DocumentIntelligenceAPITests(unittest.TestCase):
 
     def setUp(self):
+        set_shared_llm_service(None)
+        self._env_patch = patch.dict(
+            os.environ,
+            {"LLM_ENABLED": "true", "LLM_PROVIDER": "mock"},
+        )
+        self._env_patch.start()
         self.client = TestClient(app)
+
+    def tearDown(self):
+        set_shared_llm_service(None)
+        self._env_patch.stop()
 
     def test_analyze_eob_document_success(self):
         eob_content = (

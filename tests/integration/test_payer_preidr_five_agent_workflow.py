@@ -4,6 +4,9 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+import pytest
+
+from backend.app.core.llm import set_shared_embedding_service, set_shared_llm_service
 from backend.app.modules.payer_preidr.graph import preidr_workflow_graph
 from backend.app.modules.payer_preidr.repositories import workflow_repository
 from backend.app.modules.payer_preidr.schemas.agent_results import (
@@ -13,6 +16,19 @@ from backend.app.modules.payer_preidr.schemas.agent_results import (
 
 TENANT_ID = "00000000-0000-0000-0000-000000000001"
 EOB_PATH = Path("tests/fixtures/integration_eob.txt")
+
+
+@pytest.fixture(autouse=True)
+def _mock_ai_for_five_agent(monkeypatch):
+    monkeypatch.setenv("LLM_ENABLED", "true")
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("LLM_EMBEDDING_ENABLED", "true")
+    monkeypatch.setenv("LLM_EMBEDDING_PROVIDER", "mock")
+    set_shared_llm_service(None)
+    set_shared_embedding_service(None)
+    yield
+    set_shared_llm_service(None)
+    set_shared_embedding_service(None)
 
 
 def _workflow_state(payload, *, workflow_id=None):

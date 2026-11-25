@@ -89,6 +89,10 @@ class DocumentIntelligenceAgent:
             "extraction_status": result.get("extraction_status", "EXTRACTED"),
             "source_references": result.get("source_references", []),
             "ocr_result": result.get("ocr_result"),
+            "ai_classification": result.get("ai_classification"),
+            "ai_extraction": result.get("ai_extraction"),
+            "ai_execution": result.get("ai_execution"),
+            "ai_enrichment": result.get("ai_enrichment"),
         }
 
 

@@ -1,5 +1,8 @@
+import os
 import unittest
+from unittest.mock import patch
 
+from backend.app.core.llm import set_shared_llm_service
 from backend.app.modules.payer_preidr.agents.document_intelligence_agent import (
     DocumentIntelligenceAgent,
 )
@@ -12,7 +15,17 @@ from backend.app.modules.payer_preidr.services.document_extraction_service impor
 class DocumentIntelligenceAgentTests(unittest.TestCase):
 
     def setUp(self):
+        set_shared_llm_service(None)
+        self._env_patch = patch.dict(
+            os.environ,
+            {"LLM_ENABLED": "true", "LLM_PROVIDER": "mock"},
+        )
+        self._env_patch.start()
         self.agent = DocumentIntelligenceAgent()
+
+    def tearDown(self):
+        set_shared_llm_service(None)
+        self._env_patch.stop()
 
     def test_processes_eob_document(self):
         content = b"""

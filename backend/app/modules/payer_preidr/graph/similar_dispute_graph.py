@@ -15,6 +15,8 @@ class SimilarDisputeState(TypedDict, total=False):
     evidence_readiness_result: dict[str, Any]
     communication_quality_result: dict[str, Any]
     historical_disputes: list[dict[str, Any]]
+    historical_embeddings: dict[str, dict[str, Any]]
+    organization_id: str | None
     result_limit: int
     similar_dispute_result: dict[str, Any]
 

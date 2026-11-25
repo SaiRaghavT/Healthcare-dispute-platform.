@@ -629,6 +629,20 @@ async def _enrich_py02_document(
     state: PreIDRWorkflowState,
     primary_document: dict[str, Any],
 ) -> list[dict[str, Any]] | None:
+    existing_exec = primary_document.get("ai_execution")
+    if isinstance(existing_exec, Mapping):
+        if existing_exec.get("executed") is True:
+            return None
+        provider_code = (
+            (primary_document.get("ai_enrichment") or {}).get("provider_error_code")
+            or existing_exec.get("error_code")
+            or "LLM_ERROR"
+        )
+        primary_document["review_required"] = True
+        return [
+            *state.get("errors", []),
+            _llm_error_entry("PY-02", str(provider_code)),
+        ]
     llm_service, config_error = _resolve_llm_service()
     material = _py02_llm_material(primary_document)
     if config_error is not None:
@@ -1592,7 +1606,23 @@ def run_py10(state: PreIDRWorkflowState) -> dict[str, Any]:
                 "missing_information": (list, tuple),
             },
         )
-        if state.get("communication_draft"):
+        existing_py10_exec = result.get("ai_execution")
+        if isinstance(existing_py10_exec, Mapping):
+            if (
+                existing_py10_exec.get("executed") is False
+                and existing_py10_exec.get("status") != "SKIPPED_NO_DRAFT"
+            ):
+                provider_code = (
+                    (result.get("ai_enrichment") or {}).get("provider_error_code")
+                    or existing_py10_exec.get("error_code")
+                    or "LLM_ERROR"
+                )
+                result["human_review_required"] = True
+                llm_errors = [
+                    *state.get("errors", []),
+                    _llm_error_entry("PY-10", str(provider_code)),
+                ]
+        elif state.get("communication_draft"):
             llm_service, config_error = _resolve_llm_service()
             if config_error is not None:
                 llm_errors = _record_llm_unavailable(
@@ -1690,7 +1720,19 @@ def run_py14(state: PreIDRWorkflowState) -> dict[str, Any]:
                 "matching_attributes": (list, tuple),
             },
         )
-        if result.get("similar_disputes"):
+        existing_py14_exec = result.get("ai_execution")
+        if isinstance(existing_py14_exec, Mapping):
+            if existing_py14_exec.get("executed") is False:
+                provider_code = (
+                    (result.get("ai_enrichment") or {}).get("provider_error_code")
+                    or existing_py14_exec.get("error_code")
+                    or "LLM_ERROR"
+                )
+                llm_errors = [
+                    *state.get("errors", []),
+                    _llm_error_entry("PY-14", str(provider_code)),
+                ]
+        elif result.get("similar_disputes"):
             llm_service, config_error = _resolve_llm_service()
             if config_error is not None:
                 llm_errors = _record_llm_unavailable(

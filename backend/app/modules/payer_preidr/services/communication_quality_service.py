@@ -6,6 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from backend.app.core.llm import LLMConfigurationError, get_shared_llm_service
 from backend.app.modules.payer_preidr.schemas.agent_results import (
     CommunicationQualityInput,
     CommunicationQualityResult,
@@ -1871,13 +1872,175 @@ def evaluate_communication_quality(
         tone_assessment = "REVIEW_TERMS_FOUND"
     elif tone_findings:
         tone_assessment = "PROFESSIONALISM_REVIEW_REQUIRED"
+
+    quality_score: float | None = None
+    evaluation_dimensions: list[dict[str, Any]] = []
+    identified_issues: list[dict[str, Any]] = []
+    explanation: str | None = None
+    ai_evaluation_dict: dict[str, Any] | None = None
+    suggested_draft_improvement: dict[str, Any] | None = None
+    ai_execution: dict[str, Any] | None = None
+    ai_enrichment: dict[str, Any] | None = None
+    suggested_improvements_clean = [
+        item
+        for item in dict.fromkeys(suggested_improvements)
+        if "no external language model was used" not in item.lower()
+    ]
+
+    if not has_communication:
+        ai_execution = {
+            "mandatory": True,
+            "mandatory_when_draft_present": True,
+            "executed": False,
+            "status": "SKIPPED_NO_DRAFT",
+            "message": "No communication draft or generated draft was supplied for AI evaluation.",
+        }
+    else:
+        target_draft = effective_draft or generated_draft or ""
+        try:
+            llm_service = get_shared_llm_service()
+        except LLMConfigurationError:
+            llm_service = None
+
+        if llm_service is None or not llm_service.is_enabled:
+            err_code = "LLM_CONFIGURATION_ERROR" if llm_service is None else "LLM_DISABLED"
+            ai_execution = {
+                "mandatory": True,
+                "executed": False,
+                "status": "CREDENTIALS_MISSING",
+                "provider": getattr(getattr(llm_service, "config", None), "provider", None),
+                "model": getattr(getattr(llm_service, "config", None), "model", None),
+                "latency_ms": None,
+                "error_code": err_code,
+                "message": "AI communication quality credentials are missing or AI mode is disabled.",
+                "redaction_applied": False,
+            }
+            ai_enrichment = {
+                "available": False,
+                "status": "UNAVAILABLE",
+                "source": "DETERMINISTIC_FALLBACK",
+                "error_code": "LLM_ERROR",
+                "provider_error_code": err_code,
+                "message": "AI evaluation unavailable; human review required before sending.",
+                "material_review_required": True,
+                "redaction_applied": False,
+            }
+            explanation = "AI communication quality evaluation could not execute; mandatory human review is required."
+            suggested_improvements_clean.append(
+                "Configure AI provider credentials or complete manual human review before sending."
+            )
+        else:
+            ai_res = llm_service.evaluate_communication_quality_ai_sync(
+                draft_text=target_draft,
+                dispute_data=request.dispute,
+                upstream_findings=upstream_findings,
+                deterministic_findings={
+                    "tone_findings": tone_findings,
+                    "contradictions": contradictions,
+                    "unsupported_statements": unsupported_statements,
+                },
+            )
+            if ai_res.llm_status in ("SUCCEEDED", "MOCK") and ai_res.ai_enrichment_available:
+                ai_evaluation_dict = ai_res.model_dump(mode="python")
+                quality_score = float(ai_res.quality_score)
+                evaluation_dimensions = [d.model_dump(mode="json") for d in ai_res.dimensions]
+                identified_issues = [i.model_dump(mode="json") for i in ai_res.identified_issues]
+                explanation = ai_res.explanation
+                if not matched_tone_terms and not tone_findings:
+                    tone_assessment = ai_res.tone_assessment
+                dim_map = {d.dimension: d.score for d in ai_res.dimensions}
+                if clarity_score is None and "clarity_readability" in dim_map:
+                    clarity_score = dim_map["clarity_readability"]
+                if completeness_score is None and "completeness" in dim_map:
+                    completeness_score = dim_map["completeness"]
+                for ai_item in ai_res.ambiguous_or_contradictory_statements:
+                    ambiguous_statements.append(
+                        {
+                            "kind": ai_item.category,
+                            "severity": ai_item.severity,
+                            "phrase": ai_item.quote,
+                            "explanation": ai_item.explanation,
+                            "source": "AI_LLM",
+                        }
+                    )
+                suggested_improvements_clean = list(
+                    dict.fromkeys([*suggested_improvements_clean, *ai_res.suggested_improvements])
+                )
+                if ai_res.refined_draft:
+                    suggested_draft_improvement = {
+                        "refined_draft": ai_res.refined_draft,
+                        "tone_improvements": list(ai_res.suggested_improvements),
+                        "grammar_corrections": [],
+                        "evidence_citations": [],
+                        "source": ai_res.source,
+                        "llm_status": ai_res.llm_status,
+                        "provider": ai_res.provider,
+                        "model": ai_res.model,
+                        "latency_ms": ai_res.latency_ms,
+                        "ai_enrichment_available": True,
+                        "redaction_applied": ai_res.redaction_applied,
+                    }
+                ai_execution = {
+                    "mandatory": True,
+                    "executed": True,
+                    "status": ai_res.llm_status,
+                    "provider": ai_res.provider,
+                    "model": ai_res.model,
+                    "latency_ms": ai_res.latency_ms,
+                    "redaction_applied": ai_res.redaction_applied,
+                }
+                ai_enrichment = {
+                    "available": True,
+                    "status": ai_res.llm_status,
+                    "source": ai_res.source,
+                    "provider": ai_res.provider,
+                    "model": ai_res.model,
+                    "latency_ms": ai_res.latency_ms,
+                    "redaction_applied": ai_res.redaction_applied,
+                }
+            else:
+                fail_status = (
+                    "INVALID_RESPONSE"
+                    if ai_res.error_code in ("LLM_SCHEMA_ERROR", "LLM_REFUSAL")
+                    else "FAILED"
+                )
+                ai_execution = {
+                    "mandatory": True,
+                    "executed": False,
+                    "status": fail_status,
+                    "provider": ai_res.provider,
+                    "model": ai_res.model,
+                    "latency_ms": ai_res.latency_ms,
+                    "error_code": ai_res.error_code or "LLM_ERROR",
+                    "message": ai_res.error_message or "AI communication evaluation failed.",
+                    "redaction_applied": ai_res.redaction_applied,
+                }
+                ai_enrichment = {
+                    "available": False,
+                    "status": "UNAVAILABLE",
+                    "source": "DETERMINISTIC_FALLBACK",
+                    "error_code": "LLM_ERROR",
+                    "provider_error_code": ai_res.error_code or "LLM_ERROR",
+                    "message": ai_res.error_message or "AI communication evaluation failed.",
+                    "material_review_required": True,
+                    "redaction_applied": ai_res.redaction_applied,
+                }
+                explanation = f"AI communication evaluation failed ({fail_status}); mandatory human review is required."
+                suggested_improvements_clean.append(
+                    "AI communication quality evaluation failed; review draft manually before approval."
+                )
+
     return CommunicationQualityResult(
         communication_status=(
             "REVIEW_REQUIRED" if has_communication else "NO_DRAFT"
         ),
         clarity_score=clarity_score,
         completeness_score=completeness_score,
+        quality_score=quality_score,
         tone_assessment=tone_assessment,
+        evaluation_dimensions=evaluation_dimensions,
+        identified_issues=identified_issues,
+        explanation=explanation,
         missing_information=missing_information,
         contradictions=contradictions,
         unsupported_statements=unsupported_statements,
@@ -1887,11 +2050,15 @@ def evaluate_communication_quality(
         grammar_findings=grammar_findings,
         upstream_findings=upstream_findings,
         source_references=source_references,
-        suggested_improvements=list(dict.fromkeys(suggested_improvements)),
+        suggested_improvements=suggested_improvements_clean,
         suggested_corrections=suggested_corrections,
         template_used=request.communication_template if generated_draft else None,
         generated_draft=generated_draft,
         original_draft=draft,
         human_review_required=has_communication,
         evaluated_checks=evaluated_checks,
+        ai_evaluation=ai_evaluation_dict,
+        suggested_draft_improvement=suggested_draft_improvement,
+        ai_execution=ai_execution,
+        ai_enrichment=ai_enrichment,
     )

@@ -206,6 +206,8 @@ class EvidenceReadinessResult(BaseModel):
     findings: list[dict[str, Any]] = Field(default_factory=list)
     recommended_actions: list[str] = Field(default_factory=list)
     source_references: list[dict[str, Any]] = Field(default_factory=list)
+    narrative_interpretation: dict[str, Any] | None = None
+    ai_enrichment: dict[str, Any] | None = None
 
 
 class CommunicationQualityInput(AgentInput):
@@ -237,7 +239,11 @@ class CommunicationQualityResult(BaseModel):
     communication_status: Literal["NO_DRAFT", "REVIEW_REQUIRED"]
     clarity_score: float | None = None
     completeness_score: float | None = None
+    quality_score: float | None = None
     tone_assessment: str
+    evaluation_dimensions: list[dict[str, Any]] = Field(default_factory=list)
+    identified_issues: list[dict[str, Any]] = Field(default_factory=list)
+    explanation: str | None = None
     missing_information: list[str] = Field(default_factory=list)
     contradictions: list[dict[str, Any]] = Field(default_factory=list)
     unsupported_statements: list[dict[str, Any]] = Field(default_factory=list)
@@ -254,6 +260,10 @@ class CommunicationQualityResult(BaseModel):
     original_draft: str | None = None
     human_review_required: bool = True
     evaluated_checks: list[dict[str, Any]] = Field(default_factory=list)
+    ai_evaluation: dict[str, Any] | None = None
+    suggested_draft_improvement: dict[str, Any] | None = None
+    ai_execution: dict[str, Any] | None = None
+    ai_enrichment: dict[str, Any] | None = None
 
 
 class SimilarDisputeInput(AgentInput):
@@ -266,6 +276,8 @@ class SimilarDisputeInput(AgentInput):
     historical_disputes: list[Any] = Field(default_factory=list)
     result_limit: int = Field(default=10, ge=1, le=100)
     similarity_config: dict[str, Any] | None = None
+    historical_embeddings: dict[str, dict[str, Any]] | None = None
+    organization_id: str | None = None
 
 
 class SimilarDisputeResult(BaseModel):
@@ -283,3 +295,8 @@ class SimilarDisputeResult(BaseModel):
     historical_resolution_summary: str | None = None
     confidence: float | None = None
     recommended_actions: list[str] = Field(default_factory=list)
+    review_required: bool = False
+    vector_search_metadata: dict[str, Any] | None = None
+    similarity_explanation: dict[str, Any] | None = None
+    ai_execution: dict[str, Any] | None = None
+    ai_enrichment: dict[str, Any] | None = None

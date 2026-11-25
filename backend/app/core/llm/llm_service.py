@@ -7,14 +7,20 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
-from .llm_config import LLMConfig, get_llm_config
+from .llm_config import EmbeddingConfig, LLMConfig, get_embedding_config, get_llm_config
 from .llm_prompts import (
+    PY02_DOCUMENT_CLASSIFICATION_SYSTEM_PROMPT,
+    PY02_DOCUMENT_CLASSIFICATION_USER_PROMPT,
+    PY02_DOCUMENT_EXTRACTION_SYSTEM_PROMPT,
+    PY02_DOCUMENT_EXTRACTION_USER_PROMPT,
     PY02_DOCUMENT_NARRATIVE_SYSTEM_PROMPT,
     PY02_DOCUMENT_NARRATIVE_USER_PROMPT,
     PY03_RECONCILIATION_EXPLANATION_SYSTEM_PROMPT,
     PY03_RECONCILIATION_EXPLANATION_USER_PROMPT,
     PY09_EVIDENCE_INTERPRETATION_SYSTEM_PROMPT,
     PY09_EVIDENCE_INTERPRETATION_USER_PROMPT,
+    PY10_COMMUNICATION_EVALUATION_SYSTEM_PROMPT,
+    PY10_COMMUNICATION_EVALUATION_USER_PROMPT,
     PY10_COMMUNICATION_IMPROVEMENT_SYSTEM_PROMPT,
     PY10_COMMUNICATION_IMPROVEMENT_USER_PROMPT,
     PY14_SIMILARITY_EXPLANATION_SYSTEM_PROMPT,
@@ -22,13 +28,19 @@ from .llm_prompts import (
     sanitize_prompt_input,
 )
 from .llm_provider import (
+    BaseEmbeddingProvider,
     BaseLLMProvider,
     LLMProviderError,
+    create_embedding_provider,
     create_llm_provider,
 )
 from .llm_schemas import (
+    AICommunicationEvaluationResult,
+    AIDocumentClassificationResult,
+    AIDocumentExtractionResult,
     CommunicationImprovement,
     DocumentNarrativeAnalysis,
+    EmbeddingBatchResult,
     EvidenceNarrativeInterpretation,
     LLMStatusType,
     ReconciliationExplanation,
@@ -75,8 +87,275 @@ class SharedLLMService:
 
     def _stamp_redaction(self, result: T, redaction_applied: bool) -> T:
         if hasattr(result, "model_copy"):
-            return result.model_copy(update={"redaction_applied": redaction_applied})
+            updates: dict[str, Any] = {"redaction_applied": redaction_applied}
+            if getattr(result, "provider", None) is None:
+                updates["provider"] = self.config.provider
+            if getattr(result, "model", None) is None:
+                updates["model"] = self.config.model
+            return result.model_copy(update=updates)
         return result
+
+    # --- PY-02: AI Document Classification & Extraction ---
+
+    def _build_py02_classification_prompt(
+        self,
+        filename: str,
+        document_text: str,
+        context_dispute: dict[str, Any] | None = None,
+    ) -> tuple[str, PHIRedactionSession]:
+        redactor = PHIRedactionSession()
+        if context_dispute:
+            redactor.register_context_identifiers(context_dispute)
+        safe_filename = redactor.sanitize_filename(filename)
+        safe_text = sanitize_prompt_input(redactor.redact_free_text(document_text), max_chars=3500)
+        prompt = PY02_DOCUMENT_CLASSIFICATION_USER_PROMPT.format(
+            filename=safe_filename,
+            document_text=safe_text,
+        )
+        return prompt, redactor
+
+    def _build_py02_extraction_prompt(
+        self,
+        filename: str,
+        document_type: str,
+        document_text: str,
+        context_dispute: dict[str, Any] | None = None,
+    ) -> tuple[str, PHIRedactionSession]:
+        redactor = PHIRedactionSession()
+        if context_dispute:
+            redactor.register_context_identifiers(context_dispute)
+        safe_filename = redactor.sanitize_filename(filename)
+        safe_text = sanitize_prompt_input(redactor.redact_free_text(document_text), max_chars=4000)
+        prompt = PY02_DOCUMENT_EXTRACTION_USER_PROMPT.format(
+            filename=safe_filename,
+            document_type=str(document_type or "UNKNOWN")[:32],
+            document_text=safe_text,
+        )
+        return prompt, redactor
+
+    def _detokenize_extraction(
+        self,
+        parsed: AIDocumentExtractionResult,
+        redactor: PHIRedactionSession,
+    ) -> AIDocumentExtractionResult:
+        restored_items = []
+        for item in parsed.extracted_fields:
+            restored_items.append(
+                item.model_copy(
+                    update={
+                        "value": redactor.detokenize_text(item.value) if item.value is not None else None,
+                        "values": redactor.detokenize_list(item.values),
+                        "source_quote": redactor.detokenize_text(item.source_quote),
+                    }
+                )
+            )
+        return parsed.model_copy(
+            update={
+                "extracted_fields": restored_items,
+                "uncertainties": redactor.detokenize_list(parsed.uncertainties),
+            }
+        )
+
+    def _fallback_classification(
+        self,
+        *,
+        llm_status: LLMStatusType,
+        error_code: str | None = None,
+        error_message: str | None = None,
+        redaction_applied: bool = False,
+    ) -> AIDocumentClassificationResult:
+        return AIDocumentClassificationResult(
+            document_type="UNKNOWN",
+            confidence=0.0,
+            rationale="AI document classification unavailable.",
+            key_indicators=[],
+            source="DETERMINISTIC_FALLBACK",
+            llm_status=llm_status,
+            provider=self.config.provider,
+            model=self.config.model,
+            ai_enrichment_available=False,
+            error_code=error_code,
+            error_message=error_message,
+            redaction_applied=redaction_applied,
+        )
+
+    def _fallback_extraction(
+        self,
+        *,
+        llm_status: LLMStatusType,
+        error_code: str | None = None,
+        error_message: str | None = None,
+        redaction_applied: bool = False,
+    ) -> AIDocumentExtractionResult:
+        return AIDocumentExtractionResult(
+            extracted_fields=[],
+            uncertainties=["AI document field extraction did not execute."],
+            overall_confidence=0.0,
+            source="DETERMINISTIC_FALLBACK",
+            llm_status=llm_status,
+            provider=self.config.provider,
+            model=self.config.model,
+            ai_enrichment_available=False,
+            error_code=error_code,
+            error_message=error_message,
+            redaction_applied=redaction_applied,
+        )
+
+    async def classify_document_ai(
+        self,
+        filename: str,
+        document_text: str,
+        *,
+        context_dispute: dict[str, Any] | None = None,
+    ) -> AIDocumentClassificationResult:
+        if not self.is_enabled:
+            return self._fallback_classification(
+                llm_status="DISABLED",
+                error_code="LLM_DISABLED",
+                error_message="AI provider is disabled (LLM_ENABLED=false).",
+            )
+        try:
+            prompt, _ = self._build_py02_classification_prompt(
+                filename, document_text, context_dispute=context_dispute
+            )
+            result = await self.provider.generate_structured(
+                prompt=prompt,
+                system_prompt=PY02_DOCUMENT_CLASSIFICATION_SYSTEM_PROMPT,
+                response_model=AIDocumentClassificationResult,
+            )
+            parsed = (
+                result
+                if isinstance(result, AIDocumentClassificationResult)
+                else AIDocumentClassificationResult.model_validate(result)
+            )
+            return self._stamp_redaction(parsed, redaction_applied=True)
+        except Exception as exc:
+            error_code, error_message = self._error_details(exc)
+            logger.warning("AI document classification failed code=%s error_type=%s", error_code, type(exc).__name__)
+            return self._fallback_classification(
+                llm_status="UNAVAILABLE",
+                error_code=error_code,
+                error_message=error_message,
+                redaction_applied=True,
+            )
+
+    def classify_document_ai_sync(
+        self,
+        filename: str,
+        document_text: str,
+        *,
+        context_dispute: dict[str, Any] | None = None,
+    ) -> AIDocumentClassificationResult:
+        if not self.is_enabled:
+            return self._fallback_classification(
+                llm_status="DISABLED",
+                error_code="LLM_DISABLED",
+                error_message="AI provider is disabled (LLM_ENABLED=false).",
+            )
+        try:
+            prompt, _ = self._build_py02_classification_prompt(
+                filename, document_text, context_dispute=context_dispute
+            )
+            result = self.provider.generate_structured_sync(
+                prompt=prompt,
+                system_prompt=PY02_DOCUMENT_CLASSIFICATION_SYSTEM_PROMPT,
+                response_model=AIDocumentClassificationResult,
+            )
+            parsed = (
+                result
+                if isinstance(result, AIDocumentClassificationResult)
+                else AIDocumentClassificationResult.model_validate(result)
+            )
+            return self._stamp_redaction(parsed, redaction_applied=True)
+        except Exception as exc:
+            error_code, error_message = self._error_details(exc)
+            logger.warning("AI document classification failed code=%s error_type=%s", error_code, type(exc).__name__)
+            return self._fallback_classification(
+                llm_status="UNAVAILABLE",
+                error_code=error_code,
+                error_message=error_message,
+                redaction_applied=True,
+            )
+
+    async def extract_document_fields_ai(
+        self,
+        filename: str,
+        document_type: str,
+        document_text: str,
+        *,
+        context_dispute: dict[str, Any] | None = None,
+    ) -> AIDocumentExtractionResult:
+        if not self.is_enabled:
+            return self._fallback_extraction(
+                llm_status="DISABLED",
+                error_code="LLM_DISABLED",
+                error_message="AI provider is disabled (LLM_ENABLED=false).",
+            )
+        try:
+            prompt, redactor = self._build_py02_extraction_prompt(
+                filename, document_type, document_text, context_dispute=context_dispute
+            )
+            result = await self.provider.generate_structured(
+                prompt=prompt,
+                system_prompt=PY02_DOCUMENT_EXTRACTION_SYSTEM_PROMPT,
+                response_model=AIDocumentExtractionResult,
+            )
+            parsed = (
+                result
+                if isinstance(result, AIDocumentExtractionResult)
+                else AIDocumentExtractionResult.model_validate(result)
+            )
+            parsed = self._detokenize_extraction(parsed, redactor)
+            return self._stamp_redaction(parsed, redaction_applied=True)
+        except Exception as exc:
+            error_code, error_message = self._error_details(exc)
+            logger.warning("AI document field extraction failed code=%s error_type=%s", error_code, type(exc).__name__)
+            return self._fallback_extraction(
+                llm_status="UNAVAILABLE",
+                error_code=error_code,
+                error_message=error_message,
+                redaction_applied=True,
+            )
+
+    def extract_document_fields_ai_sync(
+        self,
+        filename: str,
+        document_type: str,
+        document_text: str,
+        *,
+        context_dispute: dict[str, Any] | None = None,
+    ) -> AIDocumentExtractionResult:
+        if not self.is_enabled:
+            return self._fallback_extraction(
+                llm_status="DISABLED",
+                error_code="LLM_DISABLED",
+                error_message="AI provider is disabled (LLM_ENABLED=false).",
+            )
+        try:
+            prompt, redactor = self._build_py02_extraction_prompt(
+                filename, document_type, document_text, context_dispute=context_dispute
+            )
+            result = self.provider.generate_structured_sync(
+                prompt=prompt,
+                system_prompt=PY02_DOCUMENT_EXTRACTION_SYSTEM_PROMPT,
+                response_model=AIDocumentExtractionResult,
+            )
+            parsed = (
+                result
+                if isinstance(result, AIDocumentExtractionResult)
+                else AIDocumentExtractionResult.model_validate(result)
+            )
+            parsed = self._detokenize_extraction(parsed, redactor)
+            return self._stamp_redaction(parsed, redaction_applied=True)
+        except Exception as exc:
+            error_code, error_message = self._error_details(exc)
+            logger.warning("AI document field extraction failed code=%s error_type=%s", error_code, type(exc).__name__)
+            return self._fallback_extraction(
+                llm_status="UNAVAILABLE",
+                error_code=error_code,
+                error_message=error_message,
+                redaction_applied=True,
+            )
 
     # --- PY-02: Document Narrative Analysis ---
 
@@ -518,6 +797,133 @@ class SharedLLMService:
             redaction_applied=redaction_applied,
         )
 
+    # --- PY-10: Comprehensive AI Communication Evaluation ---
+
+    def _build_py10_evaluation_prompt(
+        self,
+        draft_text: str,
+        dispute_data: dict[str, Any],
+        upstream_findings: list[Any],
+        deterministic_findings: dict[str, Any],
+    ) -> tuple[str, PHIRedactionSession]:
+        redactor = PHIRedactionSession()
+        if dispute_data:
+            redactor.register_context_identifiers(dispute_data)
+        safe_dispute = redactor.redact_dispute(dispute_data)
+        safe_findings = redactor.redact_findings(upstream_findings)
+        safe_det = redactor.redact_findings(deterministic_findings.get("tone_findings", []))
+        safe_draft = sanitize_prompt_input(redactor.redact_free_text(draft_text), max_chars=3500)
+        prompt = PY10_COMMUNICATION_EVALUATION_USER_PROMPT.format(
+            draft_text=safe_draft,
+            dispute_data=sanitize_prompt_input(redactor.serialize(safe_dispute), max_chars=2000),
+            upstream_findings=sanitize_prompt_input(redactor.serialize(safe_findings), max_chars=1500),
+            deterministic_findings=sanitize_prompt_input(redactor.serialize(safe_det), max_chars=1500),
+        )
+        return prompt, redactor
+
+    def _fallback_communication_evaluation(
+        self,
+        *,
+        llm_status: LLMStatusType,
+        error_code: str | None = None,
+        error_message: str | None = None,
+        redaction_applied: bool = False,
+    ) -> AICommunicationEvaluationResult:
+        return AICommunicationEvaluationResult(
+            quality_score=0.0,
+            dimensions=[],
+            tone_assessment="AI_EVALUATION_UNAVAILABLE",
+            identified_issues=[],
+            ambiguous_or_contradictory_statements=[],
+            suggested_improvements=[],
+            explanation="AI communication quality evaluation could not be completed.",
+            refined_draft=None,
+            source="DETERMINISTIC_FALLBACK",
+            llm_status=llm_status,
+            provider=self.config.provider,
+            model=self.config.model,
+            ai_enrichment_available=False,
+            error_code=error_code,
+            error_message=error_message,
+            redaction_applied=redaction_applied,
+        )
+
+    async def evaluate_communication_quality_ai(
+        self,
+        draft_text: str,
+        dispute_data: dict[str, Any],
+        upstream_findings: list[Any],
+        deterministic_findings: dict[str, Any],
+    ) -> AICommunicationEvaluationResult:
+        if not self.is_enabled or not draft_text:
+            return self._fallback_communication_evaluation(
+                llm_status="DISABLED",
+                error_code="LLM_DISABLED",
+                error_message="AI provider is disabled (LLM_ENABLED=false).",
+            )
+        try:
+            prompt, _ = self._build_py10_evaluation_prompt(
+                draft_text, dispute_data, upstream_findings, deterministic_findings
+            )
+            result = await self.provider.generate_structured(
+                prompt=prompt,
+                system_prompt=PY10_COMMUNICATION_EVALUATION_SYSTEM_PROMPT,
+                response_model=AICommunicationEvaluationResult,
+            )
+            parsed = (
+                result
+                if isinstance(result, AICommunicationEvaluationResult)
+                else AICommunicationEvaluationResult.model_validate(result)
+            )
+            return self._stamp_redaction(parsed, redaction_applied=True)
+        except Exception as exc:
+            error_code, error_message = self._error_details(exc)
+            logger.warning("AI communication evaluation failed code=%s error_type=%s", error_code, type(exc).__name__)
+            return self._fallback_communication_evaluation(
+                llm_status="UNAVAILABLE",
+                error_code=error_code,
+                error_message=error_message,
+                redaction_applied=True,
+            )
+
+    def evaluate_communication_quality_ai_sync(
+        self,
+        draft_text: str,
+        dispute_data: dict[str, Any],
+        upstream_findings: list[Any],
+        deterministic_findings: dict[str, Any],
+    ) -> AICommunicationEvaluationResult:
+        if not self.is_enabled or not draft_text:
+            return self._fallback_communication_evaluation(
+                llm_status="DISABLED",
+                error_code="LLM_DISABLED",
+                error_message="AI provider is disabled (LLM_ENABLED=false).",
+            )
+        try:
+            prompt, _ = self._build_py10_evaluation_prompt(
+                draft_text, dispute_data, upstream_findings, deterministic_findings
+            )
+            result = self.provider.generate_structured_sync(
+                prompt=prompt,
+                system_prompt=PY10_COMMUNICATION_EVALUATION_SYSTEM_PROMPT,
+                response_model=AICommunicationEvaluationResult,
+            )
+            parsed = (
+                result
+                if isinstance(result, AICommunicationEvaluationResult)
+                else AICommunicationEvaluationResult.model_validate(result)
+            )
+            return self._stamp_redaction(parsed, redaction_applied=True)
+        except Exception as exc:
+            error_code, error_message = self._error_details(exc)
+            logger.warning("AI communication evaluation failed code=%s error_type=%s", error_code, type(exc).__name__)
+            return self._fallback_communication_evaluation(
+                llm_status="UNAVAILABLE",
+                error_code=error_code,
+                error_message=error_message,
+                redaction_applied=True,
+            )
+
     # --- PY-10: Communication Improvement ---
 
     def _build_py10_prompt(
@@ -831,7 +1237,82 @@ class SharedLLMService:
         )
 
 
+class SharedEmbeddingService:
+    """Dedicated embedding service decoupled from chat/completion models."""
+
+    def __init__(
+        self,
+        provider: BaseEmbeddingProvider | None = None,
+        config: EmbeddingConfig | None = None,
+    ) -> None:
+        self.config = config or get_embedding_config()
+        self.provider = provider if provider is not None else create_embedding_provider(self.config)
+
+    @property
+    def is_enabled(self) -> bool:
+        return self.config.enabled
+
+    def embed_texts_sync(self, texts: list[str]) -> EmbeddingBatchResult:
+        if not self.is_enabled:
+            return EmbeddingBatchResult(
+                embeddings=[],
+                dimensions=self.config.dimensions or 0,
+                provider=self.config.provider,
+                model=self.config.model,
+                source="UNAVAILABLE",
+                status="UNAVAILABLE",
+                error_code="LLM_DISABLED",
+                error_message="Embedding generation is disabled.",
+            )
+        try:
+            return self.provider.embed_texts_sync(texts)
+        except Exception as exc:
+            code = exc.code if isinstance(exc, LLMProviderError) and exc.code in _SAFE_PROVIDER_ERROR_MESSAGES else "LLM_ERROR"
+            logger.warning("Embedding generation failed code=%s error_type=%s", code, type(exc).__name__)
+            return EmbeddingBatchResult(
+                embeddings=[],
+                dimensions=self.config.dimensions or 0,
+                provider=self.config.provider,
+                model=self.config.model,
+                latency_ms=getattr(exc, "latency_ms", 0.0) or 0.0,
+                source="UNAVAILABLE",
+                status="UNAVAILABLE",
+                error_code=code,
+                error_message=_SAFE_PROVIDER_ERROR_MESSAGES[code],
+            )
+
+    async def embed_texts(self, texts: list[str]) -> EmbeddingBatchResult:
+        if not self.is_enabled:
+            return EmbeddingBatchResult(
+                embeddings=[],
+                dimensions=self.config.dimensions or 0,
+                provider=self.config.provider,
+                model=self.config.model,
+                source="UNAVAILABLE",
+                status="UNAVAILABLE",
+                error_code="LLM_DISABLED",
+                error_message="Embedding generation is disabled.",
+            )
+        try:
+            return await self.provider.embed_texts(texts)
+        except Exception as exc:
+            code = exc.code if isinstance(exc, LLMProviderError) and exc.code in _SAFE_PROVIDER_ERROR_MESSAGES else "LLM_ERROR"
+            logger.warning("Embedding generation failed code=%s error_type=%s", code, type(exc).__name__)
+            return EmbeddingBatchResult(
+                embeddings=[],
+                dimensions=self.config.dimensions or 0,
+                provider=self.config.provider,
+                model=self.config.model,
+                latency_ms=getattr(exc, "latency_ms", 0.0) or 0.0,
+                source="UNAVAILABLE",
+                status="UNAVAILABLE",
+                error_code=code,
+                error_message=_SAFE_PROVIDER_ERROR_MESSAGES[code],
+            )
+
+
 _shared_llm_service: SharedLLMService | None = None
+_shared_embedding_service: SharedEmbeddingService | None = None
 
 
 def get_shared_llm_service() -> SharedLLMService:
@@ -846,3 +1327,17 @@ def set_shared_llm_service(service: SharedLLMService | None) -> None:
     """Explicitly override shared LLM service for testing."""
     global _shared_llm_service
     _shared_llm_service = service
+
+
+def get_shared_embedding_service() -> SharedEmbeddingService:
+    """Return singleton or configured shared embedding service instance."""
+    global _shared_embedding_service
+    if _shared_embedding_service is None:
+        _shared_embedding_service = SharedEmbeddingService()
+    return _shared_embedding_service
+
+
+def set_shared_embedding_service(service: SharedEmbeddingService | None) -> None:
+    """Explicitly override shared embedding service for testing."""
+    global _shared_embedding_service
+    _shared_embedding_service = service

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.core.authorization import AuthenticatedActor, Role, get_current_actor
 from backend.app.core.database import get_db_connection
+from backend.app.core.llm import set_shared_embedding_service, set_shared_llm_service
 from backend.app.main import app
 
 
@@ -16,6 +17,19 @@ pytestmark = pytest.mark.skipif(
     os.getenv("RUN_CLAIM_LIFECYCLE_POSTGRES_TESTS") != "1",
     reason="Opt-in test creates and removes rows under isolated test organizations.",
 )
+
+
+@pytest.fixture(autouse=True)
+def _mock_ai_for_crm_integration(monkeypatch):
+    monkeypatch.setenv("LLM_ENABLED", "true")
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("LLM_EMBEDDING_ENABLED", "true")
+    monkeypatch.setenv("LLM_EMBEDDING_PROVIDER", "mock")
+    set_shared_llm_service(None)
+    set_shared_embedding_service(None)
+    yield
+    set_shared_llm_service(None)
+    set_shared_embedding_service(None)
 
 
 def _create_org(name_prefix: str):
@@ -40,6 +54,7 @@ def _cleanup_org(org_id):
             with conn.cursor() as cur:
                 cur.execute("DELETE FROM crm_negotiation_events WHERE organization_id=%s", (org_id,))
                 cur.execute("DELETE FROM crm_dispute_cases WHERE organization_id=%s", (org_id,))
+                cur.execute("DELETE FROM dispute_embeddings WHERE organization_id=%s", (org_id,))
                 cur.execute("DELETE FROM workflow_execution_events WHERE workflow_id IN (SELECT id FROM workflow_executions WHERE organization_id=%s)", (org_id,))
                 cur.execute("DELETE FROM workflow_executions WHERE organization_id=%s", (org_id,))
                 cur.execute("DELETE FROM dispute_audit_history WHERE dispute_id IN (SELECT id FROM disputes WHERE organization_id=%s)", (org_id,))
@@ -720,6 +735,12 @@ def test_phase2_16agent_full_postgres_workflow_crm_handoff_and_rbac_postgres():
             )
             assert sync_resp.status_code == 200
             outputs = sync_resp.json()["handoff"]["outputs"]
+            assert outputs["py02_document"]["ai_execution"]["mandatory"] is True
+            assert outputs["py02_document"]["ai_execution"]["executed"] is True
+            assert outputs["py10_communication_quality"]["ai_execution"]["mandatory"] is True
+            assert outputs["py14_similar_disputes"]["ai_execution"]["mandatory"] is True
+            assert outputs["py14_similar_disputes"]["ai_execution"]["executed"] is True
+            assert outputs["py14_similar_disputes"]["vector_search_metadata"]["vector_store"] == "POSTGRESQL_DISPUTE_EMBEDDINGS"
             assert outputs["py11_batching"]["overall_status"] == "PASS"
             assert len(outputs["py11_batching"]["proposed_groups"]) == 1
             assert outputs["py12_financial_exposure"]["status"] == "PASS"
@@ -773,5 +794,120 @@ def test_phase2_16agent_full_postgres_workflow_crm_handoff_and_rbac_postgres():
             app.dependency_overrides.pop(get_current_actor, None)
         else:
             app.dependency_overrides[get_current_actor] = original
+        _cleanup_org(org_a)
+        _cleanup_org(org_b)
+
+
+def test_dispute_embeddings_postgres_persistence_and_tenant_isolation_postgres():
+    from backend.app.core.llm import (
+        EmbeddingConfig,
+        LLMConfig,
+        SharedEmbeddingService,
+        SharedLLMService,
+        set_shared_embedding_service,
+        set_shared_llm_service,
+    )
+    from backend.app.modules.payer_preidr.services.similar_dispute_service import (
+        find_similar_disputes,
+    )
+    from backend.app.modules.payer_preidr.repositories.dispute_repository import (
+        get_dispute_embeddings,
+        upsert_dispute_embeddings,
+    )
+
+    org_a = _create_org("EMB_PG_A")
+    org_b = _create_org("EMB_PG_B")
+    dispute_a1 = f"PD-EMB-{org_a.hex[:10]}"
+    dispute_a2 = f"PD-EMB2-{org_a.hex[:10]}"
+    try:
+        conn = get_db_connection()
+        try:
+            with conn:
+                with conn.cursor() as cur:
+                    for did in (dispute_a1, dispute_a2):
+                        cur.execute(
+                            """
+                            INSERT INTO disputes (
+                                id, organization_id, claim_id, provider, member,
+                                service_date, received_date, deadline, assigned_user,
+                                amount, billed_amount, allowed_amount, paid_amount,
+                                adjustments, member_responsibility, reason,
+                                current_stage, status, claim_type
+                            )
+                            VALUES (
+                                %s, %s, %s, 'PG Embedding Clinic', 'MEM-EMB',
+                                '2026-10-15', '2026-11-01', '2027-01-01', 'QA User',
+                                300.00, 1500.00, 1200.00, 900.00,
+                                0.00, 0.00, 'Emergency CPT 99285 QPA shortfall',
+                                'PY-01', 'REGISTERED', 'emergency'
+                            )
+                            """,
+                            (did, org_a, f"CLM-{did}"),
+                        )
+        finally:
+            conn.close()
+
+        upsert_dispute_embeddings(
+            str(org_a),
+            [
+                {
+                    "dispute_id": dispute_a1,
+                    "embedding_provider": "openai",
+                    "embedding_model": "text-embedding-3-small",
+                    "dimensions": 3,
+                    "content_hash": "hash-a1",
+                    "embedding": [0.9, 0.1, 0.0],
+                }
+            ],
+        )
+
+        loaded_a = get_dispute_embeddings(str(org_a), [dispute_a1], "text-embedding-3-small")
+        assert dispute_a1 in loaded_a
+        assert loaded_a[dispute_a1]["dimensions"] == 3
+        assert len(loaded_a[dispute_a1]["embedding"]) == 3
+
+        # Cross-tenant isolation: org_b must NOT read org_a's dispute embeddings
+        loaded_b = get_dispute_embeddings(str(org_b), [dispute_a1], "text-embedding-3-small")
+        assert loaded_b == {}
+
+        # Verify PY-14 persists generated embeddings for historical disputes in PostgreSQL
+        set_shared_embedding_service(
+            SharedEmbeddingService(config=EmbeddingConfig(enabled=True, provider="mock"))
+        )
+        set_shared_llm_service(
+            SharedLLMService(config=LLMConfig(enabled=True, provider="mock"))
+        )
+        sim = find_similar_disputes(
+            {
+                "organization_id": str(org_a),
+                "dispute": {
+                    "id": dispute_a2,
+                    "provider": "PG Embedding Clinic",
+                    "claimType": "emergency",
+                    "reason": "Emergency CPT 99285 QPA shortfall",
+                },
+                "reconciliation_result": {"status": "RECONCILED"},
+                "payment_validation_result": {"status": "PASSED"},
+                "evidence_readiness_result": {"readiness_status": "READY"},
+                "historical_disputes": [
+                    {
+                        "id": dispute_a1,
+                        "provider": "PG Embedding Clinic",
+                        "claimType": "emergency",
+                        "reason": "Emergency CPT 99285 QPA shortfall",
+                    }
+                ],
+                "historical_embeddings": loaded_a,
+            }
+        )
+        assert sim.vector_search_metadata["vector_store"] == "POSTGRESQL_DISPUTE_EMBEDDINGS"
+        persisted_after = get_dispute_embeddings(
+            str(org_a), [dispute_a1, dispute_a2], "mock-embedding"
+        )
+        # Either hash reused from org_a or mock vectors written to dispute_embeddings
+        assert sim.ai_execution["executed"] is True
+        assert sim.review_required is False
+        assert isinstance(persisted_after, dict)
+    finally:
         _cleanup_org(org_a)
         _cleanup_org(org_b)

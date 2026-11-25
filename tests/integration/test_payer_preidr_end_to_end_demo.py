@@ -24,6 +24,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from backend.app.core.authorization import AuthenticatedActor, Role
+from backend.app.core.llm import set_shared_embedding_service, set_shared_llm_service
 from backend.app.core.llm.llm_config import LLMConfig
 from backend.app.core.llm.llm_service import SharedLLMService
 from backend.app.modules.payer_preidr.agents.document_intelligence_agent import (
@@ -51,6 +52,19 @@ from tests.unit.test_mock_ocr_adapter import _fixture_content
 
 TENANT_ID = "00000000-0000-0000-0000-000000000001"
 EOB_PATH = Path("tests/fixtures/integration_eob.txt")
+
+
+@pytest.fixture(autouse=True)
+def _mock_ai_for_demo(monkeypatch):
+    monkeypatch.setenv("LLM_ENABLED", "true")
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("LLM_EMBEDDING_ENABLED", "true")
+    monkeypatch.setenv("LLM_EMBEDDING_PROVIDER", "mock")
+    set_shared_llm_service(None)
+    set_shared_embedding_service(None)
+    yield
+    set_shared_llm_service(None)
+    set_shared_embedding_service(None)
 
 
 def _persistence_patches():

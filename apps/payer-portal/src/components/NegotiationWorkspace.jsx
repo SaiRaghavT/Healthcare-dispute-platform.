@@ -1,11 +1,11 @@
 import { useState } from 'react'
 
 function StatusPill({ value }) {
-  const tone = ['FAILED', 'REJECTED', 'NOT_IMPLEMENTED', 'DISCREPANCIES_FOUND', 'INVALID', 'INCOMPLETE', 'FLAGGED', 'INELIGIBLE', 'OVERDUE', 'CONFLICT', 'BLOCKED', 'NOT_READY', 'FAIL', 'CRITICAL', 'VALIDATION_ERROR'].includes(value)
+  const tone = ['FAILED', 'REJECTED', 'NOT_IMPLEMENTED', 'DISCREPANCIES_FOUND', 'INVALID', 'INCOMPLETE', 'FLAGGED', 'INELIGIBLE', 'OVERDUE', 'CONFLICT', 'BLOCKED', 'NOT_READY', 'FAIL', 'CRITICAL', 'VALIDATION_ERROR', 'CREDENTIALS_MISSING', 'INVALID_RESPONSE', 'UNAVAILABLE'].includes(value)
     ? 'danger'
-    : ['COMPLETED', 'PASSED', 'VALID', 'VALIDATED', 'ELIGIBLE', 'RECONCILED', 'READY', 'AGREEMENT_REACHED', 'FULFILLED', 'RESOLVED', 'CLOSED', 'AUTHORIZED', 'MATCHES_FOUND', 'FIELDS_EXTRACTED', 'PASS', 'CONFIGURED', 'RECOMMENDED', 'READY_FOR_NEXT_STAGE'].includes(value)
+    : ['COMPLETED', 'PASSED', 'VALID', 'VALIDATED', 'ELIGIBLE', 'RECONCILED', 'READY', 'AGREEMENT_REACHED', 'FULFILLED', 'RESOLVED', 'CLOSED', 'AUTHORIZED', 'MATCHES_FOUND', 'FIELDS_EXTRACTED', 'PASS', 'CONFIGURED', 'RECOMMENDED', 'READY_FOR_NEXT_STAGE', 'SUCCEEDED'].includes(value)
       ? 'success'
-      : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'DETERMINATION_RECORDED', 'NEEDS_REVIEW', 'NEEDS_ATTENTION', 'DUE_SOON', 'UNABLE_TO_VALIDATE', 'UNABLE_TO_DETERMINE', 'UNABLE_TO_CALCULATE', 'ALTERNATIVE_PATHWAY', 'READY_FOR_HUMAN_REVIEW', 'UNCONFIGURED', 'NO_RECOMMENDATION', 'HIGH'].includes(value)
+      : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'DETERMINATION_RECORDED', 'NEEDS_REVIEW', 'NEEDS_ATTENTION', 'DUE_SOON', 'UNABLE_TO_VALIDATE', 'UNABLE_TO_DETERMINE', 'UNABLE_TO_CALCULATE', 'ALTERNATIVE_PATHWAY', 'READY_FOR_HUMAN_REVIEW', 'UNCONFIGURED', 'NO_RECOMMENDATION', 'HIGH', 'MOCK', 'NEEDS_MANUAL_REVIEW'].includes(value)
         ? 'info'
         : 'neutral'
   return <span className={`lc-status ${tone}`}>{value || 'UNKNOWN'}</span>
@@ -176,7 +176,31 @@ export default function NegotiationWorkspace({
 
       <div className="lc-two-col">
         <article className="lc-panel">
-          <h2>Reconciliation, QPA &amp; Payment Findings</h2>
+          <h2>Document Intelligence, Reconciliation, QPA &amp; Payment Findings</h2>
+          <div className="lc-subcard" style={{ marginBottom: '0.65rem' }}>
+            <div className="lc-panel-head">
+              <strong>PY-02 · Document Intelligence (AI)</strong>
+              <div className="lc-actions">
+                <StatusPill value={outputs.py02_document?.status || 'NOT_RUN'} />
+                <StatusPill value={outputs.py02_document?.ai_execution?.status || outputs.py02_document?.ai_enrichment?.status || 'NOT_RUN'} />
+              </div>
+            </div>
+            {outputs.py02_document ? (
+              <>
+                <p className="lc-muted">
+                  Type: <strong>{outputs.py02_document.document_type || 'UNKNOWN'}</strong> · Method: {outputs.py02_document.classification_method || '—'} / {outputs.py02_document.extraction_method || '—'} · Confidence: {outputs.py02_document.overall_quality ?? 'N/A'} · Provider: {outputs.py02_document.ai_execution?.provider || '—'} ({outputs.py02_document.ai_execution?.model || '—'})
+                </p>
+                {outputs.py02_document.ai_execution?.executed === false && outputs.py02_document.ai_execution?.message ? (
+                  <p className="lc-muted">AI failure: {outputs.py02_document.ai_execution.message}</p>
+                ) : null}
+                <details>
+                  <summary>View PY-02 extracted fields &amp; AI metadata</summary>
+                  <pre className="lc-json">{JSON.stringify({ extracted_fields: outputs.py02_document.extracted_fields, field_confidences: outputs.py02_document.field_confidences, ai_classification: outputs.py02_document.ai_classification, ai_execution: outputs.py02_document.ai_execution, review_reasons: outputs.py02_document.review_reasons }, null, 2)}</pre>
+                </details>
+              </>
+            ) : <p className="lc-muted">No PY-02 document analysis persisted yet.</p>}
+          </div>
+
           <div className="lc-subcard">
             <div className="lc-panel-head">
               <strong>PY-03 · Claim Reconciliation</strong>
@@ -435,39 +459,50 @@ export default function NegotiationWorkspace({
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
-              <strong>PY-10 · Communication Quality</strong>
-              <StatusPill value={communicationQuality?.communication_status || 'NOT_RUN'} />
+              <strong>PY-10 · Communication Quality (AI)</strong>
+              <div className="lc-actions">
+                <StatusPill value={communicationQuality?.communication_status || 'NOT_RUN'} />
+                <StatusPill value={communicationQuality?.ai_execution?.status || communicationQuality?.ai_enrichment?.status || 'NOT_RUN'} />
+              </div>
             </div>
             {communicationQuality ? (
               <>
                 <p className="lc-muted">
-                  Tone: {communicationQuality.tone_assessment} · Clarity: {communicationQuality.clarity_score ?? 'N/A'} · Completeness: {communicationQuality.completeness_score ?? 'N/A'}
+                  Quality: <strong>{communicationQuality.quality_score ?? 'N/A'}</strong> · Tone: {communicationQuality.tone_assessment} · Clarity: {communicationQuality.clarity_score ?? 'N/A'} · Completeness: {communicationQuality.completeness_score ?? 'N/A'} · Provider: {communicationQuality.ai_execution?.provider || '—'} ({communicationQuality.ai_execution?.model || '—'})
                 </p>
-                {communicationQuality.generated_draft ? (
-                  <details>
-                    <summary>View PY-10 generated draft</summary>
-                    <pre className="lc-json">{communicationQuality.generated_draft}</pre>
-                  </details>
+                {communicationQuality.explanation ? <p>{communicationQuality.explanation}</p> : null}
+                {communicationQuality.ai_execution?.executed === false && communicationQuality.ai_execution?.message ? (
+                  <p className="lc-muted">AI status: {communicationQuality.ai_execution.message}</p>
                 ) : null}
+                <details>
+                  <summary>View PY-10 AI evaluation dimensions &amp; drafts</summary>
+                  <pre className="lc-json">{JSON.stringify({ evaluation_dimensions: communicationQuality.evaluation_dimensions, identified_issues: communicationQuality.identified_issues, ambiguous_statements: communicationQuality.ambiguous_statements, suggested_improvements: communicationQuality.suggested_improvements, generated_draft: communicationQuality.generated_draft, ai_execution: communicationQuality.ai_execution }, null, 2)}</pre>
+                </details>
               </>
             ) : <p className="lc-muted">No PY-10 communication quality assessment persisted yet.</p>}
           </div>
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
-              <strong>PY-14 · Similar Historical Disputes</strong>
-              <StatusPill value={similarDisputes?.status || 'NOT_RUN'} />
+              <strong>PY-14 · Similar Historical Disputes (AI Vectors)</strong>
+              <div className="lc-actions">
+                <StatusPill value={similarDisputes?.status || 'NOT_RUN'} />
+                <StatusPill value={similarDisputes?.ai_execution?.status || similarDisputes?.ai_enrichment?.status || 'NOT_RUN'} />
+              </div>
             </div>
             {similarDisputes ? (
               <>
                 <p className="lc-muted">
-                  Matches: {similarDisputes.similar_disputes?.length ?? 0} · Patterns: {(similarDisputes.pattern_categories || []).join(', ') || 'None'}
+                  Matches: {similarDisputes.similar_disputes?.length ?? 0} · Patterns: {(similarDisputes.pattern_categories || []).join(', ') || 'None'} · Vector model: {similarDisputes.vector_search_metadata?.model || '—'}
                 </p>
                 {similarDisputes.historical_resolution_summary ? <p>{similarDisputes.historical_resolution_summary}</p> : null}
-                {similarDisputes.similar_disputes?.length ? (
+                {similarDisputes.ai_execution?.executed === false && similarDisputes.ai_execution?.message ? (
+                  <p className="lc-muted">AI status: {similarDisputes.ai_execution.message}</p>
+                ) : null}
+                {(similarDisputes.similar_disputes?.length || similarDisputes.ai_execution) ? (
                   <details>
-                    <summary>View similar disputes</summary>
-                    <pre className="lc-json">{JSON.stringify(similarDisputes.similar_disputes, null, 2)}</pre>
+                    <summary>View similar disputes &amp; vector search metadata</summary>
+                    <pre className="lc-json">{JSON.stringify({ similar_disputes: similarDisputes.similar_disputes, vector_search_metadata: similarDisputes.vector_search_metadata, similarity_explanation: similarDisputes.similarity_explanation, ai_execution: similarDisputes.ai_execution }, null, 2)}</pre>
                   </details>
                 ) : null}
               </>
