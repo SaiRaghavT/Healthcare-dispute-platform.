@@ -1,6 +1,7 @@
 """Read-only source snapshots and explicit mappings; no external API calls."""
 from copy import deepcopy
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
@@ -144,7 +145,10 @@ def adapt_py08(scope, supplied, *, source_claim_number: str) -> SourceAdapterRes
             reference = event.source_reference or f"PY-08/{request.assessment_id}/events/{index}"
             details = event.model_dump(mode="python")
             if event.event_date is not None and event.event_timestamp is not None:
-                if event.event_date != event.event_timestamp.date():
+                timestamp = event.event_timestamp
+                if event.timezone_name:
+                    timestamp = timestamp.astimezone(ZoneInfo(event.timezone_name))
+                if event.event_date != timestamp.date():
                     raise ValueError("event date and timestamp disagree")
             if event.event_date is not None or event.event_timestamp is None:
                 items.append(_observation(scope, path, event.event_date, "py08", reference,

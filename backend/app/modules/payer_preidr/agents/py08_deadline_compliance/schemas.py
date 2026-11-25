@@ -193,6 +193,8 @@ class DeadlineRule(StrictModel):
         ):
             if start and end and end < start:
                 raise ValueError(f"{label}_to must be on or after {label}_from")
+        if (self.applicability_from or self.applicability_to) and self.applicability_event is None:
+            raise ValueError("applicability windows require an applicability_event")
         if self.approval_status == RuleApprovalStatus.APPROVED and not self.fixture_only:
             missing_governance = []
             if not self.owner or not self.approver:
@@ -246,7 +248,20 @@ class DeadlineRuleConfig(StrictModel):
     def validate_weekdays(cls, values: list[int]) -> list[int]:
         if any(value < 0 or value > 6 for value in values):
             raise ValueError("weekend weekdays must be integers from 0 (Monday) to 6 (Sunday)")
+        if len(set(values)) == 7:
+            raise ValueError("a business calendar must contain at least one working weekday")
         return list(dict.fromkeys(values))
+
+    @model_validator(mode="after")
+    def consistent_rule_definitions(self) -> DeadlineRuleConfig:
+        definitions = {}
+        for rule in self.rules:
+            key = (rule.rule_id, rule.rule_version)
+            definition = rule.model_dump(mode="json")
+            if key in definitions and definitions[key] != definition:
+                raise ValueError("a rule ID/version cannot have inconsistent definitions")
+            definitions[key] = definition
+        return self
 
 
 class DeadlineResult(StrictModel):

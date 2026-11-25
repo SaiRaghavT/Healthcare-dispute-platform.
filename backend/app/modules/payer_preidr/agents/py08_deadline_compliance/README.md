@@ -37,7 +37,13 @@ Business-day calculations require a caller-supplied holiday calendar referenced 
 
 Inclusive start semantics count the trigger date as day one. Exclusive semantics begin counting on the following date. For business-day rules, only configured working weekdays not listed in the supplied holiday calendar count.
 
-Approved extension records add their configured duration after the base due date. Approved pause intervals count eligible days within the interval from the trigger through the current deadline and extend by that count. Pending adjustments that could affect the result make the deadline `UNKNOWN`; rejected adjustments are not applied. These are generic configurable mechanics, not claims about a legal rule. Any production rule must define and receive approval for its exact adjustment behavior.
+Approved extension records add their configured duration after the base due date. Approved pauses count the union of eligible paused dates, beginning at the first counted date under the rule's inclusive/exclusive semantics. A pause must start on or before the reachable deadline; its full interval then extends that deadline. These are generic configurable mechanics, not claims about a legal rule. Any production rule must define and receive approval for its exact adjustment behavior.
+
+Stage 2 safety handling sorts adjustments by start date and record ID, applies repeated record IDs once, and rejects inconsistent definitions of one adjustment identity. Distinct extension IDs represent distinct approvals; identical numeric durations alone do not establish duplication. Overlapping approved pause intervals contribute each working/calendar date once. Pending pauses are checked after approved coverage: only uncovered eligible dates that can affect the deadline make it `UNKNOWN`. Future records beyond the reachable deadline and rejected/out-of-rule records do not change the calculation. Supplied evidence and source references remain available for provenance, including records excluded from a particular calculation.
+
+Negotiation start/end/resolution, notice sent/received, and IDR initiation/submission/determination have chronological ordering checks, including unambiguous same-day timestamps. Invalid chronology yields `CONFLICT` and human review without a due date. No payment/service ordering or legal timing period is inferred. Applicability windows require a controlling event. Conflicting definitions of one rule ID/version are rejected; identical definitions execute once. Mutable rule configurations are revalidated at execution.
+
+Calculations have a technical ceiling of 36,600 days for each scan and cumulative trigger-to-adjusted-deadline span. This is a resource bound, not an approved regulatory period. Impossible all-nonworking-weekday calendars are rejected; scan limits and date overflow return explicit `UNKNOWN` review reasons. Execution failures preserve valid dispute, assessment and correlation IDs, the assessment timestamp, and sanitized errors. Monitoring continues to use the supplied assessment timestamp's own calendar date; Stage 2 does not introduce a governing timezone policy or activate production rules.
 
 ## Output and status behavior
 
@@ -76,3 +82,23 @@ From `backend/`, run:
 ```
 
 See `DESIGN.md` and `REGULATORY_SOURCES.md` for design details and regulatory-source boundaries.
+
+## Stage 3 opt-in governance
+
+`run_governed_py08` adds typed versioned rule bundles, approval/release/source
+validation, versioned reviewed calendars and explicit governing-timezone handling.
+It returns the existing assessment contract plus an immutable evaluation snapshot;
+legacy execution and downstream routing remain unchanged. See
+`RULE_GOVERNANCE.md` for the trusted caller boundary, lifecycle, calendar coverage,
+audit format and remaining external responsibilities. Both production governance
+registries remain empty.
+
+## Stage 4 event ingestion and lifecycle
+
+`prepare_deadline_events` validates dispute/claim/line/cycle scope and maps
+existing canonical dispute, claim and line records plus explicitly supplied
+negotiation/payment snapshots into separate typed cycle requests.
+`evaluate_deadline_lifecycle` tracks completion evidence independently from
+deadline compliance. No event or completion is inferred from calculated dates
+or aggregate payment amounts. See `EVENT_INGESTION.md` for source coverage,
+reconciliation, timezone, evidence and lifecycle semantics.

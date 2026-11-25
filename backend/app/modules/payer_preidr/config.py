@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     environment: str = "development"
     database_url: str
     py07_database_url: SecretStr | None = None
+    py08_database_url: SecretStr | None = None
     py07_grant_admin_database_url: SecretStr | None = None
     py07_jwt_issuer: str | None = None
     py07_jwt_audience: str | None = None

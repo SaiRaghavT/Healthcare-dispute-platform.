@@ -34,8 +34,8 @@ class PY08State(TypedDict, total=False):
     fatal_error: bool
 
 
-def _fallback(state: PY08State, errors: list[str], internal: bool = False) -> dict[str, Any]:
-    payload = state.get("payload")
+def _fallback(state: PY08State, errors: list[str], internal: bool = False, code: str | None = None) -> dict[str, Any]:
+    payload = state.get("request") or state.get("payload")
     if isinstance(payload, DeadlineAssessmentRequest):
         dispute_id = payload.dispute_id
         assessment_id = payload.assessment_id
@@ -53,8 +53,18 @@ def _fallback(state: PY08State, errors: list[str], internal: bool = False) -> di
         correlation_id = raw.get("correlation_id")
         if not isinstance(correlation_id, str) or not correlation_id.strip():
             correlation_id = "unknown"
-        assessment_timestamp = datetime.now(timezone.utc)
-    code = "execution_error" if internal else "validation_error"
+        try:
+            value = raw.get("assessment_timestamp")
+            assessment_timestamp = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            if assessment_timestamp.tzinfo is None or assessment_timestamp.utcoffset() is None:
+                raise ValueError()
+        except (ValueError, TypeError, OverflowError):
+            assessment_timestamp = datetime.now(timezone.utc)
+    code = code or ("execution_error" if internal else "validation_error")
+    config = state.get("validated_config") or default_config()
+    request = payload if isinstance(payload, DeadlineAssessmentRequest) else None
+    references = [ref for item in [*request.events, *request.extensions_and_pauses]
+                  for ref in item.evidence_references] if request is not None else []
     message = (
         "PY-08 could not complete the assessment; human review is required."
         if internal else "PY-08 request or rule configuration failed schema validation."
@@ -71,23 +81,27 @@ def _fallback(state: PY08State, errors: list[str], internal: bool = False) -> di
             review_reason_codes=[code],
         )],
         missing_event_information=[], conflicting_event_information=[], invalid_event_information=[],
-        compliance_risk_flags=["deadline_assessment_unknown"], evidence_references=[], source_references=[],
+        compliance_risk_flags=["deadline_assessment_unknown"], evidence_references=list(dict.fromkeys(references)),
+        source_references=list(dict.fromkeys(item.source_reference for item in [*request.events, *request.extensions_and_pauses]
+                                            if item.source_reference)) if request is not None else [],
         human_review_required=True, review_reason_codes=[code], assessment_timestamp=assessment_timestamp,
-        ruleset_version=default_config().ruleset_version,
-        software_version=default_config().software_version,
+        ruleset_version=config.ruleset_version,
+        software_version=config.software_version,
         validation_errors=errors,
     ).model_dump(mode="json")
 
 
 def _validate_request(state: PY08State) -> PY08State:
+    request = None
     try:
         request = DeadlineAssessmentRequest.model_validate(state.get("payload"))
         raw_config = state.get("config")
         config = default_config() if raw_config is None else DeadlineRuleConfig.model_validate(raw_config)
         return {"request": request, "validated_config": config}
     except ValidationError as exc:
-        locations = [".".join(str(part) for part in item["loc"]) for item in exc.errors()]
-        return {"validation_errors": locations}
+        locations = [f"input_invalid:{'.'.join(str(part) for part in item['loc']) or 'request_or_configuration'}:"
+                     f"{item['type']}" for item in exc.errors()]
+        return {"validation_errors": locations, **({"request": request} if request is not None else {})}
 
 
 def _normalize_events(state: PY08State) -> PY08State:
@@ -143,9 +157,11 @@ def _safe(function):
         try:
             return function(state)
         except Exception:
+            errors = [f"assessment_execution_failed:{function.__name__}"]
             return {
                 "fatal_error": True,
-                "response": _fallback(state, ["assessment_execution_failed"], internal=True),
+                "validation_errors": errors,
+                "response": _fallback(state, errors, internal=True),
             }
     return wrapped
 

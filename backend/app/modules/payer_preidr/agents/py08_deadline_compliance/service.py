@@ -29,6 +29,54 @@ def _dedupe(values):
     return list(dict.fromkeys(value for value in values if value))
 
 
+# Computational ceiling, not a regulatory period or an approaching threshold.
+MAX_CALCULATION_DAYS = 36_600
+
+
+class CalculationSafetyError(ValueError):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
+
+
+def _chronology_conflict(request, **base):
+    # These are event-order invariants, not duration or eligibility rules.
+    pairs = (
+        (EventType.OPEN_NEGOTIATION_START_DATE, EventType.OPEN_NEGOTIATION_END_DATE),
+        (EventType.OPEN_NEGOTIATION_START_DATE, EventType.NEGOTIATION_RESOLUTION_DATE),
+        (EventType.OPEN_NEGOTIATION_NOTICE_SENT_DATE, EventType.OPEN_NEGOTIATION_NOTICE_RECEIVED_DATE),
+        (EventType.IDR_INITIATION_DATE, EventType.IDR_SUBMISSION_DATE),
+        (EventType.IDR_SUBMISSION_DATE, EventType.IDR_DETERMINATION_DATE),
+        (EventType.IDR_INITIATION_DATE, EventType.IDR_DETERMINATION_DATE),
+    )
+    conflicts, references = [], []
+    for before, after in pairs:
+        first, first_state, first_refs = _event_state(request, before)
+        last, last_state, last_refs = _event_state(request, after)
+        reversed_order = first_state == last_state == "available" and last < first
+        if first_state == last_state == "available" and first == last:
+            # Intraday ordering is known only when every observation carries an
+            # instant and each event type resolves to one unambiguous instant.
+            stamps = []
+            for kind in (before, after):
+                rows = [row for row in request.events if row.event_type == kind]
+                values = {row.event_timestamp for row in rows}
+                stamps.append(next(iter(values)) if None not in values and len(values) == 1 else None)
+            if all(value is not None for value in stamps):
+                reversed_order = stamps[1] < stamps[0]
+        if reversed_order:
+            conflicts.extend((before, after))
+            references.extend(first_refs + last_refs)
+    if conflicts:
+        return DeadlineResult(
+            **base, status=DeadlineStatus.CONFLICT,
+            conflicting_events=_dedupe(conflicts), evidence_references=_dedupe(references),
+            calculation_explanation="Supplied event chronology is inconsistent; no deadline was calculated.",
+            human_review_required=True, review_reason_codes=["event_chronology_conflict"],
+        )
+    return None
+
+
 def _local_event_date(event: DateEvent) -> date | None:
     if event.event_date is not None:
         return event.event_date
@@ -81,16 +129,21 @@ def _add_days(
     holiday_dates: set[date],
 ) -> date:
     """Count duration days under explicit inclusive/exclusive semantics."""
+    if not 1 <= duration <= MAX_CALCULATION_DAYS:
+        raise CalculationSafetyError("calculation_limit_exceeded")
     if mode == CalculationMode.CALENDAR_DAYS:
         return start + timedelta(days=duration - (1 if include_start else 0))
+    if len(set(config.weekend_weekdays)) == 7:
+        raise CalculationSafetyError("business_calendar_unavailable")
     remaining = duration
     cursor = start if include_start else start + timedelta(days=1)
-    while True:
+    for offset in range(MAX_CALCULATION_DAYS):
         if _is_business_day(cursor, config, holiday_dates):
             remaining -= 1
             if remaining == 0:
                 return cursor
         cursor += timedelta(days=1)
+    raise CalculationSafetyError("calculation_limit_exceeded")
 
 
 def _count_eligible_days(
@@ -102,15 +155,13 @@ def _count_eligible_days(
 ) -> int:
     if end < start:
         return 0
+    length = (end - start).days + 1
+    if length > MAX_CALCULATION_DAYS:
+        raise CalculationSafetyError("calculation_limit_exceeded")
     if mode == CalculationMode.CALENDAR_DAYS:
-        return (end - start).days + 1
-    count = 0
-    cursor = start
-    while cursor <= end:
-        if _is_business_day(cursor, config, holiday_dates):
-            count += 1
-        cursor += timedelta(days=1)
-    return count
+        return length
+    return sum(_is_business_day(start + timedelta(days=offset), config, holiday_dates)
+               for offset in range(length))
 
 
 def _adjusted_due_date(
@@ -137,27 +188,76 @@ def _adjusted_due_date(
         if item.kind == expected_kind and item.approval_status != AdjustmentApprovalStatus.REJECTED
         and (not item.rule_ids or rule.rule_id in item.rule_ids)
     ]
-    pending = [item for item in applicable if item.approval_status == AdjustmentApprovalStatus.PENDING]
-    if pending:
-        reasons.append("adjustment_approval_pending")
-        refs.extend(ref for item in pending for ref in item.evidence_references)
-        return None, refs, reasons
+    # Repeated observations of one administrative record are not new adjustments.
+    records = {}
+    for item in applicable:
+        definition = item.model_dump(exclude={"source_reference", "evidence_references"})
+        definition["rule_ids"] = sorted(definition["rule_ids"])
+        if item.record_id in records:
+            previous, previous_definition, evidence = records[item.record_id]
+            if definition != previous_definition:
+                raise CalculationSafetyError("adjustment_identity_conflict")
+            evidence.update([item.source_reference, *item.evidence_references])
+        else:
+            records[item.record_id] = (item, definition, {item.source_reference, *item.evidence_references})
 
-    approved = [item for item in applicable if item.approval_status == AdjustmentApprovalStatus.APPROVED]
-    for item in approved:
-        refs.extend(item.evidence_references)
-        if item.kind == AdjustmentKind.EXTENSION:
-            due = _add_days(
-                due, item.duration_days or 0, rule.calculation_mode, False, config, holiday_dates
-            )
-        elif item.start_date is not None and item.end_date is not None and item.start_date <= due:
-            paused_from = max(trigger_date, item.start_date)
-            pause_days = _count_eligible_days(
-                paused_from, item.end_date, rule.calculation_mode, config, holiday_dates
-            )
-            if pause_days:
-                due = _add_days(due, pause_days, rule.calculation_mode, False, config, holiday_dates)
-    return due, refs, reasons
+    counting_start = trigger_date + timedelta(days=rule.start_date_semantics.value == "exclude")
+    ordered = sorted(records.values(), key=lambda row: (row[0].start_date or counting_start, row[0].record_id))
+    # Coverage is the union of already applied approved pause days. Sorted starts
+    # make every newly reachable later interval independent of input ordering.
+    covered_until = None
+    covered = []
+    for item, _, evidence in ordered:
+        if item.approval_status != AdjustmentApprovalStatus.APPROVED:
+            continue
+        start = max(counting_start, item.start_date or counting_start)
+        if start > due or (item.end_date is not None and item.end_date < counting_start):
+            continue
+        if item.kind == AdjustmentKind.PAUSE:
+            start = max(start, covered_until + timedelta(days=1)) if covered_until and covered_until < date.max else start
+            if covered_until == date.max or start > item.end_date:
+                refs.extend(sorted(evidence))
+                continue
+            days = _count_eligible_days(start, item.end_date, rule.calculation_mode, config, holiday_dates)
+            if not days:
+                continue
+        else:
+            days = item.duration_days
+        refs.extend(sorted(evidence))
+        due = _add_days(due, days, rule.calculation_mode, False, config, holiday_dates)
+        if (due - trigger_date).days > MAX_CALCULATION_DAYS:
+            raise CalculationSafetyError("calculation_limit_exceeded")
+        if item.kind == AdjustmentKind.PAUSE:
+            covered.append((start, item.end_date))
+            covered_until = max(covered_until or item.end_date, item.end_date)
+    # Evaluate uncertainty against the final approved deadline. A pending pause
+    # entirely covered by approved intervals cannot add another paused day.
+    for item, _, evidence in ordered:
+        if item.approval_status != AdjustmentApprovalStatus.PENDING:
+            continue
+        start = max(counting_start, item.start_date or counting_start)
+        if start > due or (item.end_date is not None and item.end_date < counting_start):
+            continue
+        if item.kind == AdjustmentKind.PAUSE:
+            cursor = start
+            uncovered = []
+            for left, right in covered:
+                if right < cursor or left > item.end_date:
+                    continue
+                if cursor < left:
+                    uncovered.append((cursor, left - timedelta(days=1)))
+                if right >= item.end_date:
+                    cursor = None
+                    break
+                cursor = right + timedelta(days=1)
+            if cursor is not None and cursor <= item.end_date:
+                uncovered.append((cursor, item.end_date))
+            if not any(_count_eligible_days(left, right, rule.calculation_mode, config, holiday_dates)
+                       for left, right in uncovered):
+                continue
+        refs.extend(sorted(evidence))
+        return None, sorted(set(refs)), ["adjustment_approval_pending"]
+    return due, sorted(set(refs)), reasons
 
 
 def _rule_not_applicable(request: DeadlineAssessmentRequest, rule: DeadlineRule):
@@ -185,6 +285,27 @@ def _rule_not_applicable(request: DeadlineAssessmentRequest, rule: DeadlineRule)
 def _evaluate_rule(
     request: DeadlineAssessmentRequest, rule: DeadlineRule, config: DeadlineRuleConfig
 ) -> DeadlineResult:
+    try:
+        return _calculate_rule(request, rule, config)
+    except (CalculationSafetyError, OverflowError) as exc:
+        code = exc.code if isinstance(exc, CalculationSafetyError) else "calculation_date_overflow"
+        return DeadlineResult(
+            rule_id=rule.rule_id, rule_version=rule.rule_version, source_reference=rule.source_reference,
+            triggering_event=rule.date_basis,
+            status=DeadlineStatus.CONFLICT if code == "adjustment_identity_conflict" else DeadlineStatus.UNKNOWN,
+            calculation_explanation="A calculation safety check prevented a reliable deadline; human review is required.",
+            evidence_references=_dedupe([
+                ref for item in [*request.events, *request.extensions_and_pauses]
+                for ref in item.evidence_references]),
+            human_review_required=True, review_reason_codes=[code],
+        )
+
+
+def _calculate_rule(request, rule, config):
+    chronology = _chronology_conflict(request, rule_id=rule.rule_id, rule_version=rule.rule_version,
+                                      source_reference=rule.source_reference, triggering_event=rule.date_basis)
+    if chronology is not None:
+        return chronology
     if rule.effective_date_basis is not None:
         effective_day, effective_state, effective_refs = _event_state(request, rule.effective_date_basis)
         if effective_state == "conflict":
@@ -339,6 +460,9 @@ def aggregate_results(request, config, active_rules, results, ignored_rules) -> 
             human_review_required=True,
             review_reason_codes=["no_applicable_approved_deadline_rule"],
         )]
+    chronology = _chronology_conflict(request)
+    if chronology is not None and not any("event_chronology_conflict" in r.review_reason_codes for r in results):
+        results.append(chronology)
     globally_conflicting = [
         event_type for event_type in dict.fromkeys(event.event_type for event in request.events)
         if _event_state(request, event_type)[1] == "conflict"
@@ -411,7 +535,11 @@ def aggregate_results(request, config, active_rules, results, ignored_rules) -> 
         invalid_event_information=[EventType(value) for value in invalid],
         compliance_risk_flags=_dedupe(risks),
         evidence_references=references,
-        source_references=_dedupe([result.source_reference for result in results if result.source_reference]),
+        source_references=_dedupe([
+            *[result.source_reference for result in results if result.source_reference],
+            *[item.source_reference for item in [*request.events, *request.extensions_and_pauses]
+              if item.source_reference],
+        ]),
         human_review_required=(overall != AssessmentStatus.ON_TRACK or any(r.human_review_required for r in results)),
         review_reason_codes=review_codes,
         assessment_timestamp=request.assessment_timestamp,
@@ -424,7 +552,13 @@ def assess_deadlines(
     request: DeadlineAssessmentRequest, config: DeadlineRuleConfig | None = None
 ) -> DeadlineAssessmentResponse:
     config = config or default_config()
-    active_rules = executable_rules(request, config)
-    results = [_evaluate_rule(request, rule, config) for rule in active_rules]
-    ignored_rules = [rule for rule in config.rules if not is_executable(rule, config.allow_test_fixtures)]
-    return aggregate_results(request, config, active_rules, results, ignored_rules)
+    try:
+        active_rules = executable_rules(request, config)
+        results = [_evaluate_rule(request, rule, config) for rule in active_rules]
+        ignored_rules = [rule for rule in config.rules if not is_executable(rule, config.allow_test_fixtures)]
+        return aggregate_results(request, config, active_rules, results, ignored_rules)
+    except Exception:
+        # Deferred import keeps service/graph initialization acyclic.
+        from .graph import _fallback
+        return DeadlineAssessmentResponse.model_validate(_fallback(
+            {"payload": request, "validated_config": config}, ["assessment_execution_failed"], internal=True))
