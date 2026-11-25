@@ -8,6 +8,10 @@ from uuid import UUID
 from psycopg2.extras import Json
 
 from backend.app.core.database import get_db_connection
+from backend.app.modules.payer_crm.repositories.crm_repository import (
+    link_workflow_in_cursor,
+    upsert_case_in_cursor,
+)
 from backend.app.modules.payer_preidr.services.financial_amount_service import (
     FinancialAmountError,
     json_dumps_with_decimals,
@@ -447,6 +451,23 @@ def save_dispute(
                             event["user"],
                         ),
                     )
+
+                audit_events = dispute.get("auditHistory") or []
+                first_actor = (
+                    str(audit_events[0].get("user"))
+                    if audit_events and isinstance(audit_events[0], Mapping) and audit_events[0].get("user")
+                    else None
+                )
+                upsert_case_in_cursor(
+                    cursor,
+                    dispute=dispute,
+                    organization_id=organization_id,
+                    source_event="CLAIM_DISPUTE_INITIATION" if claim_record_id else "PY01_INTAKE",
+                    workflow_execution_id=workflow_execution_id,
+                    claim_record_id=claim_record_id,
+                    actor_subject=first_actor,
+                    idempotency_key=stored_idempotency_key,
+                )
     finally:
         connection.close()
 
@@ -572,6 +593,12 @@ def link_claim_dispute_workflow(
                 )
                 if cursor.rowcount != 1:
                     raise LookupError("The tenant-scoped claim dispute was not found.")
+                link_workflow_in_cursor(
+                    cursor,
+                    claim_record_id=claim_record_id,
+                    organization_id=organization_id,
+                    workflow_execution_id=workflow_execution_id,
+                )
     finally:
         connection.close()
 

@@ -251,6 +251,38 @@ async function main() {
   await page.getByRole('button', { name: 'APPROVE', exact: true }).click()
   await page.getByText('Reviewer action APPROVE recorded.').waitFor()
 
+  await page.getByRole('button', { name: 'Open Negotiation Workspace', exact: true }).click()
+  await page.getByRole('heading', { name: /Dispute Case/ }).waitFor()
+  await page.getByText('Pre-IDR Agent Registry & Assessment Status (PY-01 → PY-16)', { exact: true }).waitFor()
+  await page.getByText('PY-03 · Claim Reconciliation', { exact: true }).first().waitFor()
+  await page.getByText('NOT_IMPLEMENTED', { exact: false }).first().waitFor()
+
+  await page.getByRole('button', { name: 'Open Negotiation', exact: true }).click()
+  await waitForNotice(page, 'Open negotiation initiated.', apiFailures, apiResponses, apiRequests)
+
+  await page.getByLabel('Amount ($)', { exact: true }).fill('150.00')
+  await page.getByLabel('Decision notes', { exact: true }).fill('Browser E2E initial payer offer.')
+  await page.getByRole('button', { name: 'Record Offer Action', exact: true }).click()
+  await waitForNotice(page, 'Negotiation offer action recorded.', apiFailures, apiResponses, apiRequests)
+
+  await page.getByLabel('Communication message', { exact: true }).fill('Browser E2E communication entry.')
+  await page.getByRole('button', { name: 'Log Communication', exact: true }).click()
+  await waitForNotice(page, 'Negotiation communication logged.', apiFailures, apiResponses, apiRequests)
+
+  await page.getByLabel('Agreed settlement amount ($)', { exact: true }).fill('200.00')
+  await page.getByLabel('Settlement terms', { exact: true }).fill('Browser E2E agreed settlement terms.')
+  await page.getByRole('checkbox', { name: /Confirm both parties agreed/ }).check()
+  await page.getByRole('button', { name: 'Approve & Record Settlement', exact: true }).click()
+  await waitForNotice(page, 'Settlement approved and recorded.', apiFailures, apiResponses, apiRequests)
+
+  await page.getByLabel('Fulfillment reference', { exact: true }).fill('E2E-PAY-200')
+  await page.getByRole('button', { name: 'Mark Settlement Fulfilled', exact: true }).click()
+  await waitForNotice(page, 'Settlement fulfillment recorded.', apiFailures, apiResponses, apiRequests)
+
+  await page.getByRole('button', { name: 'Close Case', exact: true }).click()
+  await waitForNotice(page, 'Dispute case closed.', apiFailures, apiResponses, apiRequests)
+  console.log('E2E: CRM Negotiation Workspace full lifecycle passed.')
+
   await page.getByRole('button', { name: 'Claims', exact: true }).click()
   await page.getByPlaceholder('Search claim, provider or member').fill('not-a-real-record')
   await page.getByText('No records found.', { exact: true }).waitFor()

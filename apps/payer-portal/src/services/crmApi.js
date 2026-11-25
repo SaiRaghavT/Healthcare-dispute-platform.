@@ -93,3 +93,88 @@ export async function submitWorkflowReview(accessToken, workflowId, action, reas
     body: JSON.stringify({ action, reason }),
   })
 }
+
+export async function getCrmCases(accessToken, offset = 0) {
+  return request(`/api/payer-crm/cases?limit=100&offset=${offset}`, accessToken)
+}
+
+export async function getCrmCaseDetail(accessToken, disputeId) {
+  return request(`/api/payer-crm/cases/${encodeURIComponent(disputeId)}`, accessToken)
+}
+
+export async function syncCrmCaseHandoff(accessToken, disputeId) {
+  return request(`/api/payer-crm/cases/${encodeURIComponent(disputeId)}/handoff`, accessToken, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': crypto.randomUUID() },
+  })
+}
+
+export async function openCaseNegotiation(accessToken, disputeId, reason) {
+  return request(`/api/payer-crm/cases/${encodeURIComponent(disputeId)}/negotiation/open`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  })
+}
+
+export async function recordNegotiationOffer(accessToken, disputeId, payload) {
+  return request(`/api/payer-crm/cases/${encodeURIComponent(disputeId)}/negotiation/offers`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function recordNegotiationCommunication(accessToken, disputeId, payload) {
+  return request(`/api/payer-crm/cases/${encodeURIComponent(disputeId)}/negotiation/communications`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function failCaseNegotiation(accessToken, disputeId, reason) {
+  return request(`/api/payer-crm/cases/${encodeURIComponent(disputeId)}/negotiation/fail`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  })
+}
+
+export async function recordCaseSettlement(accessToken, disputeId, payload) {
+  return request(`/api/payer-crm/cases/${encodeURIComponent(disputeId)}/settlement`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function fulfillCaseSettlement(accessToken, disputeId, payload) {
+  return request(`/api/payer-crm/cases/${encodeURIComponent(disputeId)}/settlement/fulfill`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function authorizeCaseIdr(accessToken, disputeId, payload) {
+  return request(`/api/payer-crm/cases/${encodeURIComponent(disputeId)}/idr/authorize`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function submitCaseIdr(accessToken, disputeId, payload) {
+  return request(`/api/payer-crm/cases/${encodeURIComponent(disputeId)}/idr/submit`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function recordCaseIdrOutcome(accessToken, disputeId, payload) {
+  return request(`/api/payer-crm/cases/${encodeURIComponent(disputeId)}/idr/outcome`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function closeCrmCase(accessToken, disputeId, closure_notes) {
+  return request(`/api/payer-crm/cases/${encodeURIComponent(disputeId)}/close`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify({ closure_notes }),
+  })
+}

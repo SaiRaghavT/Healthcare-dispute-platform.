@@ -36,6 +36,8 @@ MIGRATIONS = [
     ROOT_DIR / "backend" / "migrations" / "002_create_workflow_executions.sql",
     ROOT_DIR / "backend" / "migrations" / "003_add_workflow_observability.sql",
     ROOT_DIR / "backend" / "migrations" / "004_add_authentication_and_tenants.sql",
+    ROOT_DIR / "backend" / "migrations" / "005_create_claim_lifecycle.sql",
+    ROOT_DIR / "backend" / "migrations" / "006_add_crm_handoff_and_negotiation.sql",
 ]
 
 DEV_ISSUER = os.getenv("OIDC_ISSUER", "http://127.0.0.1:8081")
@@ -99,17 +101,27 @@ def verify_active_database(cur):
 
 
 def apply_migrations(conn):
-    """Apply existing migrations 001 - 004 to healthcare_dispute_dev_db only."""
+    """Apply migrations 001 - 006 safely to healthcare_dispute_dev_db only."""
     with conn.cursor() as cur:
         verify_active_database(cur)
-        cur.execute("SELECT to_regclass('organizations'), to_regclass('organization_memberships')")
-        orgs, mems = cur.fetchone()
-        if orgs is not None and mems is not None:
+        cur.execute(
+            "SELECT to_regclass('organizations'), to_regclass('claims'), to_regclass('crm_dispute_cases')"
+        )
+        orgs, claims_tbl, crm_cases_tbl = cur.fetchone()
+        pending = []
+        if orgs is None:
+            pending = list(MIGRATIONS)
+        else:
+            if claims_tbl is None:
+                pending.append(ROOT_DIR / "backend" / "migrations" / "005_create_claim_lifecycle.sql")
+            if crm_cases_tbl is None:
+                pending.append(ROOT_DIR / "backend" / "migrations" / "006_add_crm_handoff_and_negotiation.sql")
+        if not pending:
             print(f"[*] Migrations already applied to {TARGET_DEV_DB}.")
             return
 
         print(f"[*] Applying migrations to {TARGET_DEV_DB}...")
-        for migration_path in MIGRATIONS:
+        for migration_path in pending:
             if not migration_path.exists():
                 raise FileNotFoundError(f"Migration file not found: {migration_path}")
             print(f"    - Applying {migration_path.name}")

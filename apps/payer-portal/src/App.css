@@ -1459,6 +1459,19 @@ label {
 .lc-alert.error { color: #713B35; background: #F3E1DC; }
 .lc-alert.success { color: #34443A; background: #DCE8DC; }
 .lc-json { max-height: 25rem; overflow: auto; padding: .85rem; border-radius: .5rem; background: #F6F2E8; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .75rem; }
+.lc-kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .65rem; margin: .6rem 0; }
+.lc-kv { padding: .6rem .75rem; border: 1px solid #E9E4D8; border-radius: .55rem; background: #FAF7F0; }
+.lc-kv span { display: block; color: #657269; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; }
+.lc-kv strong { display: block; margin-top: .2rem; color: #34443A; font-size: .92rem; overflow-wrap: anywhere; }
+.lc-agent-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .6rem; }
+.lc-agent-card { padding: .75rem; border: 1px solid #E9E4D8; border-radius: .6rem; background: #fffefa; display: grid; gap: .35rem; }
+.lc-agent-card.unimplemented { background: #F7F5EE; border-style: dashed; opacity: .88; }
+.lc-agent-head { display: flex; justify-content: space-between; align-items: center; gap: .4rem; }
+.lc-subcard { padding: .9rem; border: 1px solid #E9E4D8; border-radius: .65rem; background: #FAF7F0; display: grid; gap: .65rem; }
+.lc-timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: .55rem; }
+.lc-timeline li { padding: .65rem .8rem; border: 1px solid #E9E4D8; border-radius: .55rem; background: #fffefa; }
+.lc-timeline-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; font-size: .82rem; }
+.lc-muted { color: #657269; font-size: .82rem; margin: .25rem 0; }
 
 @media (max-width: 1050px) { .lc-metrics { grid-template-columns: repeat(3,minmax(0,1fr)); } .lc-sidebar { flex-basis: 210px; } }
 @media (max-width: 760px) { .lc-shell { display: block; } .lc-sidebar { position: static; width: 100%; height: auto; } .lc-sidebar nav { grid-template-columns: repeat(2,minmax(0,1fr)); } .lc-sidebar-foot { display: none; } .lc-topbar { padding: .8rem 1rem; } .lc-content { padding: 1rem; } .lc-two-col { grid-template-columns: 1fr; } .lc-form-grid { grid-template-columns: 1fr; } .lc-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } .lc-connect form,.lc-panel-head { align-items: stretch; flex-direction: column; } .lc-filters { flex-direction: column; } }

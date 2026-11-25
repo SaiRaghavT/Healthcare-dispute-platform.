@@ -1,0 +1,723 @@
+import { useState } from 'react'
+
+function StatusPill({ value }) {
+  const tone = ['FAILED', 'REJECTED', 'NOT_IMPLEMENTED', 'DISCREPANCIES_FOUND', 'INVALID', 'INCOMPLETE'].includes(value)
+    ? 'danger'
+    : ['COMPLETED', 'PASSED', 'VALID', 'RECONCILED', 'READY', 'AGREEMENT_REACHED', 'FULFILLED', 'RESOLVED', 'CLOSED', 'AUTHORIZED', 'MATCHES_FOUND', 'FIELDS_EXTRACTED'].includes(value)
+      ? 'success'
+      : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'DETERMINATION_RECORDED'].includes(value)
+        ? 'info'
+        : 'neutral'
+  return <span className={`lc-status ${tone}`}>{value || 'UNKNOWN'}</span>
+}
+
+function Money({ value }) {
+  if (value === null || value === undefined || value === '') return '—'
+  const num = Number(value)
+  return Number.isFinite(num) ? `$${num.toFixed(2)}` : String(value)
+}
+
+function Timestamp({ value }) {
+  if (!value) return '—'
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toLocaleString()
+}
+
+export default function NegotiationWorkspace({
+  caseDetail,
+  busy,
+  onSyncHandoff,
+  onOpenNegotiation,
+  onSubmitOffer,
+  onRecordCommunication,
+  onFailNegotiation,
+  onRecordSettlement,
+  onFulfillSettlement,
+  onAuthorizeIdr,
+  onSubmitIdr,
+  onRecordIdrOutcome,
+  onCloseCase,
+  onReviewAction,
+}) {
+  const [openReason, setOpenReason] = useState('Reviewed PY findings and initiating open negotiation.')
+  const [offerForm, setOfferForm] = useState({ action_type: 'PAYER_OFFER', amount: '', notes: '' })
+  const [commForm, setCommForm] = useState({ party: 'PAYER', channel: 'PORTAL', message: '' })
+  const [failReason, setFailReason] = useState('Open negotiation did not reach mutual agreement.')
+  const [settlementForm, setSettlementForm] = useState({
+    settlement_amount: '',
+    settlement_terms: '',
+    agreed_by_both_parties: false,
+    notes: '',
+  })
+  const [fulfillForm, setFulfillForm] = useState({ fulfillment_reference: '', notes: '' })
+  const [idrAuthForm, setIdrAuthForm] = useState({
+    human_authorized: false,
+    authorization_reason: 'Reviewer verified negotiation failure and authorizes IDR submission.',
+  })
+  const [idrSubmitForm, setIdrSubmitForm] = useState({
+    confirm_human_submission: false,
+    idr_reference: '',
+    submission_notes: 'Human-authorized IDR filing submitted.',
+  })
+  const [idrOutcomeForm, setIdrOutcomeForm] = useState({
+    outcome: 'SPLIT',
+    determination_amount: '',
+    determination_notes: '',
+  })
+  const [closureNotes, setClosureNotes] = useState('All settlement/IDR obligations verified and closed.')
+  const [reviewReason, setReviewReason] = useState('Reviewed Pre-IDR handoff findings.')
+
+  if (!caseDetail) {
+    return (
+      <article className="lc-panel">
+        <h2>Negotiation Workspace</h2>
+        <p className="lc-muted">Select a dispute case from the queue to inspect Pre-IDR findings, offers, communications, settlements, and IDR controls.</p>
+      </article>
+    )
+  }
+
+  const {
+    case: c,
+    dispute,
+    claim,
+    handoff,
+    agentCatalog = [],
+    reviewLifecycle,
+    negotiationEvents = [],
+    allowedActions = [],
+  } = caseDetail
+
+  const outputs = handoff?.outputs || {}
+  const reconciliation = outputs.py03_reconciliation
+  const dataValidation = outputs.py04_validation
+  const paymentValidation = outputs.py06_payment_validation
+  const evidenceReadiness = outputs.py09_evidence_readiness
+  const communicationQuality = outputs.py10_communication_quality
+  const similarDisputes = outputs.py14_similar_disputes
+
+  const offerEvents = negotiationEvents.filter((ev) =>
+    ['OFFER', 'COUNTEROFFER', 'RESPONSE_ACCEPT', 'RESPONSE_REJECT'].includes(ev.event_type),
+  )
+  const commEvents = negotiationEvents.filter((ev) => ev.event_type === 'COMMUNICATION')
+  const can = (action) => allowedActions.includes(action)
+
+  return (
+    <div className="lc-content" style={{ padding: 0 }}>
+      <article className="lc-panel">
+        <div className="lc-panel-head">
+          <div>
+            <h2>Dispute Case · {c.disputeId}</h2>
+            <p className="lc-muted">
+              Handoff v{c.handoffSchemaVersion} · Source: {c.sourceEvent} · Updated: <Timestamp value={c.handoffUpdatedAt} />
+            </p>
+          </div>
+          <div className="lc-actions">
+            <StatusPill value={c.handoffStatus} />
+            <StatusPill value={c.negotiationStatus} />
+            <StatusPill value={c.idrStatus} />
+            <button type="button" className="lc-button secondary" disabled={busy} onClick={() => onSyncHandoff(c.disputeId)}>
+              Sync Pre-IDR Handoff
+            </button>
+          </div>
+        </div>
+
+        <div className="lc-kv-grid">
+          <div className="lc-kv"><span>Claim ID</span><strong>{dispute.claimId || '—'}</strong></div>
+          <div className="lc-kv"><span>Provider</span><strong>{dispute.provider || '—'}</strong></div>
+          <div className="lc-kv"><span>Payer (Tenant)</span><strong>{c.payer}</strong></div>
+          <div className="lc-kv"><span>Workflow Execution</span><strong>{c.workflowExecutionId || 'Not linked'}</strong></div>
+          <div className="lc-kv"><span>Disputed Amount</span><strong><Money value={dispute.amount} /></strong></div>
+          <div className="lc-kv"><span>Billed / Allowed / Paid</span><strong><Money value={dispute.billedAmount} /> / <Money value={dispute.allowedAmount} /> / <Money value={dispute.paidAmount} /></strong></div>
+          <div className="lc-kv"><span>Received / Deadline</span><strong>{dispute.receivedDate || '—'} / {dispute.deadline || '—'}</strong></div>
+          <div className="lc-kv"><span>Stage &amp; Status</span><strong>{dispute.currentStage} · {dispute.status}</strong></div>
+          <div className="lc-kv"><span>Priority (Intake)</span><strong>{dispute.priority || '—'}</strong></div>
+          <div className="lc-kv"><span>Assigned Reviewer</span><strong>{dispute.assignedUser || 'Unassigned'}</strong></div>
+        </div>
+
+        {claim ? (
+          <div className="lc-subcard" style={{ marginTop: '0.75rem' }}>
+            <strong>Linked Claim Record · {claim.claimNumber} ({claim.status})</strong>
+            <p className="lc-muted">
+              Claim UUID: {claim.claimRecordId} · NPI: {claim.providerNpi} · Billed: <Money value={claim.totalBilled} /> · Allowed: <Money value={claim.totalAllowed} /> · Simulated Payment: <Money value={claim.paymentAmount} /> ({claim.paymentReference || 'N/A'})
+            </p>
+          </div>
+        ) : null}
+      </article>
+
+      <article className="lc-panel">
+        <h2>Pre-IDR Agent Registry &amp; Assessment Status (PY-01 → PY-16)</h2>
+        <p className="lc-muted">
+          Only agents registered in the backend Pre-IDR engine are executed. Unimplemented agents are explicitly marked <code>NOT_IMPLEMENTED</code> without synthetic fallback values.
+        </p>
+        <div className="lc-agent-grid">
+          {agentCatalog.map((agent) => (
+            <div key={agent.agent_id} className={`lc-agent-card ${agent.implemented ? '' : 'unimplemented'}`}>
+              <div className="lc-agent-head">
+                <strong>{agent.agent_id} · {agent.name}</strong>
+                <StatusPill value={agent.execution_status} />
+              </div>
+              <small className="lc-muted">
+                {agent.implemented
+                  ? (agent.available ? 'Persisted output available' : 'Implemented; awaiting workflow run')
+                  : 'Not implemented in agent registry'}
+              </small>
+            </div>
+          ))}
+        </div>
+      </article>
+
+      <div className="lc-two-col">
+        <article className="lc-panel">
+          <h2>Reconciliation, QPA &amp; Payment Findings</h2>
+          <div className="lc-subcard">
+            <div className="lc-panel-head">
+              <strong>PY-03 · Claim Reconciliation</strong>
+              <StatusPill value={reconciliation?.status || 'NOT_RUN'} />
+            </div>
+            {reconciliation ? (
+              <>
+                <p className="lc-muted">Review required: {String(Boolean(reconciliation.review_required))}</p>
+                <details>
+                  <summary>View PY-03 comparisons &amp; summary</summary>
+                  <pre className="lc-json">{JSON.stringify({ summary: reconciliation.summary, comparisons: reconciliation.comparisons }, null, 2)}</pre>
+                </details>
+              </>
+            ) : <p className="lc-muted">No PY-03 reconciliation result persisted yet.</p>}
+          </div>
+
+          <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
+            <div className="lc-panel-head">
+              <strong>PY-05 · QPA Validation</strong>
+              <StatusPill value="NOT_IMPLEMENTED" />
+            </div>
+            <p className="lc-muted">PY-05 is not implemented in the Pre-IDR agent registry; no QPA validation output exists.</p>
+          </div>
+
+          <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
+            <div className="lc-panel-head">
+              <strong>PY-06 · Payment Validation</strong>
+              <StatusPill value={paymentValidation?.status || 'NOT_RUN'} />
+            </div>
+            {paymentValidation ? (
+              <>
+                <p className="lc-muted">
+                  Review required: {String(Boolean(paymentValidation.review_required))} · Issues: {paymentValidation.issues?.length ?? 0} · Warnings: {paymentValidation.warnings?.length ?? 0}
+                </p>
+                <details>
+                  <summary>View PY-06 payment validation &amp; reason codes</summary>
+                  <pre className="lc-json">{JSON.stringify({ summary: paymentValidation.summary, calculated_differences: paymentValidation.calculated_differences, reason_codes: paymentValidation.reason_codes, issues: paymentValidation.issues, warnings: paymentValidation.warnings }, null, 2)}</pre>
+                </details>
+              </>
+            ) : <p className="lc-muted">No PY-06 payment validation result persisted yet.</p>}
+          </div>
+
+          {dataValidation ? (
+            <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
+              <div className="lc-panel-head">
+                <strong>PY-04 · Data Validation</strong>
+                <StatusPill value={dataValidation.status} />
+              </div>
+              <p className="lc-muted">Valid: {String(Boolean(dataValidation.is_valid))} · Issues: {dataValidation.issues?.length ?? 0}</p>
+            </div>
+          ) : null}
+        </article>
+
+        <article className="lc-panel">
+          <h2>Eligibility, Deadlines, Evidence &amp; Similar Disputes</h2>
+          <div className="lc-subcard">
+            <div className="lc-panel-head">
+              <strong>PY-07 Eligibility &amp; PY-08 Deadlines</strong>
+              <StatusPill value="NOT_IMPLEMENTED" />
+            </div>
+            <p className="lc-muted">
+              PY-07 (Eligibility &amp; Pathway) and PY-08 (Deadlines &amp; Compliance) are not implemented. Dispute intake dates: Received {dispute.receivedDate || '—'} · Deadline {dispute.deadline || '—'}.
+            </p>
+          </div>
+
+          <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
+            <div className="lc-panel-head">
+              <strong>PY-09 · Evidence Completeness</strong>
+              <StatusPill value={evidenceReadiness?.readiness_status || 'NOT_RUN'} />
+            </div>
+            {evidenceReadiness ? (
+              <>
+                <p className="lc-muted">
+                  Score: {evidenceReadiness.evidence_score ?? 'N/A'} · Rule source: {evidenceReadiness.evidence_rule_source} · Missing evidence: {(evidenceReadiness.missing_evidence || []).join(', ') || 'None'}
+                </p>
+                <details>
+                  <summary>View PY-09 evidence details</summary>
+                  <pre className="lc-json">{JSON.stringify({ available_evidence: evidenceReadiness.available_evidence, missing_evidence: evidenceReadiness.missing_evidence, findings: evidenceReadiness.findings, recommended_actions: evidenceReadiness.recommended_actions }, null, 2)}</pre>
+                </details>
+              </>
+            ) : <p className="lc-muted">No PY-09 evidence readiness result persisted yet.</p>}
+          </div>
+
+          <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
+            <div className="lc-panel-head">
+              <strong>PY-10 · Communication Quality</strong>
+              <StatusPill value={communicationQuality?.communication_status || 'NOT_RUN'} />
+            </div>
+            {communicationQuality ? (
+              <>
+                <p className="lc-muted">
+                  Tone: {communicationQuality.tone_assessment} · Clarity: {communicationQuality.clarity_score ?? 'N/A'} · Completeness: {communicationQuality.completeness_score ?? 'N/A'}
+                </p>
+                {communicationQuality.generated_draft ? (
+                  <details>
+                    <summary>View PY-10 generated draft</summary>
+                    <pre className="lc-json">{communicationQuality.generated_draft}</pre>
+                  </details>
+                ) : null}
+              </>
+            ) : <p className="lc-muted">No PY-10 communication quality assessment persisted yet.</p>}
+          </div>
+
+          <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
+            <div className="lc-panel-head">
+              <strong>PY-14 · Similar Historical Disputes</strong>
+              <StatusPill value={similarDisputes?.status || 'NOT_RUN'} />
+            </div>
+            {similarDisputes ? (
+              <>
+                <p className="lc-muted">
+                  Matches: {similarDisputes.similar_disputes?.length ?? 0} · Patterns: {(similarDisputes.pattern_categories || []).join(', ') || 'None'}
+                </p>
+                {similarDisputes.historical_resolution_summary ? <p>{similarDisputes.historical_resolution_summary}</p> : null}
+                {similarDisputes.similar_disputes?.length ? (
+                  <details>
+                    <summary>View similar disputes</summary>
+                    <pre className="lc-json">{JSON.stringify(similarDisputes.similar_disputes, null, 2)}</pre>
+                  </details>
+                ) : null}
+              </>
+            ) : <p className="lc-muted">No PY-14 similarity analysis persisted yet.</p>}
+          </div>
+
+          <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
+            <div className="lc-panel-head">
+              <strong>PY-11 Batching · PY-12 Exposure · PY-13 Priority · PY-15 Strategy</strong>
+              <StatusPill value="NOT_IMPLEMENTED" />
+            </div>
+            <p className="lc-muted">
+              PY-11, PY-12, PY-13, and PY-15 are not implemented in the registry. Available intake context: Disputed <Money value={dispute.amount} />, Priority {dispute.priority || '—'}.
+            </p>
+          </div>
+        </article>
+      </div>
+
+      {reviewLifecycle ? (
+        <article className="lc-panel">
+          <div className="lc-panel-head">
+            <h2>Human Reviewer Assessment · {reviewLifecycle.status}</h2>
+            <StatusPill value={reviewLifecycle.status} />
+          </div>
+          <p className="lc-muted">
+            Current reviewer: {reviewLifecycle.current_reviewer || 'Pending'} · Last action: {reviewLifecycle.last_action || '—'} · Human approved: {String(Boolean(reviewLifecycle.human_approved))}
+          </p>
+          {c.workflowExecutionId && onReviewAction ? (
+            <div className="lc-form-grid compact" style={{ margin: '0.5rem 0' }}>
+              <label>
+                Review decision reason
+                <input value={reviewReason} onChange={(e) => setReviewReason(e.target.value)} />
+              </label>
+              <div className="lc-actions">
+                {['APPROVE', 'REQUEST_CHANGES', 'REJECT', 'RESUBMIT'].map((action) => (
+                  <button key={action} type="button" className="lc-button secondary" disabled={busy} onClick={() => onReviewAction(c.workflowExecutionId, action, reviewReason)}>
+                    {action.replaceAll('_', ' ')}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </article>
+      ) : null}
+
+      <div className="lc-two-col">
+        <article className="lc-panel">
+          <h2>Negotiation Controls, Offers &amp; Settlement</h2>
+
+          {can('OPEN_NEGOTIATION') ? (
+            <form
+              className="lc-form-grid compact"
+              onSubmit={(e) => {
+                e.preventDefault()
+                onOpenNegotiation(c.disputeId, openReason)
+              }}
+            >
+              <h3>1. Initiate Open Negotiation</h3>
+              <label>
+                Reviewer opening rationale
+                <input required minLength="3" value={openReason} onChange={(e) => setOpenReason(e.target.value)} />
+              </label>
+              <button className="lc-button primary" disabled={busy}>Open Negotiation</button>
+            </form>
+          ) : null}
+
+          {(can('SUBMIT_PAYER_OFFER') || can('RECORD_PROVIDER_OFFER')) ? (
+            <form
+              className="lc-form-grid compact"
+              onSubmit={(e) => {
+                e.preventDefault()
+                onSubmitOffer(c.disputeId, {
+                  action_type: offerForm.action_type,
+                  amount: offerForm.amount ? offerForm.amount : null,
+                  notes: offerForm.notes,
+                })
+                setOfferForm({ ...offerForm, amount: '', notes: '' })
+              }}
+            >
+              <h3>2. Record Offer / Counteroffer / Response</h3>
+              <label>
+                Action
+                <select value={offerForm.action_type} onChange={(e) => setOfferForm({ ...offerForm, action_type: e.target.value })}>
+                  {can('SUBMIT_PAYER_OFFER') ? <option value="PAYER_OFFER">Payer Offer</option> : null}
+                  {can('SUBMIT_PAYER_OFFER') ? <option value="PAYER_COUNTEROFFER">Payer Counteroffer</option> : null}
+                  <option value="PROVIDER_OFFER">Provider Offer</option>
+                  <option value="PROVIDER_COUNTEROFFER">Provider Counteroffer</option>
+                  {can('ACCEPT_OFFER') ? <option value="ACCEPT">Accept Offer (Human Decision)</option> : null}
+                  {can('REJECT_OFFER') ? <option value="REJECT">Reject Offer (Human Decision)</option> : null}
+                </select>
+              </label>
+              <label>
+                Amount ($)
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required={!['ACCEPT', 'REJECT'].includes(offerForm.action_type)}
+                  value={offerForm.amount}
+                  onChange={(e) => setOfferForm({ ...offerForm, amount: e.target.value })}
+                />
+              </label>
+              <label>
+                Decision notes
+                <input required minLength="3" value={offerForm.notes} onChange={(e) => setOfferForm({ ...offerForm, notes: e.target.value })} />
+              </label>
+              <button className="lc-button primary" disabled={busy}>Record Offer Action</button>
+            </form>
+          ) : null}
+
+          {can('RECORD_SETTLEMENT') ? (
+            <form
+              className="lc-form-grid compact"
+              onSubmit={(e) => {
+                e.preventDefault()
+                onRecordSettlement(c.disputeId, settlementForm)
+              }}
+            >
+              <h3>3. Record Mutual Settlement &amp; Approval</h3>
+              <label>
+                Agreed settlement amount ($)
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={settlementForm.settlement_amount}
+                  onChange={(e) => setSettlementForm({ ...settlementForm, settlement_amount: e.target.value })}
+                />
+              </label>
+              <label>
+                Settlement terms
+                <input
+                  required
+                  minLength="3"
+                  value={settlementForm.settlement_terms}
+                  onChange={(e) => setSettlementForm({ ...settlementForm, settlement_terms: e.target.value })}
+                />
+              </label>
+              <label>
+                Approval notes
+                <input value={settlementForm.notes} onChange={(e) => setSettlementForm({ ...settlementForm, notes: e.target.value })} />
+              </label>
+              <label className="lc-check">
+                <input
+                  type="checkbox"
+                  required
+                  checked={settlementForm.agreed_by_both_parties}
+                  onChange={(e) => setSettlementForm({ ...settlementForm, agreed_by_both_parties: e.target.checked })}
+                />
+                Confirm both parties agreed and human reviewer approves settlement
+              </label>
+              <button className="lc-button primary" disabled={busy}>Approve &amp; Record Settlement</button>
+            </form>
+          ) : null}
+
+          {c.negotiationStatus === 'AGREEMENT_REACHED' ? (
+            <div className="lc-subcard" style={{ marginTop: '0.75rem' }}>
+              <strong>Settlement Summary · <Money value={c.settlementAmount} /></strong>
+              <p className="lc-muted">
+                Approved by: {c.settlementApprovedBy} at <Timestamp value={c.settlementApprovedAt} /> · Fulfillment: {c.settlementFulfillmentStatus}
+              </p>
+              <p>{c.settlementTerms}</p>
+              {can('FULFILL_SETTLEMENT') ? (
+                <form
+                  className="lc-form-grid compact"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    onFulfillSettlement(c.disputeId, fulfillForm)
+                  }}
+                >
+                  <label>
+                    Fulfillment reference
+                    <input required minLength="2" value={fulfillForm.fulfillment_reference} onChange={(e) => setFulfillForm({ ...fulfillForm, fulfillment_reference: e.target.value })} />
+                  </label>
+                  <label>
+                    Fulfillment notes
+                    <input value={fulfillForm.notes} onChange={(e) => setFulfillForm({ ...fulfillForm, notes: e.target.value })} />
+                  </label>
+                  <button className="lc-button primary" disabled={busy}>Mark Settlement Fulfilled</button>
+                </form>
+              ) : null}
+            </div>
+          ) : null}
+
+          {can('FAIL_NEGOTIATION') ? (
+            <form
+              className="lc-form-grid compact"
+              onSubmit={(e) => {
+                e.preventDefault()
+                onFailNegotiation(c.disputeId, failReason)
+              }}
+            >
+              <h3>4. Escalate Failed Negotiation to IDR</h3>
+              <label>
+                Failure reason
+                <input required minLength="3" value={failReason} onChange={(e) => setFailReason(e.target.value)} />
+              </label>
+              <button className="lc-button secondary" disabled={busy}>Mark Negotiation Failed (Proceed to IDR)</button>
+            </form>
+          ) : null}
+
+          {c.negotiationStatus === 'FAILED' ? (
+            <div className="lc-subcard" style={{ marginTop: '0.75rem' }}>
+              <div className="lc-panel-head">
+                <strong>IDR Lifecycle (Human-Controlled)</strong>
+                <StatusPill value={c.idrStatus} />
+              </div>
+              <p className="lc-muted">
+                PY-16 IDR Readiness: <StatusPill value="NOT_IMPLEMENTED" /> (PY-16 is not registered; human reviewer authorization is required before IDR submission).
+              </p>
+              {c.idrAuthorizedBy ? (
+                <p className="lc-muted">Authorized by {c.idrAuthorizedBy} at <Timestamp value={c.idrAuthorizedAt} /> — {c.idrAuthorizationReason}</p>
+              ) : null}
+              {c.idrSubmittedBy ? (
+                <p className="lc-muted">Submitted by {c.idrSubmittedBy} at <Timestamp value={c.idrSubmittedAt} /> (Ref: {c.idrReference})</p>
+              ) : null}
+              {c.idrDeterminationOutcome ? (
+                <p><strong>Determination:</strong> {c.idrDeterminationOutcome} · <Money value={c.idrDeterminationAmount} /> — {c.idrDeterminationNotes}</p>
+              ) : null}
+
+              {can('AUTHORIZE_IDR') ? (
+                <form
+                  className="lc-form-grid compact"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    onAuthorizeIdr(c.disputeId, idrAuthForm)
+                  }}
+                >
+                  <label className="lc-check">
+                    <input
+                      type="checkbox"
+                      required
+                      checked={idrAuthForm.human_authorized}
+                      onChange={(e) => setIdrAuthForm({ ...idrAuthForm, human_authorized: e.target.checked })}
+                    />
+                    Human reviewer explicitly authorizes IDR submission
+                  </label>
+                  <label>
+                    Authorization reason
+                    <input required minLength="3" value={idrAuthForm.authorization_reason} onChange={(e) => setIdrAuthForm({ ...idrAuthForm, authorization_reason: e.target.value })} />
+                  </label>
+                  <button className="lc-button primary" disabled={busy}>Authorize IDR</button>
+                </form>
+              ) : null}
+
+              {can('SUBMIT_IDR') ? (
+                <form
+                  className="lc-form-grid compact"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    onSubmitIdr(c.disputeId, idrSubmitForm)
+                  }}
+                >
+                  <label className="lc-check">
+                    <input
+                      type="checkbox"
+                      required
+                      checked={idrSubmitForm.confirm_human_submission}
+                      onChange={(e) => setIdrSubmitForm({ ...idrSubmitForm, confirm_human_submission: e.target.checked })}
+                    />
+                    Confirm human IDR filing submission
+                  </label>
+                  <label>
+                    IDR filing reference
+                    <input required minLength="3" value={idrSubmitForm.idr_reference} onChange={(e) => setIdrSubmitForm({ ...idrSubmitForm, idr_reference: e.target.value })} />
+                  </label>
+                  <label>
+                    Submission notes
+                    <input required minLength="3" value={idrSubmitForm.submission_notes} onChange={(e) => setIdrSubmitForm({ ...idrSubmitForm, submission_notes: e.target.value })} />
+                  </label>
+                  <button className="lc-button primary" disabled={busy}>Submit IDR</button>
+                </form>
+              ) : null}
+
+              {can('RECORD_IDR_OUTCOME') ? (
+                <form
+                  className="lc-form-grid compact"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    onRecordIdrOutcome(c.disputeId, idrOutcomeForm)
+                  }}
+                >
+                  <label>
+                    Determination outcome
+                    <select value={idrOutcomeForm.outcome} onChange={(e) => setIdrOutcomeForm({ ...idrOutcomeForm, outcome: e.target.value })}>
+                      <option value="PAYER_PREVAILED">Payer Prevailed</option>
+                      <option value="PROVIDER_PREVAILED">Provider Prevailed</option>
+                      <option value="SPLIT">Split Decision</option>
+                      <option value="SETTLED_IN_IDR">Settled in IDR</option>
+                      <option value="DISMISSED">Dismissed</option>
+                    </select>
+                  </label>
+                  <label>
+                    Determination amount ($)
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      required
+                      value={idrOutcomeForm.determination_amount}
+                      onChange={(e) => setIdrOutcomeForm({ ...idrOutcomeForm, determination_amount: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Determination notes
+                    <input required minLength="3" value={idrOutcomeForm.determination_notes} onChange={(e) => setIdrOutcomeForm({ ...idrOutcomeForm, determination_notes: e.target.value })} />
+                  </label>
+                  <button className="lc-button primary" disabled={busy}>Record IDR Outcome</button>
+                </form>
+              ) : null}
+            </div>
+          ) : null}
+
+          {can('CLOSE_CASE') ? (
+            <form
+              className="lc-form-grid compact"
+              onSubmit={(e) => {
+                e.preventDefault()
+                onCloseCase(c.disputeId, closureNotes)
+              }}
+            >
+              <h3>Close Dispute Case</h3>
+              <label>
+                Closure notes
+                <input required minLength="3" value={closureNotes} onChange={(e) => setClosureNotes(e.target.value)} />
+              </label>
+              <button className="lc-button primary" disabled={busy}>Close Case</button>
+            </form>
+          ) : null}
+        </article>
+
+        <article className="lc-panel">
+          <h2>Offers, Communications &amp; Audit Trail</h2>
+
+          {can('RECORD_COMMUNICATION') ? (
+            <form
+              className="lc-form-grid compact"
+              style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}
+              onSubmit={(e) => {
+                e.preventDefault()
+                onRecordCommunication(c.disputeId, commForm)
+                setCommForm({ ...commForm, message: '' })
+              }}
+            >
+              <label>
+                Party
+                <select value={commForm.party} onChange={(e) => setCommForm({ ...commForm, party: e.target.value })}>
+                  <option value="PAYER">Payer</option>
+                  <option value="PROVIDER">Provider</option>
+                  <option value="REVIEWER">Reviewer</option>
+                </select>
+              </label>
+              <label>
+                Channel
+                <select value={commForm.channel} onChange={(e) => setCommForm({ ...commForm, channel: e.target.value })}>
+                  <option value="PORTAL">Portal</option>
+                  <option value="EMAIL">Email</option>
+                  <option value="PHONE">Phone</option>
+                  <option value="LETTER">Letter</option>
+                  <option value="INTERNAL_NOTE">Internal Note</option>
+                </select>
+              </label>
+              <label>
+                Communication message
+                <input required minLength="3" value={commForm.message} onChange={(e) => setCommForm({ ...commForm, message: e.target.value })} />
+              </label>
+              <button className="lc-button secondary" disabled={busy}>Log Communication</button>
+            </form>
+          ) : null}
+
+          <div className="lc-subcard" style={{ marginTop: '0.75rem' }}>
+            <strong>Offer &amp; Counteroffer History ({offerEvents.length})</strong>
+            {offerEvents.length ? (
+              <ul className="lc-timeline">
+                {offerEvents.map((ev) => (
+                  <li key={ev.id}>
+                    <div className="lc-timeline-head">
+                      <strong>{ev.party} · {ev.decision || ev.event_type}</strong>
+                      <span>{ev.amount ? <Money value={ev.amount} /> : '—'} · <Timestamp value={ev.created_at} /></span>
+                    </div>
+                    <p className="lc-muted">{ev.message} (by {ev.actor_subject} [{ev.actor_role}])</p>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="lc-muted">No offers or counteroffers recorded yet.</p>}
+          </div>
+
+          <div className="lc-subcard" style={{ marginTop: '0.75rem' }}>
+            <strong>Negotiation Communications ({commEvents.length})</strong>
+            {commEvents.length ? (
+              <ul className="lc-timeline">
+                {commEvents.map((ev) => (
+                  <li key={ev.id}>
+                    <div className="lc-timeline-head">
+                      <strong>{ev.party} ({ev.metadata?.channel || 'PORTAL'})</strong>
+                      <span><Timestamp value={ev.created_at} /></span>
+                    </div>
+                    <p>{ev.message}</p>
+                    <small className="lc-muted">Logged by {ev.actor_subject} [{ev.actor_role}]</small>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="lc-muted">No negotiation communications logged yet.</p>}
+          </div>
+
+          <div className="lc-subcard" style={{ marginTop: '0.75rem' }}>
+            <strong>Full Negotiation &amp; Reviewer Audit Trail ({negotiationEvents.length} CRM events · {dispute.auditHistory?.length ?? 0} Dispute audit entries)</strong>
+            <ul className="lc-timeline">
+              {negotiationEvents.map((ev) => (
+                <li key={ev.id}>
+                  <div className="lc-timeline-head">
+                    <strong>{ev.event_type} ({ev.party})</strong>
+                    <span><Timestamp value={ev.created_at} /></span>
+                  </div>
+                  <p className="lc-muted">{ev.message || ev.decision || 'Recorded'} · {ev.actor_subject} [{ev.actor_role}]</p>
+                </li>
+              ))}
+              {(dispute.auditHistory || []).map((entry, idx) => (
+                <li key={`${entry.timestamp}-${idx}`}>
+                  <div className="lc-timeline-head">
+                    <strong>DISPUTE_AUDIT</strong>
+                    <span><Timestamp value={entry.timestamp} /></span>
+                  </div>
+                  <p className="lc-muted">{entry.action} · {entry.user}</p>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </article>
+      </div>
+    </div>
+  )
+}

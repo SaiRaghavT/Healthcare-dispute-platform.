@@ -1,5 +1,6 @@
 """Durable workflow execution records with encrypted PHI-bearing state."""
 
+from collections.abc import Mapping
 import base64
 import json
 import hashlib
@@ -14,6 +15,9 @@ from backend.app.core.database import get_db_connection
 from backend.app.core.workflow_crypto import (
     decrypt_workflow_value,
     encrypt_workflow_value,
+)
+from backend.app.modules.payer_crm.repositories.crm_repository import (
+    upsert_case_in_cursor,
 )
 from backend.app.modules.payer_preidr.services.financial_amount_service import (
     json_dumps_with_decimals,
@@ -409,6 +413,23 @@ def checkpoint(
                         UUID(organization_id),
                     ),
                 )
+                dispute_snapshot = workflow_state.get("dispute")
+                if dispute_id and isinstance(dispute_snapshot, Mapping):
+                    upsert_case_in_cursor(
+                        cursor,
+                        dispute=dispute_snapshot,
+                        organization_id=organization_id,
+                        source_event=(
+                            "WORKFLOW_FINALIZE"
+                            if stage == "FINALIZE"
+                            else "WORKFLOW_CHECKPOINT"
+                        ),
+                        workflow_execution_id=execution_id,
+                        workflow_state=workflow_state,
+                        agent_status=agent_status,
+                        workflow_status=overall_status,
+                        errors=errors,
+                    )
     finally:
         connection.close()
 

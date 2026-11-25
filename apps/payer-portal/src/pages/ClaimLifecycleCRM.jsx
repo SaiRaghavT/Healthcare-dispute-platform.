@@ -1,26 +1,40 @@
 import { useEffect, useMemo, useState } from 'react'
+import NegotiationWorkspace from '../components/NegotiationWorkspace'
 import {
   adjudicateClaim,
+  authorizeCaseIdr,
+  closeCrmCase,
+  failCaseNegotiation,
+  fulfillCaseSettlement,
   getClaim,
   getClaimDashboard,
   getClaimPayments,
   getClaimRemittances,
   getClaims,
+  getCrmCaseDetail,
+  getCrmCases,
   getCrmDisputes,
   getLlmConfigurationStatus,
   getWorkflowResult,
   getWorkflowReview,
   initiateClaimDispute,
+  openCaseNegotiation,
+  recordCaseIdrOutcome,
+  recordCaseSettlement,
+  recordNegotiationCommunication,
+  recordNegotiationOffer,
   runPreIdrWorkflow,
   simulateClaimPayment,
+  submitCaseIdr,
   submitWorkflowReview,
   submitClaim,
+  syncCrmCaseHandoff,
 } from '../services/crmApi'
 import { getOidcManager, handleOidcRedirect } from '../services/oidcClient'
 
 const claimStages = ['SUBMITTED', 'VALIDATED', 'ADJUDICATED', 'PAYMENT_PROCESSED', 'REMITTANCE_GENERATED']
 const disputeStages = ['INITIATED', 'REGISTERED', 'RECONCILED', 'VALIDATED', 'PRE_IDR_PREPARED', 'HUMAN_REVIEW', 'NEGOTIATION_IDR']
-const nav = ['Dashboard', 'Claims', 'Payments', 'Remittance', 'Disputes', 'Agent Monitoring', 'Reports']
+const nav = ['Dashboard', 'Claims', 'Payments', 'Remittance', 'Disputes', 'Negotiation', 'Agent Monitoring', 'Reports']
 
 function errorMessage(error) {
   return error instanceof Error ? error.message : 'The request could not be completed.'
@@ -61,6 +75,8 @@ export default function ClaimLifecycleCRM() {
   const [payments, setPayments] = useState([])
   const [remittances, setRemittances] = useState([])
   const [disputes, setDisputes] = useState([])
+  const [cases, setCases] = useState([])
+  const [caseDetail, setCaseDetail] = useState(null)
   const [dashboard, setDashboard] = useState(null)
   const [llmStatus, setLlmStatus] = useState(null)
   const [selectedId, setSelectedId] = useState('')
@@ -89,14 +105,15 @@ export default function ClaimLifecycleCRM() {
   )), [disputes, query])
 
   const refreshAll = async (accessToken) => {
-    const [claimPage, paymentPage, remitPage, disputePage, summary, llm] = await Promise.all([
+    const [claimPage, paymentPage, remitPage, disputePage, casePage, summary, llm] = await Promise.all([
       getClaims(accessToken), getClaimPayments(accessToken), getClaimRemittances(accessToken),
-      getCrmDisputes(accessToken), getClaimDashboard(accessToken), getLlmConfigurationStatus(accessToken),
+      getCrmDisputes(accessToken), getCrmCases(accessToken), getClaimDashboard(accessToken), getLlmConfigurationStatus(accessToken),
     ])
     setClaims(claimPage.claims)
     setPayments(paymentPage.payments)
     setRemittances(remitPage.remittances)
     setDisputes(disputePage.disputes)
+    setCases(casePage.cases || [])
     setDashboard(summary)
     setLlmStatus(llm)
     setSelectedId((current) => claimPage.claims.some((item) => item.id === current) ? current : (claimPage.claims[0]?.id ?? ''))
@@ -166,7 +183,7 @@ export default function ClaimLifecycleCRM() {
       manager?.stopSilentRenew()
       return manager?.removeUser()
     }).catch(() => {})
-    setToken(''); setTokenDraft(''); setClaims([]); setPayments([]); setRemittances([]); setDisputes([])
+    setToken(''); setTokenDraft(''); setClaims([]); setPayments([]); setRemittances([]); setDisputes([]); setCases([]); setCaseDetail(null)
     setDashboard(null); setLlmStatus(null); setSelectedId(''); setSelectedClaim(null); setSelectedDispute(null)
     setWorkflowResult(null); setReview(null); setNotice(''); setError('')
   }
@@ -293,6 +310,42 @@ export default function ClaimLifecycleCRM() {
     finally { setBusy(false) }
   }
 
+  const selectCase = async (disputeId, switchToTab = false) => {
+    if (!token || !disputeId) return
+    setBusy(true); setError('')
+    try {
+      const detail = await getCrmCaseDetail(token, disputeId)
+      setCaseDetail(detail)
+      if (switchToTab) setActivePage('Negotiation')
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
+  const runWorkspaceMutation = async (fn, successMessage) => {
+    setBusy(true); setError('')
+    try {
+      const updated = await fn()
+      setCaseDetail(updated)
+      await refreshAll(token)
+      if (successMessage) setNotice(successMessage)
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
+  const handleWorkspaceReview = async (workflowId, action, reason) => {
+    setBusy(true); setError('')
+    try {
+      const result = await submitWorkflowReview(token, workflowId, action, reason)
+      setReview(result)
+      if (caseDetail?.case?.disputeId) {
+        setCaseDetail(await getCrmCaseDetail(token, caseDetail.case.disputeId))
+      }
+      await refreshAll(token)
+      setNotice(`Reviewer action ${action} recorded.`)
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
   const claimActiveStage = (claim) => claim.status === 'REMITTANCE_GENERATED' ? 'REMITTANCE_GENERATED'
     : claim.status === 'ADJUDICATED' ? 'ADJUDICATED' : claim.status
   const disputeActiveStage = (dispute) => {
@@ -354,7 +407,52 @@ export default function ClaimLifecycleCRM() {
 
           {token && activePage === 'Remittance' ? <article className="lc-panel"><h2>Remittance records</h2><p>Generated records are labeled simulated 835 summaries and are not sent to a clearinghouse.</p><DataTable headers={['Claim', 'Claim number', 'Payment', 'Format', 'Created', 'Details']} rows={remittances.map((item) => <tr key={item.id}><td>{item.claim_id}</td><td>{item.claim_number}</td><td>{item.payment_id}</td><td>SIMULATED_835_SUMMARY</td><td>{item.created_at}</td><td><details><summary>View</summary><pre className="lc-json">{JSON.stringify(item.remittance, null, 2)}</pre></details></td></tr>)} /></article> : null}
 
-          {token && activePage === 'Disputes' ? <div className="lc-two-col"><article className="lc-panel"><div className="lc-panel-head"><h2>Disputes</h2><input placeholder="Search disputes" value={query} onChange={(e) => setQuery(e.target.value)} /></div><DataTable headers={['Dispute', 'Claim', 'Provider', 'Stage', 'Status']} rows={filteredDisputes.map((dispute) => <tr key={dispute.id} className={selectedDispute?.id === dispute.id ? 'selected' : ''} onClick={() => selectDispute(dispute)}><td>{dispute.id}</td><td>{dispute.claimId}</td><td>{dispute.provider}</td><td>{dispute.currentStage}</td><td><Status value={dispute.workflowStatus || dispute.status} /></td></tr>)} /></article><article className="lc-panel"><h2>Dispute lifecycle</h2>{selectedDispute ? <><Lifecycle title="Dispute lifecycle" stages={disputeStages} active={disputeActiveStage(selectedDispute)} /><p>Related claim: {selectedDispute.claimRecordId || 'No linked claim record'}</p><p>Workflow: {selectedDispute.workflowStatus || 'Not started'}</p>{workflowResult ? <details><summary>Persisted PY agent results</summary><pre className="lc-json">{JSON.stringify(workflowResult, null, 2)}</pre></details> : null}{review ? <><h3>Human review · {review.status}</h3><label>Reason<input value={reviewReason} onChange={(e) => setReviewReason(e.target.value)} /></label><div className="lc-actions">{review.allowed_actions.map((action) => <button className="lc-button secondary" key={action} disabled={busy} onClick={() => reviewAction(action)}>{action.replaceAll('_', ' ')}</button>)}</div></> : null}</> : <p>Select a dispute to inspect linked workflow and review history.</p>}</article></div> : null}
+          {token && activePage === 'Disputes' ? <div className="lc-two-col"><article className="lc-panel"><div className="lc-panel-head"><h2>Disputes</h2><input placeholder="Search disputes" value={query} onChange={(e) => setQuery(e.target.value)} /></div><DataTable headers={['Dispute', 'Claim', 'Provider', 'Stage', 'Status']} rows={filteredDisputes.map((dispute) => <tr key={dispute.id} className={selectedDispute?.id === dispute.id ? 'selected' : ''} onClick={() => selectDispute(dispute)}><td>{dispute.id}</td><td>{dispute.claimId}</td><td>{dispute.provider}</td><td>{dispute.currentStage}</td><td><Status value={dispute.workflowStatus || dispute.status} /></td></tr>)} /></article><article className="lc-panel"><h2>Dispute lifecycle</h2>{selectedDispute ? <><Lifecycle title="Dispute lifecycle" stages={disputeStages} active={disputeActiveStage(selectedDispute)} /><p>Related claim: {selectedDispute.claimRecordId || 'No linked claim record'}</p><p>Workflow: {selectedDispute.workflowStatus || 'Not started'}</p><div className="lc-actions" style={{ marginBottom: '0.75rem' }}><button type="button" className="lc-button primary" disabled={busy} onClick={() => selectCase(selectedDispute.id, true)}>Open Negotiation Workspace</button></div>{workflowResult ? <details><summary>Persisted PY agent results</summary><pre className="lc-json">{JSON.stringify(workflowResult, null, 2)}</pre></details> : null}{review ? <><h3>Human review · {review.status}</h3><label>Reason<input value={reviewReason} onChange={(e) => setReviewReason(e.target.value)} /></label><div className="lc-actions">{review.allowed_actions.map((action) => <button className="lc-button secondary" key={action} disabled={busy} onClick={() => reviewAction(action)}>{action.replaceAll('_', ' ')}</button>)}</div></> : null}</> : <p>Select a dispute to inspect linked workflow and review history.</p>}</article></div> : null}
+
+          {token && activePage === 'Negotiation' ? <>
+            <article className="lc-panel">
+              <div className="lc-panel-head">
+                <h2>CRM Negotiation Cases</h2>
+                <input placeholder="Search cases" value={query} onChange={(e) => setQuery(e.target.value)} />
+              </div>
+              <DataTable
+                headers={['Dispute', 'Claim', 'Provider', 'Handoff', 'Negotiation', 'IDR', 'Amount']}
+                rows={cases
+                  .filter((item) => `${item.disputeId} ${item.claimId} ${item.provider}`.toLowerCase().includes(query.toLowerCase()))
+                  .map((item) => (
+                    <tr
+                      key={item.disputeId}
+                      className={caseDetail?.case?.disputeId === item.disputeId ? 'selected' : ''}
+                      onClick={() => selectCase(item.disputeId)}
+                    >
+                      <td>{item.disputeId}</td>
+                      <td>{item.claimId}</td>
+                      <td>{item.provider}</td>
+                      <td><Status value={item.handoffStatus} /></td>
+                      <td><Status value={item.negotiationStatus} /></td>
+                      <td><Status value={item.idrStatus} /></td>
+                      <td>{item.amount ? `$${item.amount}` : '—'}</td>
+                    </tr>
+                  ))}
+              />
+            </article>
+            <NegotiationWorkspace
+              caseDetail={caseDetail}
+              busy={busy}
+              onSyncHandoff={(id) => runWorkspaceMutation(() => syncCrmCaseHandoff(token, id), 'Pre-IDR handoff synchronized.')}
+              onOpenNegotiation={(id, reason) => runWorkspaceMutation(() => openCaseNegotiation(token, id, reason), 'Open negotiation initiated.')}
+              onSubmitOffer={(id, payload) => runWorkspaceMutation(() => recordNegotiationOffer(token, id, payload), 'Negotiation offer action recorded.')}
+              onRecordCommunication={(id, payload) => runWorkspaceMutation(() => recordNegotiationCommunication(token, id, payload), 'Negotiation communication logged.')}
+              onFailNegotiation={(id, reason) => runWorkspaceMutation(() => failCaseNegotiation(token, id, reason), 'Negotiation marked failed; moved to IDR Management.')}
+              onRecordSettlement={(id, payload) => runWorkspaceMutation(() => recordCaseSettlement(token, id, payload), 'Settlement approved and recorded.')}
+              onFulfillSettlement={(id, payload) => runWorkspaceMutation(() => fulfillCaseSettlement(token, id, payload), 'Settlement fulfillment recorded.')}
+              onAuthorizeIdr={(id, payload) => runWorkspaceMutation(() => authorizeCaseIdr(token, id, payload), 'Human IDR authorization recorded.')}
+              onSubmitIdr={(id, payload) => runWorkspaceMutation(() => submitCaseIdr(token, id, payload), 'IDR submission recorded.')}
+              onRecordIdrOutcome={(id, payload) => runWorkspaceMutation(() => recordCaseIdrOutcome(token, id, payload), 'IDR determination outcome recorded.')}
+              onCloseCase={(id, notes) => runWorkspaceMutation(() => closeCrmCase(token, id, notes), 'Dispute case closed.')}
+              onReviewAction={handleWorkspaceReview}
+            />
+          </> : null}
 
           {token && activePage === 'Agent Monitoring' ? <article className="lc-panel"><h2>Claim and dispute agent execution</h2><DataTable headers={['Record', 'CL-01 Intake', 'CL-02 Adjudication', 'CL-03 Payment/remittance', 'PY workflow']} rows={claims.map((claim) => <tr key={claim.id}><td>{claim.claim_number}</td><td><Status value={claim.agent_status?.['CL-01']} /></td><td><Status value={claim.agent_status?.['CL-02']} /></td><td><Status value={claim.agent_status?.['CL-03']} /></td><td>{disputes.find((item) => item.claimRecordId === claim.id)?.workflowStatus || 'Not initiated'}</td></tr>)} /></article> : null}
 
