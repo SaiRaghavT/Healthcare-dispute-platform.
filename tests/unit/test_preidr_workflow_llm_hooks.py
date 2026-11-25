@@ -108,6 +108,20 @@ def _synthetic_workflow_fixtures():
         "missing_information": [],
         "explanation": "Eligible.",
     }
+    deadline_compliance = {
+        "agent_id": "PY-08",
+        "agent_name": "Deadline & Compliance",
+        "status": "COMPLETED",
+        "review_required": False,
+        "selected_pathway": "FEDERAL_IDR",
+        "deadlines": [],
+        "upcoming_deadlines": [],
+        "overdue_deadlines": [],
+        "completed_deadlines": [],
+        "compliance_findings": [],
+        "missing_information": [],
+        "explanation": "Compliant.",
+    }
     evidence_readiness = {
         "agent_id": "PY-09",
         "readiness_status": "INCOMPLETE",
@@ -168,6 +182,7 @@ def _synthetic_workflow_fixtures():
         "validation": validation,
         "payment_validation": payment_validation,
         "eligibility_pathway": eligibility_pathway,
+        "deadline_compliance": deadline_compliance,
         "evidence_readiness": evidence_readiness,
         "communication_quality": communication_quality,
         "similar_dispute": similar_dispute,
@@ -218,6 +233,11 @@ def _run_workflow_with_fixtures(fixtures, extra_state=None):
             workflow.eligibility_pathway_agent,
             "evaluate",
             return_value=dict(fixtures["eligibility_pathway"]),
+        ),
+        patch.object(
+            workflow.deadline_compliance_agent,
+            "evaluate",
+            return_value=dict(fixtures["deadline_compliance"]),
         ),
         patch.object(workflow.evidence_readiness_agent, "assess", return_value=dict(fixtures["evidence_readiness"])),
         patch.object(

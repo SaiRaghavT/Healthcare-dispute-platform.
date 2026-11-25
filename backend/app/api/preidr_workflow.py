@@ -92,6 +92,7 @@ class WorkflowData(BaseModel):
     qpa_validation_result: dict[str, Any] | None = None
     payment_validation_result: dict[str, Any] | None = None
     eligibility_pathway_result: dict[str, Any] | None = None
+    deadline_compliance_result: dict[str, Any] | None = None
     evidence_readiness_result: dict[str, Any] | None = None
     communication_quality_result: dict[str, Any] | None = None
     similar_dispute_result: dict[str, Any] | None = None
@@ -164,6 +165,7 @@ def _workflow_response(
                 "qpa_validation_result",
                 "payment_validation_result",
                 "eligibility_pathway_result",
+                "deadline_compliance_result",
                 "evidence_readiness_result",
                 "communication_quality_result",
                 "similar_dispute_result",
@@ -242,6 +244,14 @@ async def run_preidr_workflow(
         default=None,
         description="Optional JSON object containing versioned PY-07 eligibility rules",
     ),
+    deadline_input: str | None = Form(
+        default=None,
+        description="Optional JSON object containing PY-08 trigger dates, recorded events, or timezone",
+    ),
+    deadline_rules: str | None = Form(
+        default=None,
+        description="Optional JSON object containing versioned PY-08 deadline rules",
+    ),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     """Run or safely resume the durable payer Pre-IDR workflow."""
@@ -302,6 +312,36 @@ async def run_preidr_workflow(
             if not isinstance(loaded_rules, dict):
                 raise HTTPException(status_code=400, detail="eligibility_rules must be a JSON object.")
             parsed_elig_rules = loaded_rules
+        parsed_deadline_input: dict[str, Any] | None = None
+        if deadline_input is not None:
+            if len(deadline_input.encode("utf-8")) > MAX_INTAKE_JSON_SIZE:
+                raise HTTPException(status_code=413, detail="Deadline input payload is too large.")
+            try:
+                loaded_dl_in = json.loads(
+                    deadline_input,
+                    parse_float=Decimal,
+                    parse_constant=_reject_nonfinite_json,
+                )
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise HTTPException(status_code=400, detail="deadline_input must be a valid JSON object.") from exc
+            if not isinstance(loaded_dl_in, dict):
+                raise HTTPException(status_code=400, detail="deadline_input must be a JSON object.")
+            parsed_deadline_input = loaded_dl_in
+        parsed_deadline_rules: dict[str, Any] | None = None
+        if deadline_rules is not None:
+            if len(deadline_rules.encode("utf-8")) > MAX_INTAKE_JSON_SIZE:
+                raise HTTPException(status_code=413, detail="Deadline rules payload is too large.")
+            try:
+                loaded_dl_rules = json.loads(
+                    deadline_rules,
+                    parse_float=Decimal,
+                    parse_constant=_reject_nonfinite_json,
+                )
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise HTTPException(status_code=400, detail="deadline_rules must be a valid JSON object.") from exc
+            if not isinstance(loaded_dl_rules, dict):
+                raise HTTPException(status_code=400, detail="deadline_rules must be a JSON object.")
+            parsed_deadline_rules = loaded_dl_rules
         try:
             intake_payload = json.loads(
                 dispute,
@@ -423,6 +463,20 @@ async def run_preidr_workflow(
                 b"\0eligibility_rules\0"
                 + json_dumps_with_decimals(
                     parsed_elig_rules, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                ).encode("utf-8")
+            )
+        if parsed_deadline_input is not None:
+            request_material += (
+                b"\0deadline_input\0"
+                + json_dumps_with_decimals(
+                    parsed_deadline_input, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                ).encode("utf-8")
+            )
+        if parsed_deadline_rules is not None:
+            request_material += (
+                b"\0deadline_rules\0"
+                + json_dumps_with_decimals(
+                    parsed_deadline_rules, sort_keys=True, separators=(",", ":"), ensure_ascii=False
                 ).encode("utf-8")
             )
         request_hash = hashlib.sha256(request_material).hexdigest()
@@ -588,6 +642,8 @@ async def run_preidr_workflow(
                     **({"qpa_input": parsed_qpa_input} if parsed_qpa_input is not None else {}),
                     **({"eligibility_input": parsed_elig_input} if parsed_elig_input is not None else {}),
                     **({"eligibility_rules": parsed_elig_rules} if parsed_elig_rules is not None else {}),
+                    **({"deadline_input": parsed_deadline_input} if parsed_deadline_input is not None else {}),
+                    **({"deadline_rules": parsed_deadline_rules} if parsed_deadline_rules is not None else {}),
                     "agent_status": statuses,
                     "errors": errors,
                 }

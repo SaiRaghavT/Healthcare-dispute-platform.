@@ -4,7 +4,7 @@ from backend.app.api.preidr_workflow import _workflow_response
 from backend.app.modules.payer_preidr.graph import preidr_workflow_graph
 
 
-_AGENTS = ("PY-01", "PY-02", "PY-03", "PY-04", "PY-05", "PY-06", "PY-07", "PY-09", "PY-10", "PY-14")
+_AGENTS = ("PY-01", "PY-02", "PY-03", "PY-04", "PY-05", "PY-06", "PY-07", "PY-08", "PY-09", "PY-10", "PY-14")
 
 
 def test_missing_py03_result_is_rejected_before_downstream_execution(monkeypatch):
@@ -61,6 +61,7 @@ def test_missing_py03_result_is_rejected_before_downstream_execution(monkeypatch
     assert result["agent_status"]["PY-04"] == "SKIPPED"
     assert result["agent_status"]["PY-06"] == "SKIPPED"
     assert result["agent_status"]["PY-07"] == "SKIPPED"
+    assert result["agent_status"]["PY-08"] == "SKIPPED"
     assert result["errors"][-1]["failure_category"] == "PERMANENT_PROCESSING"
     assert result["agent_status"]["PY-09"] == "SKIPPED"
     assert result["workflow_status"] == "PARTIAL"
@@ -98,6 +99,11 @@ def test_api_distinguishes_execution_completion_from_business_failure():
         "eligibility_pathway_result": {
             "agent_id": "PY-07",
             "status": "ELIGIBLE",
+            "review_required": False,
+        },
+        "deadline_compliance_result": {
+            "agent_id": "PY-08",
+            "status": "COMPLETED",
             "review_required": False,
         },
         "evidence_readiness_result": {

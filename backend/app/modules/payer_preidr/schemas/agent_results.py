@@ -94,6 +94,85 @@ class EligibilityPathwayResult(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class DeadlineComplianceInput(AgentInput):
+    dispute: dict[str, Any]
+    document_result: dict[str, Any] | None = None
+    document_results: list[Any] | None = None
+    reconciliation_result: dict[str, Any] | None = None
+    validation_result: dict[str, Any] | None = None
+    qpa_validation_result: dict[str, Any] | None = None
+    payment_validation_result: dict[str, Any] | None = None
+    eligibility_pathway_result: dict[str, Any] | None = None
+    deadline_input: dict[str, Any] | None = None
+    deadline_rules: dict[str, Any] | None = None
+    crm_events: list[dict[str, Any]] | None = None
+
+
+class DeadlineRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    deadline_id: str
+    deadline_name: str
+    stage: str
+    trigger_event: str
+    trigger_date: str | None = None
+    due_date: str | None = None
+    calculation_method: Literal[
+        "CALENDAR_DAYS", "BUSINESS_DAYS", "EXPLICIT_DATE", "NOT_CONFIGURED"
+    ]
+    offset_value: int | None = None
+    rule_id: str
+    rule_version: str
+    rule_effective_date: str | None = None
+    rule_provenance: Literal["CONFIGURED", "NOT_CONFIGURED"]
+    status: Literal[
+        "UPCOMING",
+        "DUE_SOON",
+        "OVERDUE",
+        "COMPLETED",
+        "NOT_APPLICABLE",
+        "UNABLE_TO_CALCULATE",
+    ]
+    completed_at: str | None = None
+    remaining_days: int | None = None
+    overdue_days: int | None = None
+    timezone: str
+    explanation: str
+    recommended_action: str | None = None
+    calculation_inputs: dict[str, Any] = Field(default_factory=dict)
+
+
+class DeadlineComplianceResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: Literal["PY-08"] = "PY-08"
+    agent_name: Literal["Deadline & Compliance"] = "Deadline & Compliance"
+    status: Literal[
+        "COMPLETED",
+        "NEEDS_ATTENTION",
+        "OVERDUE",
+        "UNABLE_TO_CALCULATE",
+        "NEEDS_REVIEW",
+    ]
+    review_required: bool
+    dispute_id: str | None = None
+    claim_id: str | None = None
+    selected_pathway: str | None = None
+    eligibility_reference: dict[str, Any] = Field(default_factory=dict)
+    deadlines: list[dict[str, Any]] = Field(default_factory=list)
+    upcoming_deadlines: list[dict[str, Any]] = Field(default_factory=list)
+    overdue_deadlines: list[dict[str, Any]] = Field(default_factory=list)
+    completed_deadlines: list[dict[str, Any]] = Field(default_factory=list)
+    compliance_findings: list[dict[str, Any]] = Field(default_factory=list)
+    missing_information: list[str] = Field(default_factory=list)
+    rule_references: list[dict[str, Any]] = Field(default_factory=list)
+    explanation: str
+    recommended_actions: list[str] = Field(default_factory=list)
+    upstream_references: dict[str, Any] = Field(default_factory=dict)
+    executed_at: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class EvidenceReadinessInput(AgentInput):
     dispute: dict[str, Any]
     document_result: dict[str, Any] = Field(default_factory=dict)

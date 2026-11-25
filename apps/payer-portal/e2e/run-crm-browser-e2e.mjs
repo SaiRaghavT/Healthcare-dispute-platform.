@@ -230,7 +230,7 @@ async function main() {
   const workflowNotice = await waitForWorkflow(page, apiFailures)
   console.log(`E2E: PY workflow response: ${workflowNotice}`)
   assert.match(workflowNotice, /finished with status COMPLETED\./)
-  for (const agent of ['PY-01', 'PY-03', 'PY-06', 'PY-07']) assert.equal(pyWorkflow.agent_status[agent], 'COMPLETED', `${agent} should complete.`)
+  for (const agent of ['PY-01', 'PY-03', 'PY-06', 'PY-07', 'PY-08']) assert.equal(pyWorkflow.agent_status[agent], 'COMPLETED', `${agent} should complete.`)
 
   const pages = [
     'Payments', 'Remittance', 'Disputes', 'Agent Monitoring', 'Reports', 'Dashboard',
@@ -258,6 +258,7 @@ async function main() {
   await page.getByText('PY-05 · QPA Validation', { exact: true }).first().waitFor()
   await page.getByText('PY-07 · Eligibility & Pathway', { exact: true }).first().waitFor()
   await page.getByText('PY-08 · Deadlines & Compliance', { exact: true }).first().waitFor()
+  await page.getByText('Unable to calculate compliance deadlines', { exact: false }).first().waitFor()
   await page.getByText('NOT_IMPLEMENTED', { exact: false }).first().waitFor()
 
   await page.getByRole('button', { name: 'Open Negotiation', exact: true }).click()

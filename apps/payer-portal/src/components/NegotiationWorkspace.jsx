@@ -1,11 +1,11 @@
 import { useState } from 'react'
 
 function StatusPill({ value }) {
-  const tone = ['FAILED', 'REJECTED', 'NOT_IMPLEMENTED', 'DISCREPANCIES_FOUND', 'INVALID', 'INCOMPLETE', 'FLAGGED', 'INELIGIBLE'].includes(value)
+  const tone = ['FAILED', 'REJECTED', 'NOT_IMPLEMENTED', 'DISCREPANCIES_FOUND', 'INVALID', 'INCOMPLETE', 'FLAGGED', 'INELIGIBLE', 'OVERDUE'].includes(value)
     ? 'danger'
     : ['COMPLETED', 'PASSED', 'VALID', 'VALIDATED', 'ELIGIBLE', 'RECONCILED', 'READY', 'AGREEMENT_REACHED', 'FULFILLED', 'RESOLVED', 'CLOSED', 'AUTHORIZED', 'MATCHES_FOUND', 'FIELDS_EXTRACTED'].includes(value)
       ? 'success'
-      : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'DETERMINATION_RECORDED', 'NEEDS_REVIEW', 'UNABLE_TO_VALIDATE', 'UNABLE_TO_DETERMINE', 'ALTERNATIVE_PATHWAY'].includes(value)
+      : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'DETERMINATION_RECORDED', 'NEEDS_REVIEW', 'NEEDS_ATTENTION', 'DUE_SOON', 'UNABLE_TO_VALIDATE', 'UNABLE_TO_DETERMINE', 'UNABLE_TO_CALCULATE', 'ALTERNATIVE_PATHWAY'].includes(value)
         ? 'info'
         : 'neutral'
   return <span className={`lc-status ${tone}`}>{value || 'UNKNOWN'}</span>
@@ -93,6 +93,7 @@ export default function NegotiationWorkspace({
   const qpaValidation = outputs.py05_qpa_validation
   const paymentValidation = outputs.py06_payment_validation
   const eligibilityPathway = outputs.py07_eligibility_pathway
+  const deadlineCompliance = outputs.py08_deadline_compliance
   const evidenceReadiness = outputs.py09_evidence_readiness
   const communicationQuality = outputs.py10_communication_quality
   const similarDisputes = outputs.py14_similar_disputes
@@ -294,11 +295,119 @@ export default function NegotiationWorkspace({
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
               <strong>PY-08 · Deadlines &amp; Compliance</strong>
-              <StatusPill value="NOT_IMPLEMENTED" />
+              <StatusPill value={deadlineCompliance?.status || 'NOT_RUN'} />
             </div>
-            <p className="lc-muted">
-              PY-08 (Deadlines &amp; Compliance) is not implemented in the agent registry. Dispute intake dates: Received {dispute.receivedDate || '—'} · Deadline {dispute.deadline || '—'}.
-            </p>
+            {deadlineCompliance ? (() => {
+              const allDeadlines = deadlineCompliance.deadlines || []
+              const overdueList = deadlineCompliance.overdue_deadlines || []
+              const upcomingList = deadlineCompliance.upcoming_deadlines || []
+              const completedList = deadlineCompliance.completed_deadlines || []
+              const otherList = allDeadlines.filter((d) => ['NOT_APPLICABLE', 'UNABLE_TO_CALCULATE'].includes(d.status))
+              const dueSoonCount = upcomingList.filter((d) => d.status === 'DUE_SOON').length
+              const renderDeadlineCard = (dl, borderColor, bgColor) => (
+                <div
+                  key={`${dl.deadline_id}-${dl.status}`}
+                  style={{
+                    borderLeft: `4px solid ${borderColor}`,
+                    background: bgColor,
+                    padding: '0.55rem 0.7rem',
+                    borderRadius: '0.45rem',
+                    marginTop: '0.4rem',
+                  }}
+                >
+                  <div className="lc-panel-head">
+                    <strong>{dl.deadline_name} ({dl.stage})</strong>
+                    <StatusPill value={dl.status} />
+                  </div>
+                  <p className="lc-muted" style={{ margin: '0.2rem 0' }}>
+                    Trigger: {dl.trigger_event} ({dl.trigger_date || '—'}) · Due: <strong>{dl.due_date || '—'}</strong>
+                    {dl.status === 'OVERDUE' && dl.overdue_days !== null && dl.overdue_days !== undefined ? ` · Overdue by ${dl.overdue_days}d` : ''}
+                    {(dl.status === 'UPCOMING' || dl.status === 'DUE_SOON') && dl.remaining_days !== null && dl.remaining_days !== undefined ? ` · ${dl.remaining_days}d remaining` : ''}
+                    {dl.status === 'COMPLETED' && dl.completed_at ? ` · Completed: ${dl.completed_at}` : ''}
+                  </p>
+                  <p className="lc-muted" style={{ margin: '0.15rem 0' }}>
+                    Rule: {dl.rule_id} v{dl.rule_version} ({dl.calculation_method}, {dl.timezone})
+                  </p>
+                  <p style={{ margin: '0.2rem 0' }}>{dl.explanation}</p>
+                  {dl.recommended_action ? (
+                    <p className="lc-muted" style={{ margin: '0.15rem 0' }}>
+                      Recommended action: {dl.recommended_action}
+                    </p>
+                  ) : null}
+                </div>
+              )
+              return (
+                <>
+                  <p className="lc-muted">
+                    Pathway: <strong>{deadlineCompliance.selected_pathway || '—'}</strong> · Tracked: {allDeadlines.length} · Overdue: {overdueList.length} · Upcoming: {upcomingList.length} ({dueSoonCount} due soon) · Completed: {completedList.length} · TZ: {deadlineCompliance.metadata?.timezone || 'UTC'}
+                  </p>
+                  {(overdueList.length > 0 || dueSoonCount > 0) ? (
+                    <div
+                      role="alert"
+                      style={{
+                        padding: '0.55rem 0.75rem',
+                        borderRadius: '0.45rem',
+                        border: `1px solid ${overdueList.length > 0 ? '#7B3B36' : '#435E63'}`,
+                        background: overdueList.length > 0 ? '#F3E1DC' : '#DFE9E7',
+                      }}
+                    >
+                      <strong>Urgency Alert:</strong>{' '}
+                      {overdueList.length > 0
+                        ? `${overdueList.length} overdue deadline(s) require immediate reviewer action.`
+                        : `${dueSoonCount} deadline(s) are due soon within the configured alert threshold.`}
+                    </div>
+                  ) : null}
+                  <p>{deadlineCompliance.explanation}</p>
+                  {deadlineCompliance.missing_information?.length ? (
+                    <p className="lc-muted">
+                      Missing information: {deadlineCompliance.missing_information.join('; ')}
+                    </p>
+                  ) : null}
+                  {deadlineCompliance.rule_references?.length ? (
+                    <p className="lc-muted">
+                      Rule references: {deadlineCompliance.rule_references.map((r) => `${r.rule_id} v${r.version} (${r.provenance})`).join(', ')}
+                    </p>
+                  ) : null}
+                  {overdueList.length ? (
+                    <div>
+                      <strong>Overdue Deadlines ({overdueList.length})</strong>
+                      {overdueList.map((dl) => renderDeadlineCard(dl, '#7B3B36', '#F9EFEA'))}
+                    </div>
+                  ) : null}
+                  {upcomingList.length ? (
+                    <div>
+                      <strong>Upcoming Deadlines ({upcomingList.length})</strong>
+                      {upcomingList.map((dl) => renderDeadlineCard(dl, dl.status === 'DUE_SOON' ? '#B26B00' : '#435E63', '#F3F7F6'))}
+                    </div>
+                  ) : null}
+                  {completedList.length ? (
+                    <div>
+                      <strong>Completed Deadlines ({completedList.length})</strong>
+                      {completedList.map((dl) => renderDeadlineCard(dl, '#34443A', '#EFF5EF'))}
+                    </div>
+                  ) : null}
+                  {otherList.length ? (
+                    <div>
+                      <strong>Other / Non-Applicable Rules ({otherList.length})</strong>
+                      {otherList.map((dl) => renderDeadlineCard(dl, '#8A8373', '#F5F2EA'))}
+                    </div>
+                  ) : null}
+                  {deadlineCompliance.recommended_actions?.length ? (
+                    <p className="lc-muted">
+                      Recommended actions: {deadlineCompliance.recommended_actions.join(' | ')}
+                    </p>
+                  ) : null}
+                  <details>
+                    <summary>View PY-08 compliance findings &amp; rule metadata</summary>
+                    <pre className="lc-json">{JSON.stringify({ eligibility_reference: deadlineCompliance.eligibility_reference, compliance_findings: deadlineCompliance.compliance_findings, deadlines: deadlineCompliance.deadlines, rule_references: deadlineCompliance.rule_references, metadata: deadlineCompliance.metadata }, null, 2)}</pre>
+                  </details>
+                </>
+              )
+            })() : (
+              <p className="lc-muted">
+                No PY-08 deadline &amp; compliance assessment persisted yet. Dispute intake dates: Received {dispute.receivedDate || '—'} · Deadline {dispute.deadline || '—'}.
+              </p>
+            )}
           </div>
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>

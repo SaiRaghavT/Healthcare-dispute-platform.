@@ -297,6 +297,7 @@ def test_qpa_validation_graph_and_workflow_recovery_skip_completed_py05():
             "PY-05": "COMPLETED",
             "PY-06": "PENDING",
             "PY-07": "PENDING",
+            "PY-08": "PENDING",
             "PY-09": "PENDING",
             "PY-10": "PENDING",
             "PY-14": "PENDING",
@@ -423,4 +424,5 @@ def test_crm_handoff_carries_py05_and_marks_py05_implemented():
     assert by_id["PY-05"].implemented is True
     assert by_id["PY-05"].available is True
     assert by_id["PY-07"].implemented is True
-    assert by_id["PY-08"].execution_status == "NOT_IMPLEMENTED"
+    assert by_id["PY-08"].implemented is True
+    assert by_id["PY-11"].execution_status == "NOT_IMPLEMENTED"

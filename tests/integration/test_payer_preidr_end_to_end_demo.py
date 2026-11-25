@@ -134,7 +134,7 @@ def test_e2e_twelve_step_happy_path_with_all_eight_agents_and_human_approval():
         ],
         "agent_status": {
             f"PY-{idx:02d}": "PENDING"
-            for idx in (1, 2, 3, 4, 5, 6, 7, 9, 10, 14)
+            for idx in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14)
         },
         "errors": [],
     }
@@ -174,6 +174,10 @@ def test_e2e_twelve_step_happy_path_with_all_eight_agents_and_human_approval():
     # 7b. Eligibility & Pathway (PY-07)
     assert final_state["agent_status"]["PY-07"] == "COMPLETED"
     assert "eligibility_pathway_result" in final_state
+
+    # 7c. Deadline & Compliance (PY-08)
+    assert final_state["agent_status"]["PY-08"] == "COMPLETED"
+    assert "deadline_compliance_result" in final_state
 
     # 8. Evidence Readiness (PY-09)
     assert final_state["agent_status"]["PY-09"] == "COMPLETED"
@@ -291,7 +295,7 @@ def test_edge_case_missing_evidence_detection():
         },
         "filename": "integration_eob.txt",
         "content": EOB_PATH.read_bytes(),
-        "agent_status": {f"PY-{idx:02d}": "PENDING" for idx in (1, 2, 3, 4, 5, 6, 7, 9, 10, 14)},
+        "agent_status": {f"PY-{idx:02d}": "PENDING" for idx in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14)},
         "errors": [],
     }
 
@@ -361,7 +365,7 @@ def test_edge_case_llm_unavailable_deterministic_fallback():
         },
         "filename": "integration_eob.txt",
         "content": EOB_PATH.read_bytes(),
-        "agent_status": {f"PY-{idx:02d}": "PENDING" for idx in (1, 2, 3, 4, 5, 6, 7, 9, 10, 14)},
+        "agent_status": {f"PY-{idx:02d}": "PENDING" for idx in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14)},
         "errors": [],
     }
 
@@ -373,7 +377,7 @@ def test_edge_case_llm_unavailable_deterministic_fallback():
         result = asyncio.run(preidr_workflow_graph.preidr_workflow_graph.ainvoke(state))
 
     # All registered agents should still succeed using deterministic fallbacks
-    for agent_id in ("PY-01", "PY-02", "PY-03", "PY-04", "PY-05", "PY-06", "PY-07", "PY-09", "PY-10", "PY-14"):
+    for agent_id in ("PY-01", "PY-02", "PY-03", "PY-04", "PY-05", "PY-06", "PY-07", "PY-08", "PY-09", "PY-10", "PY-14"):
         assert result["agent_status"][agent_id] == "COMPLETED"
 
     # Workflow status should be COMPLETED

@@ -171,6 +171,36 @@ def test_py01_to_crm_handoff_settlement_and_tenant_isolation_postgres():
                             "min_service_date": "2022-01-01",
                         },
                     }),
+                    "deadline_input": json.dumps({
+                        "as_of": "2026-11-05",
+                    }),
+                    "deadline_rules": json.dumps({
+                        "ruleset_id": "PAYER-CRM-DL-2026",
+                        "ruleset_version": "2026.1",
+                        "effective_date": "2026-01-01",
+                        "provenance": "CONFIGURED",
+                        "source_description": "Integration test Federal IDR deadline rules",
+                        "timezone": "UTC",
+                        "holidays": [],
+                        "weekend_days": [5, 6],
+                        "default_due_soon_days": 5,
+                        "rules": [
+                            {
+                                "rule_id": "FED-OPEN-NEG-INIT",
+                                "deadline_name": "Open Negotiation Initiation Deadline",
+                                "stage": "OPEN_NEGOTIATION",
+                                "pathways": ["FEDERAL_IDR"],
+                                "trigger_event": "DISPUTE_RECEIVED",
+                                "trigger_field": "received_date",
+                                "calculation_method": "BUSINESS_DAYS",
+                                "offset_days": 15,
+                                "due_soon_threshold_days": 3,
+                                "effective_date": "2026-01-01",
+                                "rule_version": "2026.1",
+                                "authoritative_source": "Configured Federal IDR Rule",
+                            }
+                        ],
+                    }),
                 },
                 files={"file": ("matching_eob.txt", eob_bytes, "text/plain")},
                 headers={"Idempotency-Key": f"crm-wf-{org_a.hex}"},
@@ -204,6 +234,9 @@ def test_py01_to_crm_handoff_settlement_and_tenant_isolation_postgres():
             assert detail["handoff"]["outputs"]["py07_eligibility_pathway"] is not None
             assert detail["handoff"]["outputs"]["py07_eligibility_pathway"]["status"] == "ELIGIBLE"
             assert detail["handoff"]["outputs"]["py07_eligibility_pathway"]["selected_pathway"] == "FEDERAL_IDR"
+            assert detail["handoff"]["outputs"]["py08_deadline_compliance"] is not None
+            assert detail["handoff"]["outputs"]["py08_deadline_compliance"]["status"] == "COMPLETED"
+            assert len(detail["handoff"]["outputs"]["py08_deadline_compliance"]["upcoming_deadlines"]) == 1
             assert detail["handoff"]["outputs"]["py09_evidence_readiness"] is not None
             assert detail["handoff"]["outputs"]["py10_communication_quality"] is not None
             assert detail["handoff"]["outputs"]["py14_similar_disputes"] is not None
@@ -212,7 +245,9 @@ def test_py01_to_crm_handoff_settlement_and_tenant_isolation_postgres():
             assert catalog["PY-05"]["execution_status"] == "COMPLETED"
             assert catalog["PY-07"]["implemented"] is True
             assert catalog["PY-07"]["execution_status"] == "COMPLETED"
-            assert catalog["PY-08"]["execution_status"] == "NOT_IMPLEMENTED"
+            assert catalog["PY-08"]["implemented"] is True
+            assert catalog["PY-08"]["execution_status"] == "COMPLETED"
+            assert catalog["PY-11"]["execution_status"] == "NOT_IMPLEMENTED"
             assert catalog["PY-15"]["execution_status"] == "NOT_IMPLEMENTED"
             assert catalog["PY-16"]["execution_status"] == "NOT_IMPLEMENTED"
 

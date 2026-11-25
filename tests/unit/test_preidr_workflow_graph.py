@@ -75,6 +75,20 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             "missing_information": [],
             "explanation": "Eligible for Federal IDR.",
         }
+        self.deadline_compliance = {
+            "agent_id": "PY-08",
+            "agent_name": "Deadline & Compliance",
+            "status": "COMPLETED",
+            "review_required": False,
+            "selected_pathway": "FEDERAL_IDR",
+            "deadlines": [],
+            "upcoming_deadlines": [],
+            "overdue_deadlines": [],
+            "completed_deadlines": [],
+            "compliance_findings": [],
+            "missing_information": [],
+            "explanation": "All configured deadlines compliant.",
+        }
         self.evidence_readiness = {
             "agent_id": "PY-09",
             "readiness_status": "NOT_ASSESSED",
@@ -163,6 +177,14 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             )
             return self.eligibility_pathway
 
+        def evaluate_deadlines(**kwargs):
+            order.append("PY-08")
+            self.assertEqual(
+                kwargs["eligibility_pathway_result"],
+                self.eligibility_pathway,
+            )
+            return self.deadline_compliance
+
         def assess_evidence(state):
             order.append("PY-09")
             self.assertEqual(
@@ -200,6 +222,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             patch.object(workflow.qpa_validation_agent, "validate", side_effect=qpa_validate),
             patch.object(workflow.payment_validation_graph, "invoke", side_effect=payment_validate),
             patch.object(workflow.eligibility_pathway_agent, "evaluate", side_effect=evaluate_eligibility),
+            patch.object(workflow.deadline_compliance_agent, "evaluate", side_effect=evaluate_deadlines),
             patch.object(workflow.evidence_readiness_agent, "assess", side_effect=assess_evidence),
             patch.object(workflow.communication_quality_agent, "evaluate", side_effect=assess_communication),
             patch.object(workflow.similar_dispute_agent, "analyze", side_effect=find_similar),
@@ -216,6 +239,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                 "PY-05",
                 "PY-06",
                 "PY-07",
+                "PY-08",
                 "PY-09",
                 "PY-10",
                 "PY-14",
@@ -226,6 +250,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
         self.assertEqual(result["validation_result"], self.validation)
         self.assertEqual(result["payment_validation_result"], self.payment_validation)
         self.assertEqual(result["eligibility_pathway_result"], self.eligibility_pathway)
+        self.assertEqual(result["deadline_compliance_result"], self.deadline_compliance)
         self.assertEqual(result["evidence_readiness_result"], self.evidence_readiness)
         self.assertEqual(
             result["communication_quality_result"],
@@ -263,6 +288,11 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                 return_value=self.eligibility_pathway,
             ),
             patch.object(
+                workflow.deadline_compliance_agent,
+                "evaluate",
+                return_value=self.deadline_compliance,
+            ),
+            patch.object(
                 workflow.evidence_readiness_agent,
                 "assess",
                 return_value=self.evidence_readiness,
@@ -282,7 +312,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             result = self.invoke(persistent=True)
 
         self.assertEqual(result["workflow_status"], "COMPLETED")
-        self.assertEqual(checkpoint.call_count, 11)
+        self.assertEqual(checkpoint.call_count, 12)
         first_state = checkpoint.call_args_list[0].kwargs["workflow_state"]
         self.assertEqual(first_state["agent_status"]["PY-01"], "COMPLETED")
         self.assertNotIn("content", first_state)
@@ -296,6 +326,10 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
         )
         self.assertIn(
             "eligibility_pathway_result",
+            checkpoint.call_args_list[-1].kwargs["workflow_state"],
+        )
+        self.assertIn(
+            "deadline_compliance_result",
             checkpoint.call_args_list[-1].kwargs["workflow_state"],
         )
         self.assertIn(
@@ -333,6 +367,10 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             },
             "eligibility_pathway_result": {
                 "status": "ELIGIBLE",
+                "review_required": False,
+            },
+            "deadline_compliance_result": {
+                "status": "COMPLETED",
                 "review_required": False,
             },
             "evidence_readiness_result": {
@@ -461,6 +499,11 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                 side_effect=lambda **kwargs: order.append("PY-07") or self.eligibility_pathway,
             ),
             patch.object(
+                workflow.deadline_compliance_agent,
+                "evaluate",
+                side_effect=lambda **kwargs: order.append("PY-08") or self.deadline_compliance,
+            ),
+            patch.object(
                 workflow.evidence_readiness_agent,
                 "assess",
                 side_effect=lambda state: order.append("PY-09") or self.evidence_readiness,
@@ -486,6 +529,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                         "PY-05": "PENDING",
                         "PY-06": "PENDING",
                         "PY-07": "PENDING",
+                        "PY-08": "PENDING",
                     },
                     "dispute": self.dispute,
                 }
@@ -493,7 +537,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
 
         self.assertEqual(
             order,
-            ["PY-02", "PY-03", "PY-04", "PY-05", "PY-06", "PY-07", "PY-09", "PY-10", "PY-14"],
+            ["PY-02", "PY-03", "PY-04", "PY-05", "PY-06", "PY-07", "PY-08", "PY-09", "PY-10", "PY-14"],
         )
         self.assertEqual(result["workflow_status"], "COMPLETED")
 
@@ -514,6 +558,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                 "PY-05": "COMPLETED",
                 "PY-06": "PENDING",
                 "PY-07": "PENDING",
+                "PY-08": "PENDING",
             },
             "errors": [],
         }
@@ -549,6 +594,11 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                 return_value=self.eligibility_pathway,
             ),
             patch.object(
+                workflow.deadline_compliance_agent,
+                "evaluate",
+                return_value=self.deadline_compliance,
+            ),
+            patch.object(
                 workflow.evidence_readiness_agent,
                 "assess",
                 return_value=self.evidence_readiness,
@@ -568,6 +618,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
 
         self.assertEqual(result["agent_status"]["PY-06"], "COMPLETED")
         self.assertEqual(result["agent_status"]["PY-07"], "COMPLETED")
+        self.assertEqual(result["agent_status"]["PY-08"], "COMPLETED")
         self.assertEqual(result["workflow_status"], "COMPLETED")
         invoke.assert_called_once()
         self.assertEqual(result["agent_status"]["PY-09"], "COMPLETED")
@@ -582,6 +633,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             "validation_result": self.validation,
             "payment_validation_result": self.payment_validation,
             "eligibility_pathway_result": self.eligibility_pathway,
+            "deadline_compliance_result": self.deadline_compliance,
             "evidence_readiness_result": self.evidence_readiness,
             "communication_quality_result": self.communication_quality,
             "similar_dispute_result": self.similar_dispute,
@@ -666,6 +718,11 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                         side_effect=AssertionError("completed agents must not rerun"),
                     ),
                     patch.object(
+                        workflow,
+                        "run_py08",
+                        side_effect=AssertionError("completed agents must not rerun"),
+                    ),
+                    patch.object(
                         workflow.evidence_readiness_agent,
                         "assess",
                         side_effect=assess_evidence,
@@ -707,6 +764,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             "validation_result": self.validation,
             "payment_validation_result": self.payment_validation,
             "eligibility_pathway_result": self.eligibility_pathway,
+            "deadline_compliance_result": self.deadline_compliance,
             "evidence_readiness_result": self.evidence_readiness,
             "agent_status": {
                 **{agent: "COMPLETED" for agent in workflow._AGENTS},
@@ -741,6 +799,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             "validation_result": self.validation,
             "payment_validation_result": self.payment_validation,
             "eligibility_pathway_result": self.eligibility_pathway,
+            "deadline_compliance_result": self.deadline_compliance,
             "evidence_readiness_result": self.evidence_readiness,
             "similar_dispute_result": self.similar_dispute,
             "agent_status": {
@@ -867,6 +926,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             "validation_result": self.validation,
             "payment_validation_result": self.payment_validation,
             "eligibility_pathway_result": self.eligibility_pathway,
+            "deadline_compliance_result": self.deadline_compliance,
             "evidence_readiness_result": self.evidence_readiness,
             "agent_status": {agent: "COMPLETED" for agent in workflow._AGENTS},
             "errors": [],
@@ -951,6 +1011,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             "validation_result": self.validation,
             "payment_validation_result": self.payment_validation,
             "eligibility_pathway_result": self.eligibility_pathway,
+            "deadline_compliance_result": self.deadline_compliance,
             "evidence_readiness_result": self.evidence_readiness,
             "agent_status": {agent: "COMPLETED" for agent in workflow._AGENTS},
             "errors": [],
