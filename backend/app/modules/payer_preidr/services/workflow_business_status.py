@@ -9,6 +9,7 @@ _AGENT_OUTPUTS = {
     "PY-04": "validation_result",
     "PY-05": "qpa_validation_result",
     "PY-06": "payment_validation_result",
+    "PY-07": "eligibility_pathway_result",
     "PY-09": "evidence_readiness_result",
     "PY-10": "communication_quality_result",
     "PY-14": "similar_dispute_result",
@@ -75,6 +76,10 @@ def derive_business_status(state: Mapping[str, Any]) -> str:
     if payment_status == "INCOMPLETE":
         outcomes.append("INCOMPLETE")
     elif payment_status != "PASSED" or payment.get("review_required") is True:
+        outcomes.append("REVIEW_REQUIRED")
+
+    eligibility = state["eligibility_pathway_result"]
+    if eligibility.get("status") != "ELIGIBLE" or eligibility.get("review_required") is True:
         outcomes.append("REVIEW_REQUIRED")
 
     evidence = state["evidence_readiness_result"]

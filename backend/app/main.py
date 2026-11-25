@@ -28,6 +28,9 @@ from backend.app.api.data_validation import (
 from backend.app.api.qpa_validation import (
     router as qpa_validation_router,
 )
+from backend.app.api.eligibility_pathway import (
+    router as eligibility_pathway_router,
+)
 from backend.app.api.preidr_workflow import (
     router as preidr_workflow_router,
 )
@@ -110,6 +113,9 @@ app.include_router(data_validation_router)
 
 # Register PY-05 QPA Validation API
 app.include_router(qpa_validation_router)
+
+# Register PY-07 Eligibility & Pathway API
+app.include_router(eligibility_pathway_router)
 
 # Coordinated PY-01 to PY-04 workflow API
 app.include_router(preidr_workflow_router)

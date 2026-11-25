@@ -22,7 +22,7 @@ class PreIDRWorkflowAPITests(unittest.TestCase):
         self.workflow_result = {
             "workflow_status": "COMPLETED",
             "agent_status": {
-                **{f"PY-0{i}": "COMPLETED" for i in range(1, 7)},
+                **{f"PY-0{i}": "COMPLETED" for i in range(1, 8)},
                 "PY-09": "COMPLETED",
                 "PY-10": "COMPLETED",
                 "PY-14": "COMPLETED",
@@ -53,6 +53,13 @@ class PreIDRWorkflowAPITests(unittest.TestCase):
             "payment_validation_result": {
                 "agent_id": "PY-06",
                 "status": "PASSED",
+                "review_required": False,
+            },
+            "eligibility_pathway_result": {
+                "agent_id": "PY-07",
+                "status": "ELIGIBLE",
+                "selected_pathway": "FEDERAL_IDR",
+                "federal_idr_eligibility": "ELIGIBLE",
                 "review_required": False,
             },
             "evidence_readiness_result": {

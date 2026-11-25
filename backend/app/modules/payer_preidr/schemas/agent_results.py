@@ -43,6 +43,57 @@ class QPAValidationResult(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class EligibilityPathwayInput(AgentInput):
+    dispute: dict[str, Any]
+    document_result: dict[str, Any] | None = None
+    document_results: list[Any] | None = None
+    reconciliation_result: dict[str, Any] | None = None
+    validation_result: dict[str, Any] | None = None
+    qpa_validation_result: dict[str, Any] | None = None
+    payment_validation_result: dict[str, Any] | None = None
+    eligibility_input: dict[str, Any] | None = None
+    eligibility_rules: dict[str, Any] | None = None
+
+
+class EligibilityPathwayResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: Literal["PY-07"] = "PY-07"
+    agent_name: Literal["Eligibility & Pathway"] = "Eligibility & Pathway"
+    status: Literal[
+        "ELIGIBLE",
+        "INELIGIBLE",
+        "ALTERNATIVE_PATHWAY",
+        "UNABLE_TO_DETERMINE",
+        "NEEDS_REVIEW",
+    ]
+    review_required: bool
+    dispute_id: str | None = None
+    claim_id: str | None = None
+    dispute_type: str
+    is_payment_disagreement: bool | None = None
+    coverage_context: dict[str, Any] = Field(default_factory=dict)
+    federal_idr_eligibility: Literal[
+        "ELIGIBLE",
+        "INELIGIBLE",
+        "INDETERMINATE",
+        "PENDING_REVIEW",
+    ]
+    selected_pathway: str
+    eligibility_conditions: list[dict[str, Any]] = Field(default_factory=list)
+    failed_conditions: list[dict[str, Any]] = Field(default_factory=list)
+    missing_information: list[str] = Field(default_factory=list)
+    applicable_exclusions: list[dict[str, Any]] = Field(default_factory=list)
+    rule_references: list[dict[str, Any]] = Field(default_factory=list)
+    explanation: str
+    confidence: float | None = None
+    limitations: list[str] = Field(default_factory=list)
+    recommended_actions: list[str] = Field(default_factory=list)
+    upstream_references: dict[str, Any] = Field(default_factory=dict)
+    executed_at: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class EvidenceReadinessInput(AgentInput):
     dispute: dict[str, Any]
     document_result: dict[str, Any] = Field(default_factory=dict)

@@ -1,11 +1,11 @@
 import { useState } from 'react'
 
 function StatusPill({ value }) {
-  const tone = ['FAILED', 'REJECTED', 'NOT_IMPLEMENTED', 'DISCREPANCIES_FOUND', 'INVALID', 'INCOMPLETE', 'FLAGGED'].includes(value)
+  const tone = ['FAILED', 'REJECTED', 'NOT_IMPLEMENTED', 'DISCREPANCIES_FOUND', 'INVALID', 'INCOMPLETE', 'FLAGGED', 'INELIGIBLE'].includes(value)
     ? 'danger'
-    : ['COMPLETED', 'PASSED', 'VALID', 'VALIDATED', 'RECONCILED', 'READY', 'AGREEMENT_REACHED', 'FULFILLED', 'RESOLVED', 'CLOSED', 'AUTHORIZED', 'MATCHES_FOUND', 'FIELDS_EXTRACTED'].includes(value)
+    : ['COMPLETED', 'PASSED', 'VALID', 'VALIDATED', 'ELIGIBLE', 'RECONCILED', 'READY', 'AGREEMENT_REACHED', 'FULFILLED', 'RESOLVED', 'CLOSED', 'AUTHORIZED', 'MATCHES_FOUND', 'FIELDS_EXTRACTED'].includes(value)
       ? 'success'
-      : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'DETERMINATION_RECORDED', 'NEEDS_REVIEW', 'UNABLE_TO_VALIDATE'].includes(value)
+      : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'DETERMINATION_RECORDED', 'NEEDS_REVIEW', 'UNABLE_TO_VALIDATE', 'UNABLE_TO_DETERMINE', 'ALTERNATIVE_PATHWAY'].includes(value)
         ? 'info'
         : 'neutral'
   return <span className={`lc-status ${tone}`}>{value || 'UNKNOWN'}</span>
@@ -92,6 +92,7 @@ export default function NegotiationWorkspace({
   const dataValidation = outputs.py04_validation
   const qpaValidation = outputs.py05_qpa_validation
   const paymentValidation = outputs.py06_payment_validation
+  const eligibilityPathway = outputs.py07_eligibility_pathway
   const evidenceReadiness = outputs.py09_evidence_readiness
   const communicationQuality = outputs.py10_communication_quality
   const similarDisputes = outputs.py14_similar_disputes
@@ -253,11 +254,50 @@ export default function NegotiationWorkspace({
           <h2>Eligibility, Deadlines, Evidence &amp; Similar Disputes</h2>
           <div className="lc-subcard">
             <div className="lc-panel-head">
-              <strong>PY-07 Eligibility &amp; PY-08 Deadlines</strong>
+              <strong>PY-07 · Eligibility &amp; Pathway</strong>
+              <StatusPill value={eligibilityPathway?.status || 'NOT_RUN'} />
+            </div>
+            {eligibilityPathway ? (
+              <>
+                <p className="lc-muted">
+                  Dispute type: {eligibilityPathway.dispute_type} · Selected pathway: <strong>{eligibilityPathway.selected_pathway}</strong> · Federal IDR: {eligibilityPathway.federal_idr_eligibility}
+                </p>
+                <p>{eligibilityPathway.explanation}</p>
+                {eligibilityPathway.failed_conditions?.length ? (
+                  <p className="lc-muted">
+                    Failed conditions: {eligibilityPathway.failed_conditions.map((f) => f.reason).join(' | ')}
+                  </p>
+                ) : null}
+                {eligibilityPathway.applicable_exclusions?.length ? (
+                  <p className="lc-muted">
+                    Exclusions: {eligibilityPathway.applicable_exclusions.map((e) => e.reason).join(' | ')}
+                  </p>
+                ) : null}
+                {eligibilityPathway.missing_information?.length ? (
+                  <p className="lc-muted">
+                    Missing information: {eligibilityPathway.missing_information.join('; ')}
+                  </p>
+                ) : null}
+                {eligibilityPathway.rule_references?.length ? (
+                  <p className="lc-muted">
+                    Rule references: {eligibilityPathway.rule_references.map((r) => `${r.rule_id} (${r.provenance})`).join(', ')}
+                  </p>
+                ) : null}
+                <details>
+                  <summary>View PY-07 eligibility conditions &amp; recommendations</summary>
+                  <pre className="lc-json">{JSON.stringify({ coverage_context: eligibilityPathway.coverage_context, eligibility_conditions: eligibilityPathway.eligibility_conditions, failed_conditions: eligibilityPathway.failed_conditions, applicable_exclusions: eligibilityPathway.applicable_exclusions, missing_information: eligibilityPathway.missing_information, rule_references: eligibilityPathway.rule_references, recommended_actions: eligibilityPathway.recommended_actions, metadata: eligibilityPathway.metadata }, null, 2)}</pre>
+                </details>
+              </>
+            ) : <p className="lc-muted">No PY-07 eligibility &amp; pathway result persisted yet.</p>}
+          </div>
+
+          <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
+            <div className="lc-panel-head">
+              <strong>PY-08 · Deadlines &amp; Compliance</strong>
               <StatusPill value="NOT_IMPLEMENTED" />
             </div>
             <p className="lc-muted">
-              PY-07 (Eligibility &amp; Pathway) and PY-08 (Deadlines &amp; Compliance) are not implemented. Dispute intake dates: Received {dispute.receivedDate || '—'} · Deadline {dispute.deadline || '—'}.
+              PY-08 (Deadlines &amp; Compliance) is not implemented in the agent registry. Dispute intake dates: Received {dispute.receivedDate || '—'} · Deadline {dispute.deadline || '—'}.
             </p>
           </div>
 

@@ -96,6 +96,18 @@ def _synthetic_workflow_fixtures():
         "comparisons": {},
         "issues": [],
     }
+    eligibility_pathway = {
+        "agent_id": "PY-07",
+        "agent_name": "Eligibility & Pathway",
+        "status": "ELIGIBLE",
+        "review_required": False,
+        "dispute_type": "OUT_OF_NETWORK_PAYMENT",
+        "selected_pathway": "FEDERAL_IDR",
+        "eligibility_conditions": [],
+        "failed_conditions": [],
+        "missing_information": [],
+        "explanation": "Eligible.",
+    }
     evidence_readiness = {
         "agent_id": "PY-09",
         "readiness_status": "INCOMPLETE",
@@ -155,6 +167,7 @@ def _synthetic_workflow_fixtures():
         "reconciliation": reconciliation,
         "validation": validation,
         "payment_validation": payment_validation,
+        "eligibility_pathway": eligibility_pathway,
         "evidence_readiness": evidence_readiness,
         "communication_quality": communication_quality,
         "similar_dispute": similar_dispute,
@@ -200,6 +213,11 @@ def _run_workflow_with_fixtures(fixtures, extra_state=None):
             workflow.payment_validation_graph,
             "invoke",
             return_value={"payment_validation_result": dict(fixtures["payment_validation"])},
+        ),
+        patch.object(
+            workflow.eligibility_pathway_agent,
+            "evaluate",
+            return_value=dict(fixtures["eligibility_pathway"]),
         ),
         patch.object(workflow.evidence_readiness_agent, "assess", return_value=dict(fixtures["evidence_readiness"])),
         patch.object(

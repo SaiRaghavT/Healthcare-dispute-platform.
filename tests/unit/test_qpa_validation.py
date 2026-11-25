@@ -296,6 +296,7 @@ def test_qpa_validation_graph_and_workflow_recovery_skip_completed_py05():
             "PY-04": "COMPLETED",
             "PY-05": "COMPLETED",
             "PY-06": "PENDING",
+            "PY-07": "PENDING",
             "PY-09": "PENDING",
             "PY-10": "PENDING",
             "PY-14": "PENDING",
@@ -312,6 +313,16 @@ def test_qpa_validation_graph_and_workflow_recovery_skip_completed_py05():
                     "agent_id": "PY-06", "status": "PASSED", "review_required": False,
                     "summary": {}, "comparisons": {}, "issues": [],
                 }
+            },
+        ),
+        patch.object(
+            workflow.eligibility_pathway_agent,
+            "evaluate",
+            return_value={
+                "agent_id": "PY-07", "agent_name": "Eligibility & Pathway", "status": "ELIGIBLE", "review_required": False,
+                "dispute_type": "OUT_OF_NETWORK_PAYMENT", "selected_pathway": "FEDERAL_IDR",
+                "eligibility_conditions": [], "failed_conditions": [], "missing_information": [],
+                "explanation": "Eligible for Federal IDR.",
             },
         ),
         patch.object(
@@ -334,6 +345,7 @@ def test_qpa_validation_graph_and_workflow_recovery_skip_completed_py05():
     assert resumed["workflow_status"] == "COMPLETED"
     assert resumed["agent_status"]["PY-05"] == "COMPLETED"
     assert resumed["agent_status"]["PY-06"] == "COMPLETED"
+    assert resumed["agent_status"]["PY-07"] == "COMPLETED"
 
 
 def test_qpa_validation_api_and_rbac():
@@ -410,4 +422,5 @@ def test_crm_handoff_carries_py05_and_marks_py05_implemented():
     by_id = {e.agent_id: e for e in handoff.agent_catalog}
     assert by_id["PY-05"].implemented is True
     assert by_id["PY-05"].available is True
-    assert by_id["PY-07"].execution_status == "NOT_IMPLEMENTED"
+    assert by_id["PY-07"].implemented is True
+    assert by_id["PY-08"].execution_status == "NOT_IMPLEMENTED"

@@ -91,6 +91,7 @@ class WorkflowData(BaseModel):
     validation_result: dict[str, Any] | None = None
     qpa_validation_result: dict[str, Any] | None = None
     payment_validation_result: dict[str, Any] | None = None
+    eligibility_pathway_result: dict[str, Any] | None = None
     evidence_readiness_result: dict[str, Any] | None = None
     communication_quality_result: dict[str, Any] | None = None
     similar_dispute_result: dict[str, Any] | None = None
@@ -162,6 +163,7 @@ def _workflow_response(
                 "validation_result",
                 "qpa_validation_result",
                 "payment_validation_result",
+                "eligibility_pathway_result",
                 "evidence_readiness_result",
                 "communication_quality_result",
                 "similar_dispute_result",
@@ -232,6 +234,14 @@ async def run_preidr_workflow(
         default=None,
         description="Optional JSON object containing PY-05 QPA inputs and methodology",
     ),
+    eligibility_input: str | None = Form(
+        default=None,
+        description="Optional JSON object containing PY-07 coverage/jurisdiction context",
+    ),
+    eligibility_rules: str | None = Form(
+        default=None,
+        description="Optional JSON object containing versioned PY-07 eligibility rules",
+    ),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     """Run or safely resume the durable payer Pre-IDR workflow."""
@@ -262,6 +272,36 @@ async def run_preidr_workflow(
             if not isinstance(loaded_qpa, dict):
                 raise HTTPException(status_code=400, detail="qpa_input must be a JSON object.")
             parsed_qpa_input = loaded_qpa
+        parsed_elig_input: dict[str, Any] | None = None
+        if eligibility_input is not None:
+            if len(eligibility_input.encode("utf-8")) > MAX_INTAKE_JSON_SIZE:
+                raise HTTPException(status_code=413, detail="Eligibility input payload is too large.")
+            try:
+                loaded_elig = json.loads(
+                    eligibility_input,
+                    parse_float=Decimal,
+                    parse_constant=_reject_nonfinite_json,
+                )
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise HTTPException(status_code=400, detail="eligibility_input must be a valid JSON object.") from exc
+            if not isinstance(loaded_elig, dict):
+                raise HTTPException(status_code=400, detail="eligibility_input must be a JSON object.")
+            parsed_elig_input = loaded_elig
+        parsed_elig_rules: dict[str, Any] | None = None
+        if eligibility_rules is not None:
+            if len(eligibility_rules.encode("utf-8")) > MAX_INTAKE_JSON_SIZE:
+                raise HTTPException(status_code=413, detail="Eligibility rules payload is too large.")
+            try:
+                loaded_rules = json.loads(
+                    eligibility_rules,
+                    parse_float=Decimal,
+                    parse_constant=_reject_nonfinite_json,
+                )
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise HTTPException(status_code=400, detail="eligibility_rules must be a valid JSON object.") from exc
+            if not isinstance(loaded_rules, dict):
+                raise HTTPException(status_code=400, detail="eligibility_rules must be a JSON object.")
+            parsed_elig_rules = loaded_rules
         try:
             intake_payload = json.loads(
                 dispute,
@@ -369,6 +409,20 @@ async def run_preidr_workflow(
                 b"\0qpa_input\0"
                 + json_dumps_with_decimals(
                     parsed_qpa_input, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                ).encode("utf-8")
+            )
+        if parsed_elig_input is not None:
+            request_material += (
+                b"\0eligibility_input\0"
+                + json_dumps_with_decimals(
+                    parsed_elig_input, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                ).encode("utf-8")
+            )
+        if parsed_elig_rules is not None:
+            request_material += (
+                b"\0eligibility_rules\0"
+                + json_dumps_with_decimals(
+                    parsed_elig_rules, sort_keys=True, separators=(",", ":"), ensure_ascii=False
                 ).encode("utf-8")
             )
         request_hash = hashlib.sha256(request_material).hexdigest()
@@ -532,6 +586,8 @@ async def run_preidr_workflow(
                     "generate_communication_draft": generate_communication_draft,
                     "communication_template": communication_template,
                     **({"qpa_input": parsed_qpa_input} if parsed_qpa_input is not None else {}),
+                    **({"eligibility_input": parsed_elig_input} if parsed_elig_input is not None else {}),
+                    **({"eligibility_rules": parsed_elig_rules} if parsed_elig_rules is not None else {}),
                     "agent_status": statuses,
                     "errors": errors,
                 }

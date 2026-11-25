@@ -34,6 +34,7 @@ def _workflow_state(payload, *, workflow_id=None):
                 "PY-04",
                 "PY-05",
                 "PY-06",
+                "PY-07",
                 "PY-09",
                 "PY-10",
                 "PY-14",
@@ -110,6 +111,7 @@ def test_actual_eight_agent_workflow_checkpoints_and_resumes_after_py04():
             "PY-04": "COMPLETED",
             "PY-05": "COMPLETED",
             "PY-06": "COMPLETED",
+            "PY-07": "COMPLETED",
             "PY-09": "COMPLETED",
             "PY-10": "COMPLETED",
             "PY-14": "COMPLETED",
@@ -156,6 +158,7 @@ def test_actual_eight_agent_workflow_checkpoints_and_resumes_after_py04():
             "PY-04",
             "PY-05",
             "PY-06",
+            "PY-07",
             "PY-09",
             "PY-10",
             "PY-14",
@@ -199,6 +202,7 @@ def test_actual_eight_agent_workflow_checkpoints_and_resumes_after_py04():
                 **py04_checkpoint["agent_status"],
                 "PY-05": "PENDING",
                 "PY-06": "PENDING",
+                "PY-07": "PENDING",
             },
             "errors": [],
         }
@@ -208,6 +212,8 @@ def test_actual_eight_agent_workflow_checkpoints_and_resumes_after_py04():
         assert resumed["workflow_status"] == "COMPLETED"
         assert resumed["agent_status"]["PY-06"] == "COMPLETED"
         assert resumed["payment_validation_result"]["status"] == "REVIEW_REQUIRED"
+        assert resumed["agent_status"]["PY-07"] == "COMPLETED"
+        assert resumed["eligibility_pathway_result"]["agent_id"] == "PY-07"
         assert resumed["agent_status"]["PY-09"] == "COMPLETED"
         assert resumed["agent_status"]["PY-10"] == "COMPLETED"
         assert resumed["evidence_readiness_result"]["readiness_status"] == "REVIEW_REQUIRED"

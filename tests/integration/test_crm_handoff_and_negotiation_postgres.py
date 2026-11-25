@@ -148,6 +148,29 @@ def test_py01_to_crm_handoff_settlement_and_tenant_isolation_postgres():
                             "cpi_u_index_factor": "1.20",
                         },
                     }),
+                    "eligibility_input": json.dumps({
+                        "payer": "Alpha Health Plan",
+                        "plan_id": "PLAN-CRM-IT",
+                        "plan_type": "ERISA_SELF_FUNDED",
+                        "network_status": "OUT_OF_NETWORK",
+                    }),
+                    "eligibility_rules": json.dumps({
+                        "ruleset_id": "PAYER-CRM-IT-RULES",
+                        "ruleset_version": "2026.1",
+                        "effective_date": "2026-01-01",
+                        "provenance": "CONFIGURED",
+                        "source_description": "Integration test Federal IDR rules",
+                        "federal_idr": {
+                            "rule_id": "FED-IDR-2026",
+                            "rule_version": "2026.1",
+                            "effective_date": "2022-01-01",
+                            "authoritative_source": "Configured No Surprises Act Federal IDR Criteria",
+                            "eligible_dispute_types": ["OUT_OF_NETWORK_PAYMENT", "QPA_DISPUTE"],
+                            "eligible_plan_types": ["ERISA_SELF_FUNDED"],
+                            "excluded_plan_types": ["MEDICARE", "MEDICAID"],
+                            "min_service_date": "2022-01-01",
+                        },
+                    }),
                 },
                 files={"file": ("matching_eob.txt", eob_bytes, "text/plain")},
                 headers={"Idempotency-Key": f"crm-wf-{org_a.hex}"},
@@ -178,12 +201,18 @@ def test_py01_to_crm_handoff_settlement_and_tenant_isolation_postgres():
             assert detail["handoff"]["outputs"]["py05_qpa_validation"]["status"] == "VALIDATED"
             assert detail["handoff"]["outputs"]["py05_qpa_validation"]["validated_qpa"] == "1200.00"
             assert detail["handoff"]["outputs"]["py06_payment_validation"] is not None
+            assert detail["handoff"]["outputs"]["py07_eligibility_pathway"] is not None
+            assert detail["handoff"]["outputs"]["py07_eligibility_pathway"]["status"] == "ELIGIBLE"
+            assert detail["handoff"]["outputs"]["py07_eligibility_pathway"]["selected_pathway"] == "FEDERAL_IDR"
             assert detail["handoff"]["outputs"]["py09_evidence_readiness"] is not None
             assert detail["handoff"]["outputs"]["py10_communication_quality"] is not None
             assert detail["handoff"]["outputs"]["py14_similar_disputes"] is not None
             catalog = {item["agent_id"]: item for item in detail["agentCatalog"]}
             assert catalog["PY-05"]["implemented"] is True
             assert catalog["PY-05"]["execution_status"] == "COMPLETED"
+            assert catalog["PY-07"]["implemented"] is True
+            assert catalog["PY-07"]["execution_status"] == "COMPLETED"
+            assert catalog["PY-08"]["execution_status"] == "NOT_IMPLEMENTED"
             assert catalog["PY-15"]["execution_status"] == "NOT_IMPLEMENTED"
             assert catalog["PY-16"]["execution_status"] == "NOT_IMPLEMENTED"
 

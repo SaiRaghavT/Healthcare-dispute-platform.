@@ -59,6 +59,7 @@ class HandoffAgentOutputs(StrictCrmModel):
     py04_validation: dict[str, Any] | None = None
     py05_qpa_validation: dict[str, Any] | None = None
     py06_payment_validation: dict[str, Any] | None = None
+    py07_eligibility_pathway: dict[str, Any] | None = None
     py09_evidence_readiness: dict[str, Any] | None = None
     py10_communication_quality: dict[str, Any] | None = None
     py14_similar_disputes: dict[str, Any] | None = None
