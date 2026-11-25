@@ -287,7 +287,7 @@ def test_edge_case_missing_evidence_detection():
         },
         "filename": "integration_eob.txt",
         "content": EOB_PATH.read_bytes(),
-        "agent_status": {f"PY-{idx:02d}": "PENDING" for idx in (1, 2, 3, 4, 6, 9, 10, 14)},
+        "agent_status": {f"PY-{idx:02d}": "PENDING" for idx in (1, 2, 3, 4, 5, 6, 9, 10, 14)},
         "errors": [],
     }
 
@@ -357,7 +357,7 @@ def test_edge_case_llm_unavailable_deterministic_fallback():
         },
         "filename": "integration_eob.txt",
         "content": EOB_PATH.read_bytes(),
-        "agent_status": {f"PY-{idx:02d}": "PENDING" for idx in (1, 2, 3, 4, 6, 9, 10, 14)},
+        "agent_status": {f"PY-{idx:02d}": "PENDING" for idx in (1, 2, 3, 4, 5, 6, 9, 10, 14)},
         "errors": [],
     }
 
@@ -369,7 +369,7 @@ def test_edge_case_llm_unavailable_deterministic_fallback():
         result = asyncio.run(preidr_workflow_graph.preidr_workflow_graph.ainvoke(state))
 
     # All eight agents should still succeed using deterministic fallbacks
-    for agent_id in ("PY-01", "PY-02", "PY-03", "PY-04", "PY-06", "PY-09", "PY-10", "PY-14"):
+    for agent_id in ("PY-01", "PY-02", "PY-03", "PY-04", "PY-05", "PY-06", "PY-09", "PY-10", "PY-14"):
         assert result["agent_status"][agent_id] == "COMPLETED"
 
     # Workflow status should be COMPLETED

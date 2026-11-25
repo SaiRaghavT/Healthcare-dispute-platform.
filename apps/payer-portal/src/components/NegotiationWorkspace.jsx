@@ -1,11 +1,11 @@
 import { useState } from 'react'
 
 function StatusPill({ value }) {
-  const tone = ['FAILED', 'REJECTED', 'NOT_IMPLEMENTED', 'DISCREPANCIES_FOUND', 'INVALID', 'INCOMPLETE'].includes(value)
+  const tone = ['FAILED', 'REJECTED', 'NOT_IMPLEMENTED', 'DISCREPANCIES_FOUND', 'INVALID', 'INCOMPLETE', 'FLAGGED'].includes(value)
     ? 'danger'
-    : ['COMPLETED', 'PASSED', 'VALID', 'RECONCILED', 'READY', 'AGREEMENT_REACHED', 'FULFILLED', 'RESOLVED', 'CLOSED', 'AUTHORIZED', 'MATCHES_FOUND', 'FIELDS_EXTRACTED'].includes(value)
+    : ['COMPLETED', 'PASSED', 'VALID', 'VALIDATED', 'RECONCILED', 'READY', 'AGREEMENT_REACHED', 'FULFILLED', 'RESOLVED', 'CLOSED', 'AUTHORIZED', 'MATCHES_FOUND', 'FIELDS_EXTRACTED'].includes(value)
       ? 'success'
-      : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'DETERMINATION_RECORDED'].includes(value)
+      : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'DETERMINATION_RECORDED', 'NEEDS_REVIEW', 'UNABLE_TO_VALIDATE'].includes(value)
         ? 'info'
         : 'neutral'
   return <span className={`lc-status ${tone}`}>{value || 'UNKNOWN'}</span>
@@ -90,6 +90,7 @@ export default function NegotiationWorkspace({
   const outputs = handoff?.outputs || {}
   const reconciliation = outputs.py03_reconciliation
   const dataValidation = outputs.py04_validation
+  const qpaValidation = outputs.py05_qpa_validation
   const paymentValidation = outputs.py06_payment_validation
   const evidenceReadiness = outputs.py09_evidence_readiness
   const communicationQuality = outputs.py10_communication_quality
@@ -188,9 +189,35 @@ export default function NegotiationWorkspace({
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
               <strong>PY-05 · QPA Validation</strong>
-              <StatusPill value="NOT_IMPLEMENTED" />
+              <StatusPill value={qpaValidation?.status || 'NOT_RUN'} />
             </div>
-            <p className="lc-muted">PY-05 is not implemented in the Pre-IDR agent registry; no QPA validation output exists.</p>
+            {qpaValidation ? (
+              <>
+                <p className="lc-muted">
+                  Supplied QPA: <Money value={qpaValidation.supplied_qpa} /> · Validated QPA: {qpaValidation.validated_qpa !== null && qpaValidation.validated_qpa !== undefined ? <Money value={qpaValidation.validated_qpa} /> : 'Unavailable'} · Methodology: {qpaValidation.methodology_reference?.methodology_id || 'None'}
+                </p>
+                <p>{qpaValidation.explanation}</p>
+                {qpaValidation.discrepancies?.length ? (
+                  <p className="lc-muted">
+                    Discrepancies ({qpaValidation.discrepancies.length}): {qpaValidation.discrepancies.map((d) => d.message).join(' | ')}
+                  </p>
+                ) : null}
+                {qpaValidation.missing_evidence?.length ? (
+                  <p className="lc-muted">
+                    Missing evidence: {qpaValidation.missing_evidence.join('; ')}
+                  </p>
+                ) : null}
+                {qpaValidation.limitations?.length ? (
+                  <p className="lc-muted">
+                    Limitations: {qpaValidation.limitations.join('; ')}
+                  </p>
+                ) : null}
+                <details>
+                  <summary>View PY-05 QPA checks &amp; details</summary>
+                  <pre className="lc-json">{JSON.stringify({ methodology_reference: qpaValidation.methodology_reference, validation_checks: qpaValidation.validation_checks, discrepancies: qpaValidation.discrepancies, missing_evidence: qpaValidation.missing_evidence, limitations: qpaValidation.limitations, confidence: qpaValidation.confidence }, null, 2)}</pre>
+                </details>
+              </>
+            ) : <p className="lc-muted">No PY-05 QPA validation result persisted yet.</p>}
           </div>
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>

@@ -25,6 +25,9 @@ from backend.app.api.claim_reconciliation import (
 from backend.app.api.data_validation import (
     router as data_validation_router,
 )
+from backend.app.api.qpa_validation import (
+    router as qpa_validation_router,
+)
 from backend.app.api.preidr_workflow import (
     router as preidr_workflow_router,
 )
@@ -104,6 +107,9 @@ app.include_router(claim_reconciliation_router)
 
 # Register PY-04 Data Validation API
 app.include_router(data_validation_router)
+
+# Register PY-05 QPA Validation API
+app.include_router(qpa_validation_router)
 
 # Coordinated PY-01 to PY-04 workflow API
 app.include_router(preidr_workflow_router)

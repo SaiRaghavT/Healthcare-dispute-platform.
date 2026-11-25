@@ -4,7 +4,7 @@ from backend.app.api.preidr_workflow import _workflow_response
 from backend.app.modules.payer_preidr.graph import preidr_workflow_graph
 
 
-_AGENTS = ("PY-01", "PY-02", "PY-03", "PY-04", "PY-06", "PY-09", "PY-10", "PY-14")
+_AGENTS = ("PY-01", "PY-02", "PY-03", "PY-04", "PY-05", "PY-06", "PY-09", "PY-10", "PY-14")
 
 
 def test_missing_py03_result_is_rejected_before_downstream_execution(monkeypatch):
@@ -88,6 +88,11 @@ def test_api_distinguishes_execution_completion_from_business_failure():
             "status": "INVALID",
             "is_valid": False,
             "review_required": True,
+        },
+        "qpa_validation_result": {
+            "agent_id": "PY-05",
+            "status": "VALIDATED",
+            "review_required": False,
         },
         "evidence_readiness_result": {
             "agent_id": "PY-09",

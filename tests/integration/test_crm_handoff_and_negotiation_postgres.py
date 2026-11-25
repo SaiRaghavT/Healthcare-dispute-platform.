@@ -105,10 +105,22 @@ def test_py01_to_crm_handoff_settlement_and_tenant_isolation_postgres():
             dispute_id = disp_resp.json()["dispute"]["id"]
 
             # 3. Run Pre-IDR workflow PY-01 -> PY-14 and verify single CRM case updated
-            with open("tests/fixtures/integration_eob.txt", "rb") as doc:
-                wf_resp = client.post(
-                    "/api/payer-preidr/workflows/run",
-                    data={"dispute": json.dumps({
+            eob_bytes = (
+                "EXPLANATION OF BENEFITS (EOB)\n"
+                f"Claim Number: {claim_num}\n"
+                "Member ID: MEM-CRM-1\n"
+                "Provider NPI: 1234567893\n"
+                "Date of Service: 2026-10-15\n"
+                "Billed Amount: 1500.00\n"
+                "Allowed Amount: 1200.00\n"
+                "Paid Amount: 1200.00\n"
+                "Diagnosis Code: J18.9\n"
+                "CPT Code: 99213\n"
+            ).encode("utf-8")
+            wf_resp = client.post(
+                "/api/payer-preidr/workflows/run",
+                data={
+                    "dispute": json.dumps({
                         "claimId": claim_num,
                         "provider": "CRM Integration Clinic",
                         "member": "MEM-CRM-1",
@@ -125,10 +137,21 @@ def test_py01_to_crm_handoff_settlement_and_tenant_isolation_postgres():
                         "reason": "Provider disputes allowed amount.",
                         "claimType": "PROFESSIONAL",
                         "claimRecordId": claim_id,
-                    })},
-                    files={"file": ("integration_eob.txt", doc.read(), "text/plain")},
-                    headers={"Idempotency-Key": f"crm-wf-{org_a.hex}"},
-                )
+                    }),
+                    "qpa_input": json.dumps({
+                        "supplied_qpa": "1200.00",
+                        "plan_id": "PLAN-CRM-IT",
+                        "procedure_codes": ["99213"],
+                        "methodology_type": "CONTRACTED_MEDIAN_2019_INDEXED",
+                        "calculation_inputs": {
+                            "median_contracted_rate_2019": "1000.00",
+                            "cpi_u_index_factor": "1.20",
+                        },
+                    }),
+                },
+                files={"file": ("matching_eob.txt", eob_bytes, "text/plain")},
+                headers={"Idempotency-Key": f"crm-wf-{org_a.hex}"},
+            )
             assert wf_resp.status_code == 201, wf_resp.text
             workflow_id = wf_resp.json()["workflow_id"]
 
@@ -151,11 +174,16 @@ def test_py01_to_crm_handoff_settlement_and_tenant_isolation_postgres():
             detail = client.get(f"/api/payer-crm/cases/{dispute_id}").json()
             assert detail["handoff"]["schema_version"] == "1.0.0"
             assert detail["handoff"]["outputs"]["py03_reconciliation"] is not None
+            assert detail["handoff"]["outputs"]["py05_qpa_validation"] is not None
+            assert detail["handoff"]["outputs"]["py05_qpa_validation"]["status"] == "VALIDATED"
+            assert detail["handoff"]["outputs"]["py05_qpa_validation"]["validated_qpa"] == "1200.00"
             assert detail["handoff"]["outputs"]["py06_payment_validation"] is not None
             assert detail["handoff"]["outputs"]["py09_evidence_readiness"] is not None
             assert detail["handoff"]["outputs"]["py10_communication_quality"] is not None
             assert detail["handoff"]["outputs"]["py14_similar_disputes"] is not None
             catalog = {item["agent_id"]: item for item in detail["agentCatalog"]}
+            assert catalog["PY-05"]["implemented"] is True
+            assert catalog["PY-05"]["execution_status"] == "COMPLETED"
             assert catalog["PY-15"]["execution_status"] == "NOT_IMPLEMENTED"
             assert catalog["PY-16"]["execution_status"] == "NOT_IMPLEMENTED"
 

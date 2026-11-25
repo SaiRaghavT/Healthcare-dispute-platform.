@@ -97,6 +97,7 @@ def test_handoff_payload_exposes_only_registered_py_agents_and_marks_unimplement
     workflow_state = {
         "dispute": dispute,
         "reconciliation_result": {"status": "RECONCILED", "review_required": False},
+        "qpa_validation_result": {"agent_id": "PY-05", "status": "VALIDATED", "review_required": False},
         "payment_validation_result": {"agent_id": "PY-06", "status": "PASSED", "review_required": False},
         "evidence_readiness_result": {"agent_id": "PY-09", "readiness_status": "READY", "review_required": False},
         "communication_quality_result": {"agent_id": "PY-10", "communication_status": "NO_DRAFT", "human_review_required": False},
@@ -120,16 +121,18 @@ def test_handoff_payload_exposes_only_registered_py_agents_and_marks_unimplement
     assert handoff.claim_record_id == str(TENANT_B)
     assert handoff.provenance.registered_agent_ids == list(PAYER_PREIDR_AGENT_IDS)
     assert handoff.provenance.unimplemented_agent_ids == [
-        "PY-05", "PY-07", "PY-08", "PY-11", "PY-12", "PY-13", "PY-15", "PY-16"
+        "PY-07", "PY-08", "PY-11", "PY-12", "PY-13", "PY-15", "PY-16"
     ]
     by_id = {entry.agent_id: entry for entry in handoff.agent_catalog}
     assert by_id["PY-03"].implemented is True
     assert by_id["PY-03"].available is True
-    assert by_id["PY-05"].implemented is False
-    assert by_id["PY-05"].execution_status == "NOT_IMPLEMENTED"
+    assert by_id["PY-05"].implemented is True
+    assert by_id["PY-05"].available is True
+    assert by_id["PY-07"].execution_status == "NOT_IMPLEMENTED"
     assert by_id["PY-15"].execution_status == "NOT_IMPLEMENTED"
     assert by_id["PY-16"].execution_status == "NOT_IMPLEMENTED"
     assert handoff.outputs.py03_reconciliation["status"] == "RECONCILED"
+    assert handoff.outputs.py05_qpa_validation["status"] == "VALIDATED"
     assert handoff.outputs.py06_payment_validation["status"] == "PASSED"
 
 

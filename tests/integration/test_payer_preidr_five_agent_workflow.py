@@ -32,6 +32,7 @@ def _workflow_state(payload, *, workflow_id=None):
                 "PY-02",
                 "PY-03",
                 "PY-04",
+                "PY-05",
                 "PY-06",
                 "PY-09",
                 "PY-10",
@@ -107,6 +108,7 @@ def test_actual_eight_agent_workflow_checkpoints_and_resumes_after_py04():
             "PY-02": "COMPLETED",
             "PY-03": "COMPLETED",
             "PY-04": "COMPLETED",
+            "PY-05": "COMPLETED",
             "PY-06": "COMPLETED",
             "PY-09": "COMPLETED",
             "PY-10": "COMPLETED",
@@ -152,12 +154,16 @@ def test_actual_eight_agent_workflow_checkpoints_and_resumes_after_py04():
             "PY-02",
             "PY-03",
             "PY-04",
+            "PY-05",
             "PY-06",
             "PY-09",
             "PY-10",
             "PY-14",
             "FINALIZE",
         ]
+        py05_checkpoint = checkpoint.call_args_list[4].kwargs["workflow_state"]
+        assert py05_checkpoint["agent_status"]["PY-05"] == "COMPLETED"
+        assert "qpa_validation_result" in py05_checkpoint
         py04_checkpoint = checkpoint.call_args_list[3].kwargs["workflow_state"]
         assert py04_checkpoint["agent_status"]["PY-04"] == "COMPLETED"
         assert "reconciliation_result" in py04_checkpoint
@@ -191,6 +197,7 @@ def test_actual_eight_agent_workflow_checkpoints_and_resumes_after_py04():
             "trace_id": str(uuid4()),
             "agent_status": {
                 **py04_checkpoint["agent_status"],
+                "PY-05": "PENDING",
                 "PY-06": "PENDING",
             },
             "errors": [],

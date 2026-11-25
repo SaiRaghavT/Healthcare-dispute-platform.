@@ -37,6 +37,9 @@ from backend.app.modules.payer_preidr.agents.document_intelligence_agent import 
 from backend.app.modules.payer_preidr.agents.evidence_readiness_agent import (
     evidence_readiness_agent,
 )
+from backend.app.modules.payer_preidr.agents.qpa_validation_agent import (
+    qpa_validation_agent,
+)
 from backend.app.modules.payer_preidr.agents.similar_dispute_agent import (
     similar_dispute_agent,
 )
@@ -94,6 +97,8 @@ class PreIDRWorkflowState(TypedDict, total=False):
     document_results: list[dict[str, Any]]
     reconciliation_result: dict[str, Any]
     validation_result: dict[str, Any]
+    qpa_input: dict[str, Any]
+    qpa_validation_result: dict[str, Any]
     payment_validation_result: dict[str, Any]
     evidence_readiness_result: dict[str, Any]
     communication_draft: str
@@ -326,6 +331,8 @@ def _persistable_state(state: PreIDRWorkflowState, duration_ms: int) -> dict[str
         "uploaded_documents",
         "reconciliation_result",
         "validation_result",
+        "qpa_input",
+        "qpa_validation_result",
         "payment_validation_result",
         "evidence_readiness_result",
         "communication_draft",
@@ -1178,6 +1185,56 @@ def run_py04(state: PreIDRWorkflowState) -> dict[str, Any]:
     return {"validation_result": result, "agent_status": statuses}
 
 
+def run_py05(state: PreIDRWorkflowState) -> dict[str, Any]:
+    try:
+        reconciled_document = state["reconciliation_result"].get(
+            "aggregated_document_result"
+        )
+        document_result = (
+            reconciled_document
+            if isinstance(reconciled_document, Mapping)
+            else state["document_result"]
+        )
+        result = qpa_validation_agent.validate(
+            dispute=state["dispute"],
+            document_result=document_result,
+            document_results=state.get("document_results"),
+            reconciliation_result=state["reconciliation_result"],
+            validation_result=state["validation_result"],
+            payment_validation_result=state.get("payment_validation_result"),
+            qpa_input=state.get("qpa_input"),
+        )
+        result = _validate_agent_output(
+            "PY-05",
+            result,
+            status_field="status",
+            valid_statuses=("VALIDATED", "FLAGGED", "UNABLE_TO_VALIDATE", "NEEDS_REVIEW"),
+            required_types={
+                "review_required": bool,
+                "validation_checks": (list, tuple),
+                "discrepancies": (list, tuple),
+                "missing_evidence": (list, tuple),
+                "explanation": str,
+            },
+        )
+    except Exception as exc:
+        category, retryable = _failure_category(exc)
+        return _failed(
+            state,
+            "PY-05",
+            "QPA_VALIDATION_FAILED",
+            "QPA validation could not be completed.",
+            retryable=retryable,
+            failure_category=category,
+        )
+    statuses = dict(state.get("agent_status", {}))
+    statuses["PY-05"] = "COMPLETED"
+    return {
+        "qpa_validation_result": result,
+        "agent_status": statuses,
+    }
+
+
 def run_py06(state: PreIDRWorkflowState) -> dict[str, Any]:
     try:
         reconciled_document = state["reconciliation_result"].get(
@@ -1576,6 +1633,7 @@ def build_preidr_workflow_graph():
     graph.add_node("py02_document", _checkpoint_node("PY-02", run_py02))
     graph.add_node("py03_reconciliation", _checkpoint_node("PY-03", run_py03))
     graph.add_node("py04_validation", _checkpoint_node("PY-04", run_py04))
+    graph.add_node("py05_qpa_validation", _checkpoint_node("PY-05", run_py05))
     graph.add_node("py06_payment_validation", _checkpoint_node("PY-06", run_py06))
     graph.add_node("py09_evidence_readiness", _checkpoint_node("PY-09", run_py09))
     graph.add_node("py10_communication_quality", _checkpoint_node("PY-10", run_py10))
@@ -1596,6 +1654,7 @@ def build_preidr_workflow_graph():
             "py02_document": "py02_document",
             "py03_reconciliation": "py03_reconciliation",
             "py04_validation": "py04_validation",
+            "py05_qpa_validation": "py05_qpa_validation",
             "py06_payment_validation": "py06_payment_validation",
             "py09_evidence_readiness": "py09_evidence_readiness",
             "py10_communication_quality": "py10_communication_quality",
@@ -1620,6 +1679,18 @@ def build_preidr_workflow_graph():
         lambda state: _next(
             state,
             "PY-04",
+            "py05_qpa_validation",
+        ),
+        {
+            "py05_qpa_validation": "py05_qpa_validation",
+            "finalize": "finalize",
+        },
+    )
+    graph.add_conditional_edges(
+        "py05_qpa_validation",
+        lambda state: _next(
+            state,
+            "PY-05",
             "py06_payment_validation",
         ),
         {

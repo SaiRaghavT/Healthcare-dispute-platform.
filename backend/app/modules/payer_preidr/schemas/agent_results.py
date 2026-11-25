@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -5,6 +6,41 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class AgentInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class QPAValidationInput(AgentInput):
+    dispute: dict[str, Any]
+    document_result: dict[str, Any] | None = None
+    document_results: list[Any] | None = None
+    reconciliation_result: dict[str, Any] | None = None
+    validation_result: dict[str, Any] | None = None
+    payment_validation_result: dict[str, Any] | None = None
+    qpa_input: dict[str, Any] | None = None
+    qpa_rules: dict[str, Any] | None = None
+
+
+class QPAValidationResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: Literal["PY-05"] = "PY-05"
+    agent_name: Literal["QPA Validation"] = "QPA Validation"
+    status: Literal["VALIDATED", "FLAGGED", "UNABLE_TO_VALIDATE", "NEEDS_REVIEW"]
+    review_required: bool
+    dispute_id: str | None = None
+    claim_id: str | None = None
+    supplied_qpa: Decimal | None = None
+    validated_qpa: Decimal | None = None
+    validation_checks: list[dict[str, Any]] = Field(default_factory=list)
+    discrepancies: list[dict[str, Any]] = Field(default_factory=list)
+    missing_evidence: list[str] = Field(default_factory=list)
+    methodology_reference: dict[str, Any] = Field(default_factory=dict)
+    explanation: str
+    confidence: float | None = None
+    limitations: list[str] = Field(default_factory=list)
+    recommended_actions: list[str] = Field(default_factory=list)
+    upstream_references: dict[str, Any] = Field(default_factory=dict)
+    executed_at: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class EvidenceReadinessInput(AgentInput):

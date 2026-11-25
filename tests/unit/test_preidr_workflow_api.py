@@ -22,8 +22,7 @@ class PreIDRWorkflowAPITests(unittest.TestCase):
         self.workflow_result = {
             "workflow_status": "COMPLETED",
             "agent_status": {
-                **{f"PY-0{i}": "COMPLETED" for i in range(1, 5)},
-                "PY-06": "COMPLETED",
+                **{f"PY-0{i}": "COMPLETED" for i in range(1, 7)},
                 "PY-09": "COMPLETED",
                 "PY-10": "COMPLETED",
                 "PY-14": "COMPLETED",
@@ -44,6 +43,11 @@ class PreIDRWorkflowAPITests(unittest.TestCase):
             "validation_result": {
                 "status": "VALID",
                 "is_valid": True,
+                "review_required": False,
+            },
+            "qpa_validation_result": {
+                "agent_id": "PY-05",
+                "status": "VALIDATED",
                 "review_required": False,
             },
             "payment_validation_result": {

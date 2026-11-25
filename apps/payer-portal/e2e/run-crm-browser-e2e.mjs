@@ -255,6 +255,7 @@ async function main() {
   await page.getByRole('heading', { name: /Dispute Case/ }).waitFor()
   await page.getByText('Pre-IDR Agent Registry & Assessment Status (PY-01 → PY-16)', { exact: true }).waitFor()
   await page.getByText('PY-03 · Claim Reconciliation', { exact: true }).first().waitFor()
+  await page.getByText('PY-05 · QPA Validation', { exact: true }).first().waitFor()
   await page.getByText('NOT_IMPLEMENTED', { exact: false }).first().waitFor()
 
   await page.getByRole('button', { name: 'Open Negotiation', exact: true }).click()

@@ -89,6 +89,7 @@ class WorkflowData(BaseModel):
     document_results: list[dict[str, Any]] | None = None
     reconciliation_result: dict[str, Any] | None = None
     validation_result: dict[str, Any] | None = None
+    qpa_validation_result: dict[str, Any] | None = None
     payment_validation_result: dict[str, Any] | None = None
     evidence_readiness_result: dict[str, Any] | None = None
     communication_quality_result: dict[str, Any] | None = None
@@ -159,6 +160,7 @@ def _workflow_response(
                 "document_results",
                 "reconciliation_result",
                 "validation_result",
+                "qpa_validation_result",
                 "payment_validation_result",
                 "evidence_readiness_result",
                 "communication_quality_result",
@@ -226,6 +228,10 @@ async def run_preidr_workflow(
         default="GENERAL_REVIEW",
         description="Template to use if a PY-10 draft is requested",
     ),
+    qpa_input: str | None = Form(
+        default=None,
+        description="Optional JSON object containing PY-05 QPA inputs and methodology",
+    ),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     """Run or safely resume the durable payer Pre-IDR workflow."""
@@ -241,6 +247,21 @@ async def run_preidr_workflow(
                 status_code=413,
                 detail="Communication draft is too large.",
             )
+        parsed_qpa_input: dict[str, Any] | None = None
+        if qpa_input is not None:
+            if len(qpa_input.encode("utf-8")) > MAX_INTAKE_JSON_SIZE:
+                raise HTTPException(status_code=413, detail="QPA input payload is too large.")
+            try:
+                loaded_qpa = json.loads(
+                    qpa_input,
+                    parse_float=Decimal,
+                    parse_constant=_reject_nonfinite_json,
+                )
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise HTTPException(status_code=400, detail="qpa_input must be a valid JSON object.") from exc
+            if not isinstance(loaded_qpa, dict):
+                raise HTTPException(status_code=400, detail="qpa_input must be a JSON object.")
+            parsed_qpa_input = loaded_qpa
         try:
             intake_payload = json.loads(
                 dispute,
@@ -343,6 +364,13 @@ async def run_preidr_workflow(
             b"\0communication_template\0"
             + communication_template.encode("ascii")
         )
+        if parsed_qpa_input is not None:
+            request_material += (
+                b"\0qpa_input\0"
+                + json_dumps_with_decimals(
+                    parsed_qpa_input, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                ).encode("utf-8")
+            )
         request_hash = hashlib.sha256(request_material).hexdigest()
         key = (
             idempotency_key
@@ -503,6 +531,7 @@ async def run_preidr_workflow(
                     "communication_draft": communication_draft,
                     "generate_communication_draft": generate_communication_draft,
                     "communication_template": communication_template,
+                    **({"qpa_input": parsed_qpa_input} if parsed_qpa_input is not None else {}),
                     "agent_status": statuses,
                     "errors": errors,
                 }

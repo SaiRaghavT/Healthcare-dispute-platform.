@@ -44,6 +44,16 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             "summary": {},
             "issues": [],
         }
+        self.qpa_validation = {
+            "agent_id": "PY-05",
+            "agent_name": "QPA Validation",
+            "status": "VALIDATED",
+            "review_required": False,
+            "validation_checks": [],
+            "discrepancies": [],
+            "missing_evidence": [],
+            "explanation": "Validated QPA.",
+        }
         self.payment_validation = {
             "agent_id": "PY-06",
             "status": "PASSED",
@@ -123,6 +133,10 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             order.append("PY-04")
             self.assertEqual(kwargs["reconciliation_result"], self.reconciliation)
             return self.validation
+        def qpa_validate(**kwargs):
+            order.append("PY-05")
+            self.assertEqual(kwargs["validation_result"], self.validation)
+            return self.qpa_validation
         def payment_validate(state):
             order.append("PY-06")
             self.assertEqual(state["validation_result"], self.validation)
@@ -162,6 +176,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             patch.object(workflow, "_analyze_document_isolated", new=AsyncMock(side_effect=lambda *args: analyze(*args))),
             patch.object(workflow.claim_reconciliation_agent, "run", side_effect=reconcile),
             patch.object(workflow.data_validation_agent, "validate", side_effect=validate),
+            patch.object(workflow.qpa_validation_agent, "validate", side_effect=qpa_validate),
             patch.object(workflow.payment_validation_graph, "invoke", side_effect=payment_validate),
             patch.object(workflow.evidence_readiness_agent, "assess", side_effect=assess_evidence),
             patch.object(workflow.communication_quality_agent, "evaluate", side_effect=assess_communication),
@@ -176,6 +191,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                 "PY-02",
                 "PY-03",
                 "PY-04",
+                "PY-05",
                 "PY-06",
                 "PY-09",
                 "PY-10",
@@ -211,6 +227,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             patch.object(workflow, "_analyze_document_isolated", new=AsyncMock(return_value=self.document)),
             patch.object(workflow.claim_reconciliation_agent, "run", return_value=self.reconciliation),
             patch.object(workflow.data_validation_agent, "validate", return_value=self.validation),
+            patch.object(workflow.qpa_validation_agent, "validate", return_value=self.qpa_validation),
             patch.object(
                 workflow.payment_validation_graph,
                 "invoke",
@@ -236,7 +253,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             result = self.invoke(persistent=True)
 
         self.assertEqual(result["workflow_status"], "COMPLETED")
-        self.assertEqual(checkpoint.call_count, 9)
+        self.assertEqual(checkpoint.call_count, 10)
         first_state = checkpoint.call_args_list[0].kwargs["workflow_state"]
         self.assertEqual(first_state["agent_status"]["PY-01"], "COMPLETED")
         self.assertNotIn("content", first_state)
@@ -276,6 +293,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                 "review_required": False,
             },
             "validation_result": {"status": "VALID", "review_required": False},
+            "qpa_validation_result": {"status": "VALIDATED", "review_required": False},
             "payment_validation_result": {
                 "status": "PASSED",
                 "review_required": False,
@@ -392,6 +410,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             patch.object(workflow, "_analyze_document_isolated", new=AsyncMock(side_effect=lambda *args: order.append("PY-02") or self.document)),
             patch.object(workflow.claim_reconciliation_agent, "run", side_effect=lambda **kwargs: order.append("PY-03") or self.reconciliation),
             patch.object(workflow.data_validation_agent, "validate", side_effect=lambda **kwargs: order.append("PY-04") or self.validation),
+            patch.object(workflow.qpa_validation_agent, "validate", side_effect=lambda **kwargs: order.append("PY-05") or self.qpa_validation),
             patch.object(
                 workflow.payment_validation_graph,
                 "invoke",
@@ -422,6 +441,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
                         "PY-02": "PENDING",
                         "PY-03": "PENDING",
                         "PY-04": "PENDING",
+                        "PY-05": "PENDING",
                         "PY-06": "PENDING",
                     },
                     "dispute": self.dispute,
@@ -430,7 +450,7 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
 
         self.assertEqual(
             order,
-            ["PY-02", "PY-03", "PY-04", "PY-06", "PY-09", "PY-10", "PY-14"],
+            ["PY-02", "PY-03", "PY-04", "PY-05", "PY-06", "PY-09", "PY-10", "PY-14"],
         )
         self.assertEqual(result["workflow_status"], "COMPLETED")
 
@@ -442,11 +462,13 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
             "document_result": self.document,
             "reconciliation_result": self.reconciliation,
             "validation_result": self.validation,
+            "qpa_validation_result": self.qpa_validation,
             "agent_status": {
                 "PY-01": "COMPLETED",
                 "PY-02": "COMPLETED",
                 "PY-03": "COMPLETED",
                 "PY-04": "COMPLETED",
+                "PY-05": "COMPLETED",
                 "PY-06": "PENDING",
             },
             "errors": [],

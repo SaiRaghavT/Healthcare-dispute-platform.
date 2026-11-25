@@ -7,6 +7,7 @@ _AGENT_OUTPUTS = {
     "PY-02": "document_result",
     "PY-03": "reconciliation_result",
     "PY-04": "validation_result",
+    "PY-05": "qpa_validation_result",
     "PY-06": "payment_validation_result",
     "PY-09": "evidence_readiness_result",
     "PY-10": "communication_quality_result",
@@ -60,6 +61,11 @@ def derive_business_status(state: Mapping[str, Any]) -> str:
     if validation_status == "INCOMPLETE":
         outcomes.append("INCOMPLETE")
     elif validation_status != "VALID" or validation.get("review_required") is True:
+        outcomes.append("REVIEW_REQUIRED")
+
+    qpa = state["qpa_validation_result"]
+    qpa_status = qpa.get("status")
+    if qpa_status != "VALIDATED" or qpa.get("review_required") is True:
         outcomes.append("REVIEW_REQUIRED")
 
     payment = state["payment_validation_result"]
