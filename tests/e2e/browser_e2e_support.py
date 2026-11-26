@@ -146,6 +146,8 @@ def clean_tenant(organization_id: str):
     try:
         with connection:
             with connection.cursor() as cursor:
+                cursor.execute("DELETE FROM rule_configuration_audit_events WHERE organization_id=%s", (tenant_id,))
+                cursor.execute("DELETE FROM tenant_rule_configurations WHERE organization_id=%s", (tenant_id,))
                 cursor.execute("DELETE FROM crm_negotiation_events WHERE organization_id=%s", (tenant_id,))
                 cursor.execute("DELETE FROM crm_dispute_cases WHERE organization_id=%s", (tenant_id,))
                 cursor.execute("DELETE FROM workflow_execution_events WHERE workflow_id IN (SELECT id FROM workflow_executions WHERE organization_id=%s)", (tenant_id,))

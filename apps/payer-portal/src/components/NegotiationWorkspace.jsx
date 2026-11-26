@@ -3,9 +3,9 @@ import { useState } from 'react'
 function StatusPill({ value }) {
   const tone = ['FAILED', 'REJECTED', 'NOT_IMPLEMENTED', 'DISCREPANCIES_FOUND', 'INVALID', 'INCOMPLETE', 'FLAGGED', 'INELIGIBLE', 'OVERDUE', 'CONFLICT', 'BLOCKED', 'NOT_READY', 'FAIL', 'CRITICAL', 'VALIDATION_ERROR', 'CREDENTIALS_MISSING', 'INVALID_RESPONSE', 'UNAVAILABLE', 'EXPIRED', 'REVOKED'].includes(value)
     ? 'danger'
-    : ['COMPLETED', 'PASSED', 'VALID', 'VALIDATED', 'ELIGIBLE', 'RECONCILED', 'READY', 'AGREEMENT_REACHED', 'FULFILLED', 'RESOLVED', 'CLOSED', 'AUTHORIZED', 'MATCHES_FOUND', 'FIELDS_EXTRACTED', 'PASS', 'CONFIGURED', 'APPROVED', 'RECOMMENDED', 'READY_FOR_NEXT_STAGE', 'SUCCEEDED'].includes(value)
+    : ['COMPLETED', 'PASSED', 'VALID', 'VALIDATED', 'ELIGIBLE', 'RECONCILED', 'READY', 'AGREEMENT_REACHED', 'FULFILLED', 'RESOLVED', 'CLOSED', 'AUTHORIZED', 'MATCHES_FOUND', 'FIELDS_EXTRACTED', 'PASS', 'CONFIGURED', 'APPROVED', 'PRODUCTION', 'RECOMMENDED', 'READY_FOR_NEXT_STAGE', 'SUCCEEDED'].includes(value)
       ? 'success'
-      : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'PENDING_APPROVAL', 'DRAFT', 'NOT_YET_EFFECTIVE', 'DETERMINATION_RECORDED', 'NEEDS_REVIEW', 'NEEDS_ATTENTION', 'DUE_SOON', 'UNABLE_TO_VALIDATE', 'UNABLE_TO_DETERMINE', 'UNABLE_TO_CALCULATE', 'ALTERNATIVE_PATHWAY', 'READY_FOR_HUMAN_REVIEW', 'UNCONFIGURED', 'NO_RECOMMENDATION', 'HIGH', 'MOCK', 'NEEDS_MANUAL_REVIEW'].includes(value)
+      : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'PENDING_APPROVAL', 'DRAFT', 'NOT_YET_EFFECTIVE', 'DETERMINATION_RECORDED', 'NEEDS_REVIEW', 'NEEDS_ATTENTION', 'DUE_SOON', 'UNABLE_TO_VALIDATE', 'UNABLE_TO_DETERMINE', 'UNABLE_TO_CALCULATE', 'ALTERNATIVE_PATHWAY', 'READY_FOR_HUMAN_REVIEW', 'UNCONFIGURED', 'NO_RECOMMENDATION', 'HIGH', 'MOCK', 'SYNTHETIC_DEMO', 'NEEDS_MANUAL_REVIEW'].includes(value)
         ? 'info'
         : 'neutral'
   return <span className={`lc-status ${tone}`}>{value || 'UNKNOWN'}</span>
@@ -16,11 +16,13 @@ function RuleGovernanceBar({ governance }) {
   return (
     <p className="lc-muted" style={{ margin: '0.2rem 0' }}>
       Config: <StatusPill value={governance.configuration_status} /> · Approval:{' '}
-      <StatusPill value={governance.approval_status} /> · Version:{' '}
+      <StatusPill value={governance.approval_status} /> · Origin:{' '}
+      <StatusPill value={governance.rule_origin || 'PRODUCTION'} /> · Version:{' '}
       <code>{governance.rule_version || governance.ruleset_version || 'NONE'}</code> · Effective:{' '}
       {governance.effective_date || '—'}
       {governance.expiration_date ? ` → ${governance.expiration_date}` : ''}
       {governance.approving_authority ? ` · Authority: ${governance.approving_authority}` : ''}
+      {governance.required_reviewer_role ? ` · Reviewer Role: ${governance.required_reviewer_role}` : ''}
     </p>
   )
 }
@@ -238,6 +240,7 @@ export default function NegotiationWorkspace({
             </div>
             {qpaValidation ? (
               <>
+                <RuleGovernanceBar governance={qpaValidation.configuration_governance} />
                 <p className="lc-muted">
                   Supplied QPA: <Money value={qpaValidation.supplied_qpa} /> · Validated QPA: {qpaValidation.validated_qpa !== null && qpaValidation.validated_qpa !== undefined ? <Money value={qpaValidation.validated_qpa} /> : 'Unavailable'} · Methodology: {qpaValidation.methodology_reference?.methodology_id || 'None'}
                 </p>
@@ -272,6 +275,7 @@ export default function NegotiationWorkspace({
             </div>
             {paymentValidation ? (
               <>
+                <RuleGovernanceBar governance={paymentValidation.configuration_governance} />
                 <p className="lc-muted">
                   Review required: {String(Boolean(paymentValidation.review_required))} · Issues: {paymentValidation.issues?.length ?? 0} · Warnings: {paymentValidation.warnings?.length ?? 0}
                 </p>
@@ -462,6 +466,7 @@ export default function NegotiationWorkspace({
             </div>
             {evidenceReadiness ? (
               <>
+                <RuleGovernanceBar governance={evidenceReadiness.configuration_governance} />
                 <p className="lc-muted">
                   Score: {evidenceReadiness.evidence_score ?? 'N/A'} · Rule source: {evidenceReadiness.evidence_rule_source} · Missing evidence: {(evidenceReadiness.missing_evidence || []).join(', ') || 'None'}
                 </p>

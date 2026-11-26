@@ -60,12 +60,16 @@ def _clean_env_and_ai(monkeypatch):
     set_shared_embedding_service(None)
 
 
-def test_all_seven_template_files_exist_are_valid_and_mark_pending_approval():
+def test_all_ten_template_files_exist_are_valid_and_mark_pending_approval():
     templates = get_rule_templates()
     assert [item["agent_id"] for item in templates] == list(CONFIGURABLE_AGENT_IDS)
+    assert len(templates) == 10
+    for item in templates:
+        assert item["required_reviewer_role"]
+        assert item["rule_origin"] == "PRODUCTION"
 
     template_files = sorted(Path("backend/config/rules").glob("*.template.json"))
-    assert len(template_files) == 7
+    assert len(template_files) == 10
 
     for path in template_files:
         doc = json.loads(path.read_text(encoding="utf-8"))
@@ -496,7 +500,9 @@ def test_full_16_agent_inventory_statuses_and_expired_activation_blocked(monkeyp
         organization_id=org_a,
         role=Role.PAYER_ADMINISTRATOR,
     )
-    expired_tpl = copy.deepcopy(get_rule_templates()[0]["template_payload"])
+    expired_tpl = copy.deepcopy(
+        next(item["template_payload"] for item in get_rule_templates() if item["agent_id"] == "PY-07")
+    )
     expired_tpl["effective_date"] = "2024-01-01"
     expired_tpl["expiration_date"] = "2024-12-31"
     expired_tpl["approval_status"] = "APPROVED"

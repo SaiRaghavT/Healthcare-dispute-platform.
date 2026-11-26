@@ -243,7 +243,7 @@ async function main() {
     await page.getByRole('button', { name: nav, exact: true }).click()
     await page.getByRole('heading', { level: 1, name: nav, exact: true }).waitFor()
     if (nav === 'Payments' || nav === 'Remittance') await page.getByText(claimNumber, { exact: true }).waitFor()
-    if (nav === 'Rule Configs') await page.getByText('Rule Configuration Governance & Templates', { exact: true }).waitFor()
+    if (nav === 'Rule Configs') await page.getByText('Rule Configuration Governance & Tenant Onboarding', { exact: true }).waitFor()
   }
 
   await page.getByRole('button', { name: 'Disputes', exact: true }).click()
@@ -297,6 +297,12 @@ async function main() {
   await page.getByRole('button', { name: 'Close Case', exact: true }).click()
   await waitForNotice(page, 'Dispute case closed.', apiFailures, apiResponses, apiRequests)
   console.log('E2E: CRM Negotiation Workspace full lifecycle passed.')
+
+  await page.getByRole('button', { name: 'Rule Configs', exact: true }).click()
+  await page.getByRole('button', { name: 'Activate Synthetic Demo Rules (PY-05 → PY-16)', exact: true }).click()
+  await waitForNotice(page, 'Activated 10 SYNTHETIC_DEMO rules (PREIDR-SYNTHETIC-DEMO-V1) for end-to-end simulation.', apiFailures, apiResponses, apiRequests)
+  await page.getByText('SYNTHETIC_DEMO', { exact: true }).first().waitFor()
+  console.log('E2E: Rule Configs 10-agent SYNTHETIC_DEMO onboarding UI passed.')
 
   await page.getByRole('button', { name: 'Claims', exact: true }).click()
   await page.getByPlaceholder('Search claim, provider or member').fill('not-a-real-record')

@@ -183,6 +183,13 @@ export async function getRuleConfigurationOverview(accessToken) {
   return request('/api/payer-crm/rule-configurations', accessToken)
 }
 
+export async function validateTenantRuleConfiguration(accessToken, payload) {
+  return request('/api/payer-crm/rule-configurations/validate', accessToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
 export async function approveTenantRuleConfiguration(accessToken, agentId, payload) {
   return request(`/api/payer-crm/rule-configurations/${encodeURIComponent(agentId)}/approve`, accessToken, {
     method: 'POST',
@@ -193,6 +200,13 @@ export async function approveTenantRuleConfiguration(accessToken, agentId, paylo
 export async function saveTenantRuleConfiguration(accessToken, agentId, payload) {
   return request(`/api/payer-crm/rule-configurations/${encodeURIComponent(agentId)}`, accessToken, {
     method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function onboardSyntheticDemoBundle(accessToken, payload = { activate: true }) {
+  return request('/api/payer-crm/rule-configurations/onboarding/demo-bundle', accessToken, {
+    method: 'POST',
     body: JSON.stringify(payload),
   })
 }

@@ -102,6 +102,7 @@ class WorkflowData(BaseModel):
     negotiation_strategy_result: dict[str, Any] | None = None
     idr_readiness_result: dict[str, Any] | None = None
     review_lifecycle: dict[str, Any] | None = None
+    rule_configuration_snapshot: dict[str, Any] | None = None
 
 
 class WorkflowResponse(BaseModel):
@@ -180,6 +181,7 @@ def _workflow_response(
                 "negotiation_strategy_result",
                 "idr_readiness_result",
                 "review_lifecycle",
+                "rule_configuration_snapshot",
             )
         },
     })
@@ -269,6 +271,14 @@ async def run_preidr_workflow(
         default=None,
         description="Optional JSON object containing PY-05 QPA inputs and methodology",
     ),
+    qpa_rules: str | None = Form(
+        default=None,
+        description="Optional JSON object containing versioned PY-05 QPA rules",
+    ),
+    payment_rules: str | None = Form(
+        default=None,
+        description="Optional JSON object containing versioned PY-06 payment rules",
+    ),
     eligibility_input: str | None = Form(
         default=None,
         description="Optional JSON object containing PY-07 coverage/jurisdiction context",
@@ -284,6 +294,10 @@ async def run_preidr_workflow(
     deadline_rules: str | None = Form(
         default=None,
         description="Optional JSON object containing versioned PY-08 deadline rules",
+    ),
+    evidence_rules: str | None = Form(
+        default=None,
+        description="Optional JSON object containing versioned PY-09 evidence readiness rules",
     ),
     batching_input: str | None = Form(
         default=None,
@@ -343,10 +357,13 @@ async def run_preidr_workflow(
         optional_json_inputs: dict[str, dict[str, Any]] = {}
         for field_name, raw_value, size_label in (
             ("qpa_input", qpa_input, "QPA input"),
+            ("qpa_rules", qpa_rules, "QPA rules"),
+            ("payment_rules", payment_rules, "Payment rules"),
             ("eligibility_input", eligibility_input, "Eligibility input"),
             ("eligibility_rules", eligibility_rules, "Eligibility rules"),
             ("deadline_input", deadline_input, "Deadline input"),
             ("deadline_rules", deadline_rules, "Deadline rules"),
+            ("evidence_rules", evidence_rules, "Evidence rules"),
             ("batching_input", batching_input, "Batching input"),
             ("batching_config", batching_config, "Batching config"),
             ("financial_input", financial_input, "Financial input"),
@@ -582,8 +599,11 @@ async def run_preidr_workflow(
         existing_snapshot = saved.get("rule_configuration_snapshot")
         if isinstance(existing_snapshot, dict):
             key_to_agent = {
+                "qpa_rules": "PY-05",
+                "payment_rules": "PY-06",
                 "eligibility_rules": "PY-07",
                 "deadline_rules": "PY-08",
+                "evidence_rules": "PY-09",
                 "batching_config": "PY-11",
                 "financial_config": "PY-12",
                 "triage_config": "PY-13",

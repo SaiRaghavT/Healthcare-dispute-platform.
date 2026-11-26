@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 RuleConfigApprovalStatus = Literal["APPROVED", "PENDING_APPROVAL", "DRAFT", "REVOKED"]
+RuleOriginType = Literal["PRODUCTION", "SYNTHETIC_DEMO"]
 RuleConfigurationStatus = Literal[
     "CONFIGURED",
     "UNCONFIGURED",
@@ -29,8 +30,11 @@ RuleConfigurationStatus = Literal[
     "CONFLICT",
 ]
 ConfigurableAgentId = Literal[
+    "PY-05",
+    "PY-06",
     "PY-07",
     "PY-08",
+    "PY-09",
     "PY-11",
     "PY-12",
     "PY-13",
@@ -39,13 +43,47 @@ ConfigurableAgentId = Literal[
 ]
 
 CONFIGURABLE_AGENT_IDS: tuple[str, ...] = (
+    "PY-05",
+    "PY-06",
     "PY-07",
     "PY-08",
+    "PY-09",
     "PY-11",
     "PY-12",
     "PY-13",
     "PY-15",
     "PY-16",
+)
+
+REQUIRED_REVIEWER_ROLES: dict[str, str] = {
+    "PY-05": "COMPLIANCE_AND_ACTUARIAL",
+    "PY-06": "FINANCE_AND_OPERATIONS",
+    "PY-07": "LEGAL_AND_COMPLIANCE",
+    "PY-08": "LEGAL_AND_COMPLIANCE",
+    "PY-09": "OPERATIONS_AND_COMPLIANCE",
+    "PY-11": "LEGAL_AND_OPERATIONS",
+    "PY-12": "FINANCE_AND_COMPLIANCE",
+    "PY-13": "OPERATIONS_AND_COMPLIANCE",
+    "PY-15": "FINANCE_AND_LEGAL",
+    "PY-16": "COMPLIANCE_AND_LEGAL",
+}
+
+_GOVERNANCE_META_KEYS = frozenset(
+    {
+        "ruleset_id",
+        "ruleset_version",
+        "configuration_name",
+        "effective_date",
+        "expiration_date",
+        "approval_status",
+        "approving_authority",
+        "source_reference",
+        "rule_origin",
+        "required_reviewer_role",
+        "tenant_id",
+        "environment_scope",
+        "_legacy_env_configured",
+    }
 )
 
 
@@ -63,6 +101,8 @@ class RuleTemplateMetadata(BaseModel):
     source_reference: str
     approval_status: RuleConfigApprovalStatus = "PENDING_APPROVAL"
     approving_authority: str
+    rule_origin: RuleOriginType = "PRODUCTION"
+    required_reviewer_role: str = "COMPLIANCE"
     scope: str = "TENANT_OR_ENVIRONMENT"
     environment_scope: str = "production"
     env_var: str
@@ -88,12 +128,77 @@ class AgentConfigurationGovernance(BaseModel):
     expiration_date: str | None = None
     approval_status: str = "UNCONFIGURED"
     approving_authority: str | None = None
+    rule_origin: RuleOriginType = "PRODUCTION"
+    required_reviewer_role: str | None = None
     source_reference: str | None = None
     scope: str = "UNCONFIGURED"
     tenant_id: str | None = None
     environment: str = "production"
     validation_errors: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+
+
+class PY05RuleConfigPayload(BaseModel):
+    """Strict tenant onboarding schema for PY-05 QPA Validation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ruleset_id: str = "PY05-QPA-CUSTOM"
+    ruleset_version: str = "2026.1"
+    configuration_name: str | None = None
+    effective_date: str = "2026-01-01"
+    expiration_date: str | None = None
+    approval_status: str = "PENDING_APPROVAL"
+    approving_authority: str | None = None
+    rule_origin: RuleOriginType = "PRODUCTION"
+    required_reviewer_role: str = "COMPLIANCE_AND_ACTUARIAL"
+    source_reference: str = "45 CFR § 149.140"
+    tolerance: str | int | float | Decimal = "0.01"
+    approved_methodologies: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    tenant_id: str | None = None
+    environment_scope: str | None = None
+
+
+class PY06RuleConfigPayload(BaseModel):
+    """Strict tenant onboarding schema for PY-06 Payment Validation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ruleset_id: str = "PY06-PAY-CUSTOM"
+    ruleset_version: str = "2026.1"
+    configuration_name: str | None = None
+    effective_date: str = "2026-01-01"
+    expiration_date: str | None = None
+    approval_status: str = "PENDING_APPROVAL"
+    approving_authority: str | None = None
+    rule_origin: RuleOriginType = "PRODUCTION"
+    required_reviewer_role: str = "FINANCE_AND_OPERATIONS"
+    source_reference: str = "Internal Payer Payment Integrity Policy"
+    comparison_tolerance: str | int | float | Decimal = "0.01"
+    paid_must_not_exceed_allowed: bool | None = None
+    interpret_reason_codes: bool | None = False
+    tenant_id: str | None = None
+    environment_scope: str | None = None
+
+
+class PY09RuleConfigPayload(BaseModel):
+    """Strict tenant onboarding schema for PY-09 Evidence Readiness."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ruleset_id: str = "PY09-EVIDENCE-CUSTOM"
+    ruleset_version: str = "2026.1"
+    configuration_name: str | None = None
+    effective_date: str = "2026-01-01"
+    expiration_date: str | None = None
+    approval_status: str = "PENDING_APPROVAL"
+    approving_authority: str | None = None
+    rule_origin: RuleOriginType = "PRODUCTION"
+    required_reviewer_role: str = "OPERATIONS_AND_COMPLIANCE"
+    source_reference: str = "Internal Pre-IDR Evidence Readiness Policy"
+    evidence_rules: dict[str, list[str]] = Field(default_factory=dict)
+    tenant_id: str | None = None
+    environment_scope: str | None = None
 
 
 def normalize_approval_status(value: Any, *, default: str = "PENDING_APPROVAL") -> str:
@@ -151,6 +256,108 @@ def evaluate_effective_window(
 
 
 _RULE_TEMPLATES: dict[str, RuleTemplateMetadata] = {
+    "PY-05": RuleTemplateMetadata(
+        agent_id="PY-05",
+        agent_name="QPA Validation",
+        configuration_name="Qualifying Payment Amount (QPA) Methodology & Tolerance Policy Template",
+        configuration_version="2026.1-TEMPLATE",
+        effective_date="2026-01-01",
+        expiration_date=None,
+        source_reference="45 CFR § 149.140 Qualifying Payment Amount Methodology (pending Compliance & Actuarial sign-off)",
+        approval_status="PENDING_APPROVAL",
+        approving_authority="PENDING_COMPLIANCE_AND_ACTUARIAL_APPROVAL",
+        rule_origin="PRODUCTION",
+        required_reviewer_role="COMPLIANCE_AND_ACTUARIAL",
+        scope="TENANT_OR_ENVIRONMENT",
+        environment_scope=os.getenv("APP_ENV", "production") or "production",
+        env_var="PREIDR_QPA_RULES_JSON",
+        payload_key="qpa_rules",
+        required_fields=[
+            "ruleset_id",
+            "ruleset_version",
+            "effective_date",
+            "approval_status",
+            "approving_authority",
+            "source_reference",
+            "tolerance",
+            "approved_methodologies",
+        ],
+        validation_rules=[
+            "Strict PY05RuleConfig validation with extra='forbid'",
+            "tolerance must be a finite non-negative Decimal amount",
+            "Only APPROVED methodologies within effective_date..expiration_date perform independent QPA verification",
+        ],
+        pending_approval_items=[
+            "Actuarial/Compliance-approved 2019 median contracted rate indexing and eligible database sources",
+            "Approved service-specific fee schedule percentages and rounding tolerances",
+        ],
+        template_payload={
+            "ruleset_id": "PY05-QPA-TEMPLATE",
+            "ruleset_version": "2026.1-TEMPLATE",
+            "configuration_name": "Qualifying Payment Amount (QPA) Methodology & Tolerance Policy Template",
+            "effective_date": "2026-01-01",
+            "expiration_date": None,
+            "approval_status": "PENDING_APPROVAL",
+            "approving_authority": "PENDING_COMPLIANCE_AND_ACTUARIAL_APPROVAL",
+            "rule_origin": "PRODUCTION",
+            "required_reviewer_role": "COMPLIANCE_AND_ACTUARIAL",
+            "source_reference": "45 CFR § 149.140 (locator only — pending Actuarial/Compliance approval)",
+            "tolerance": "0.01",
+            "approved_methodologies": {},
+        },
+    ),
+    "PY-06": RuleTemplateMetadata(
+        agent_id="PY-06",
+        agent_name="Payment Validation",
+        configuration_name="Payer Claim-Level Payment & CARC/RARC Policy Template",
+        configuration_version="2026.1-TEMPLATE",
+        effective_date="2026-01-01",
+        expiration_date=None,
+        source_reference="Internal Payer Payment Integrity & X12 CARC/RARC Policy (pending Finance/Operations approval)",
+        approval_status="PENDING_APPROVAL",
+        approving_authority="PENDING_FINANCE_AND_OPERATIONS_APPROVAL",
+        rule_origin="PRODUCTION",
+        required_reviewer_role="FINANCE_AND_OPERATIONS",
+        scope="TENANT_OR_ENVIRONMENT",
+        environment_scope=os.getenv("APP_ENV", "production") or "production",
+        env_var="PREIDR_PAYMENT_RULES_JSON",
+        payload_key="payment_rules",
+        required_fields=[
+            "ruleset_id",
+            "ruleset_version",
+            "effective_date",
+            "approval_status",
+            "approving_authority",
+            "source_reference",
+            "comparison_tolerance",
+            "paid_must_not_exceed_allowed",
+            "interpret_reason_codes",
+        ],
+        validation_rules=[
+            "Strict PY06RuleConfig validation with extra='forbid'",
+            "comparison_tolerance must be finite and non-negative",
+            "paid_must_not_exceed_allowed and interpret_reason_codes require explicit Finance/Ops approval",
+        ],
+        pending_approval_items=[
+            "Approved payment comparison tolerance and paid_must_not_exceed_allowed policy flag",
+            "Authorization to interpret X12 CARC/RARC codes automatically",
+        ],
+        template_payload={
+            "ruleset_id": "PY06-PAY-TEMPLATE",
+            "ruleset_version": "2026.1-TEMPLATE",
+            "configuration_name": "Payer Claim-Level Payment & CARC/RARC Policy Template",
+            "effective_date": "2026-01-01",
+            "expiration_date": None,
+            "approval_status": "PENDING_APPROVAL",
+            "approving_authority": "PENDING_FINANCE_AND_OPERATIONS_APPROVAL",
+            "rule_origin": "PRODUCTION",
+            "required_reviewer_role": "FINANCE_AND_OPERATIONS",
+            "source_reference": "Internal Payment Integrity Charter (pending Finance/Ops sign-off)",
+            "comparison_tolerance": "0.01",
+            "paid_must_not_exceed_allowed": None,
+            "interpret_reason_codes": False,
+        },
+    ),
     "PY-07": RuleTemplateMetadata(
         agent_id="PY-07",
         agent_name="Eligibility & Pathway",
@@ -287,6 +494,57 @@ _RULE_TEMPLATES: dict[str, RuleTemplateMetadata] = {
                     "authoritative_source": "45 CFR § 149.510(b)(1) (locator only — offset_days=0 placeholder pending approval)",
                 }
             ],
+        },
+    ),
+    "PY-09": RuleTemplateMetadata(
+        agent_id="PY-09",
+        agent_name="Evidence Readiness",
+        configuration_name="Claim-Type Evidence Checklist & Supporting Document Policy Template",
+        configuration_version="2026.1-TEMPLATE",
+        effective_date="2026-01-01",
+        expiration_date=None,
+        source_reference="Internal Pre-IDR Documentation Standards (pending Operations/Compliance approval)",
+        approval_status="PENDING_APPROVAL",
+        approving_authority="PENDING_OPERATIONS_AND_COMPLIANCE_APPROVAL",
+        rule_origin="PRODUCTION",
+        required_reviewer_role="OPERATIONS_AND_COMPLIANCE",
+        scope="TENANT_OR_ENVIRONMENT",
+        environment_scope=os.getenv("APP_ENV", "production") or "production",
+        env_var="PREIDR_EVIDENCE_RULES_JSON",
+        payload_key="evidence_rules",
+        required_fields=[
+            "ruleset_id",
+            "ruleset_version",
+            "effective_date",
+            "approval_status",
+            "approving_authority",
+            "source_reference",
+            "evidence_rules",
+        ],
+        validation_rules=[
+            "Strict PY09RuleConfig validation with extra='forbid'",
+            "evidence_rules must map claim_type keys to non-empty document type lists",
+        ],
+        pending_approval_items=[
+            "Approved mandatory evidence checklist by claim_type (professional, institutional, emergency, etc.)",
+            "Exception handling policy for missing supplemental clinical records",
+        ],
+        template_payload={
+            "ruleset_id": "PY09-EVIDENCE-TEMPLATE",
+            "ruleset_version": "2026.1-TEMPLATE",
+            "configuration_name": "Claim-Type Evidence Checklist & Supporting Document Policy Template",
+            "effective_date": "2026-01-01",
+            "expiration_date": None,
+            "approval_status": "PENDING_APPROVAL",
+            "approving_authority": "PENDING_OPERATIONS_AND_COMPLIANCE_APPROVAL",
+            "rule_origin": "PRODUCTION",
+            "required_reviewer_role": "OPERATIONS_AND_COMPLIANCE",
+            "source_reference": "Pre-IDR Evidence Readiness Policy (pending Ops/Compliance approval)",
+            "evidence_rules": {
+                "professional": ["EOB"],
+                "institutional": ["EOB", "CLAIM_FORM"],
+                "*": ["EOB"],
+            },
         },
     ),
     "PY-11": RuleTemplateMetadata(
@@ -623,15 +881,28 @@ _RULE_TEMPLATES: dict[str, RuleTemplateMetadata] = {
 
 
 def get_rule_templates() -> list[dict[str, Any]]:
-    """Return all validated rule configuration templates for PY-07..PY-16."""
-    return [template.model_dump(mode="json") for template in _RULE_TEMPLATES.values()]
+    """Return all validated rule configuration templates for PY-05..PY-16."""
+    items: list[dict[str, Any]] = []
+    for template in _RULE_TEMPLATES.values():
+        dumped = template.model_dump(mode="json")
+        dumped["required_reviewer_role"] = REQUIRED_REVIEWER_ROLES.get(
+            template.agent_id,
+            dumped.get("required_reviewer_role") or "COMPLIANCE",
+        )
+        items.append(dumped)
+    return items
 
 
 def get_rule_template(agent_id: str) -> dict[str, Any]:
     normalized = agent_id.strip().upper()
     if normalized not in _RULE_TEMPLATES:
         raise ValueError(f"Unsupported configurable agent_id '{agent_id}'.")
-    return _RULE_TEMPLATES[normalized].model_dump(mode="json")
+    dumped = _RULE_TEMPLATES[normalized].model_dump(mode="json")
+    dumped["required_reviewer_role"] = REQUIRED_REVIEWER_ROLES.get(
+        normalized,
+        dumped.get("required_reviewer_role") or "COMPLIANCE",
+    )
+    return dumped
 
 
 def _extract_effective_window_from_payload(
@@ -690,6 +961,89 @@ def _extract_effective_window_from_payload(
     )
 
 
+def strip_governance_metadata(payload: Mapping[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(payload, Mapping):
+        return {}
+    return {k: v for k, v in payload.items() if k not in _GOVERNANCE_META_KEYS}
+
+
+def evaluate_policy_runtime_governance(
+    agent_id: str,
+    resolved_cfg: Mapping[str, Any] | None,
+    *,
+    as_of: date | None = None,
+) -> tuple[bool, dict[str, Any]]:
+    """Determine whether resolved PY-05/06/09 policy is approved & active, returning governance telemetry."""
+    template = _RULE_TEMPLATES[agent_id]
+    env_name = os.getenv("APP_ENV", "production") or "production"
+    if not isinstance(resolved_cfg, Mapping):
+        return False, AgentConfigurationGovernance(
+            agent_id=agent_id,
+            configuration_status="UNCONFIGURED",
+            configuration_name=template.configuration_name,
+            approval_status="UNCONFIGURED",
+            rule_origin="PRODUCTION",
+            required_reviewer_role=template.required_reviewer_role,
+            source_reference=template.source_reference,
+            scope="UNCONFIGURED",
+            environment=env_name,
+        ).model_dump(mode="json")
+
+    eff = resolved_cfg.get("effective_date")
+    exp = resolved_cfg.get("expiration_date")
+    is_legacy_env = bool(resolved_cfg.get("_legacy_env_configured"))
+    approval = normalize_approval_status(
+        resolved_cfg.get("approval_status"),
+        default="APPROVED" if is_legacy_env else "PENDING_APPROVAL",
+    )
+    authority = resolved_cfg.get("approving_authority")
+    rule_origin_raw = str(resolved_cfg.get("rule_origin") or "PRODUCTION").upper()
+    rule_origin: RuleOriginType = "SYNTHETIC_DEMO" if rule_origin_raw == "SYNTHETIC_DEMO" else "PRODUCTION"
+    tenant_id = resolved_cfg.get("tenant_id")
+    env_scope = str(resolved_cfg.get("environment_scope") or env_name)
+
+    win_ok, win_status, win_msg = evaluate_effective_window(
+        effective_from=eff,
+        effective_to=exp,
+        as_of=as_of,
+    )
+    errors: list[str] = []
+    if not win_ok and win_status:
+        status: RuleConfigurationStatus = win_status  # type: ignore[assignment]
+        if win_msg:
+            errors.append(win_msg)
+        usable = False
+    elif approval == "APPROVED":
+        status = "CONFIGURED"
+        usable = True
+    elif approval in ("PENDING_APPROVAL", "DRAFT"):
+        status = "PENDING_APPROVAL"
+        usable = False
+    else:
+        status = "UNCONFIGURED"
+        usable = False
+
+    return usable, AgentConfigurationGovernance(
+        agent_id=agent_id,
+        configuration_status=status,
+        configuration_name=str(resolved_cfg.get("configuration_name") or template.configuration_name),
+        rule_id=str(resolved_cfg.get("ruleset_id") or "") or None,
+        rule_version=str(resolved_cfg.get("ruleset_version") or "UNCONFIGURED"),
+        ruleset_version=str(resolved_cfg.get("ruleset_version") or "UNCONFIGURED"),
+        effective_date=str(eff) if eff else None,
+        expiration_date=str(exp) if exp else None,
+        approval_status=approval,
+        approving_authority=str(authority) if authority else None,
+        rule_origin=rule_origin,
+        required_reviewer_role=str(resolved_cfg.get("required_reviewer_role") or template.required_reviewer_role),
+        source_reference=str(resolved_cfg.get("source_reference") or template.source_reference),
+        scope="TENANT" if tenant_id else "ENVIRONMENT",
+        tenant_id=str(tenant_id) if tenant_id else None,
+        environment=env_scope,
+        validation_errors=errors,
+    ).model_dump(mode="json")
+
+
 def validate_agent_configuration_payload(
     agent_id: str,
     raw_config: Mapping[str, Any],
@@ -704,11 +1058,62 @@ def validate_agent_configuration_payload(
         raise ValueError("Configuration payload must be a JSON object.")
 
     payload = dict(raw_config)
-    if normalized_agent == "PY-07":
+    raw_origin = str(payload.get("rule_origin") or "PRODUCTION").strip().upper()
+    if raw_origin not in ("PRODUCTION", "SYNTHETIC_DEMO"):
+        raise ValueError(f"Unsupported rule_origin '{raw_origin}'. Expected PRODUCTION or SYNTHETIC_DEMO.")
+    req_role = str(
+        payload.get("required_reviewer_role")
+        or REQUIRED_REVIEWER_ROLES.get(normalized_agent, "COMPLIANCE")
+    ).strip() or "COMPLIANCE"
+    strict_payload = {
+        k: v for k, v in payload.items() if k not in ("rule_origin", "required_reviewer_role")
+    }
+
+    if normalized_agent == "PY-05":
+        from backend.app.modules.payer_preidr.services.qpa_validation_service import (
+            load_qpa_rules,
+        )
+        cfg_model = PY05RuleConfigPayload.model_validate(payload)
+        load_qpa_rules(json.dumps({
+            "tolerance": str(cfg_model.tolerance),
+            "approved_methodologies": cfg_model.approved_methodologies,
+        }))
+        validated = cfg_model.model_dump(mode="json")
+        name = str(cfg_model.configuration_name or _RULE_TEMPLATES["PY-05"].configuration_name)
+        ruleset_id = str(cfg_model.ruleset_id)
+        rule_version = str(cfg_model.ruleset_version)
+        source_ref = str(cfg_model.source_reference)
+    elif normalized_agent == "PY-06":
+        from backend.app.modules.payer_preidr.services.payment_validation_service import (
+            load_payment_validation_config,
+        )
+        cfg_model = PY06RuleConfigPayload.model_validate(payload)
+        load_payment_validation_config(json.dumps({
+            "comparison_tolerance": str(cfg_model.comparison_tolerance),
+            "paid_must_not_exceed_allowed": cfg_model.paid_must_not_exceed_allowed,
+            "interpret_reason_codes": cfg_model.interpret_reason_codes,
+        }))
+        validated = cfg_model.model_dump(mode="json")
+        name = str(cfg_model.configuration_name or _RULE_TEMPLATES["PY-06"].configuration_name)
+        ruleset_id = str(cfg_model.ruleset_id)
+        rule_version = str(cfg_model.ruleset_version)
+        source_ref = str(cfg_model.source_reference)
+    elif normalized_agent == "PY-09":
+        from backend.app.modules.payer_preidr.services.evidence_readiness_service import (
+            load_evidence_rules,
+        )
+        cfg_model = PY09RuleConfigPayload.model_validate(payload)
+        load_evidence_rules(json.dumps(cfg_model.evidence_rules))
+        validated = cfg_model.model_dump(mode="json")
+        name = str(cfg_model.configuration_name or _RULE_TEMPLATES["PY-09"].configuration_name)
+        ruleset_id = str(cfg_model.ruleset_id)
+        rule_version = str(cfg_model.ruleset_version)
+        source_ref = str(cfg_model.source_reference)
+    elif normalized_agent == "PY-07":
         from backend.app.modules.payer_preidr.services.eligibility_pathway_service import (
             EligibilityRuleSet,
         )
-        normalized = {**payload}
+        normalized = {**strict_payload}
         normalized.setdefault("provenance", "CONFIGURED")
         validated = EligibilityRuleSet.model_validate(normalized).model_dump(mode="json")
         name = str(payload.get("configuration_name") or _RULE_TEMPLATES["PY-07"].configuration_name)
@@ -719,7 +1124,7 @@ def validate_agent_configuration_payload(
         from backend.app.modules.payer_preidr.services.deadline_compliance_service import (
             DeadlineRuleSet,
         )
-        normalized = {**payload}
+        normalized = {**strict_payload}
         normalized.setdefault("provenance", "CONFIGURED")
         validated = DeadlineRuleSet.model_validate(normalized).model_dump(mode="json")
         name = str(payload.get("configuration_name") or _RULE_TEMPLATES["PY-08"].configuration_name)
@@ -728,7 +1133,7 @@ def validate_agent_configuration_payload(
         source_ref = str(validated["source_description"])
     elif normalized_agent == "PY-11":
         from backend.app.modules.payer_preidr.agents.py11_batching.schemas import BatchingConfig
-        validated = BatchingConfig.model_validate(payload).model_dump(mode="json")
+        validated = BatchingConfig.model_validate(strict_payload).model_dump(mode="json")
         name = str(payload.get("configuration_name") or _RULE_TEMPLATES["PY-11"].configuration_name)
         first = (validated.get("rules") or [{}])[0]
         ruleset_id = str(first.get("rule_id") or "PY11-RULESET")
@@ -736,7 +1141,7 @@ def validate_agent_configuration_payload(
         source_ref = str(first.get("source_reference") or _RULE_TEMPLATES["PY-11"].source_reference)
     elif normalized_agent == "PY-12":
         from backend.app.modules.payer_preidr.agents.py12_financial_exposure.schemas import PY12Config
-        validated = PY12Config.model_validate(payload).model_dump(mode="json")
+        validated = PY12Config.model_validate(strict_payload).model_dump(mode="json")
         name = str(payload.get("configuration_name") or _RULE_TEMPLATES["PY-12"].configuration_name)
         first = (validated.get("rules") or [{}])[0]
         ruleset_id = str(first.get("rule_id") or "PY12-RULESET")
@@ -744,7 +1149,7 @@ def validate_agent_configuration_payload(
         source_ref = str(first.get("source_reference") or _RULE_TEMPLATES["PY-12"].source_reference)
     elif normalized_agent == "PY-13":
         from backend.app.modules.payer_preidr.agents.py13_dispute_triage.schemas import PY13Config
-        validated = PY13Config.model_validate(payload).model_dump(mode="json")
+        validated = PY13Config.model_validate(strict_payload).model_dump(mode="json")
         name = str(payload.get("configuration_name") or _RULE_TEMPLATES["PY-13"].configuration_name)
         first = (validated.get("rules") or [{}])[0]
         ruleset_id = str(first.get("rule_id") or "PY13-RULESET")
@@ -752,7 +1157,7 @@ def validate_agent_configuration_payload(
         source_ref = str(first.get("source_reference") or _RULE_TEMPLATES["PY-13"].source_reference)
     elif normalized_agent == "PY-15":
         from backend.app.modules.payer_preidr.agents.py15_negotiation_strategy.schemas import PY15Config
-        validated = PY15Config.model_validate(payload).model_dump(mode="json")
+        validated = PY15Config.model_validate(strict_payload).model_dump(mode="json")
         name = str(payload.get("configuration_name") or _RULE_TEMPLATES["PY-15"].configuration_name)
         all_r = list(validated.get("negotiation_rules") or []) + list(validated.get("offer_range_rules") or []) + list(validated.get("concession_rules") or [])
         first = all_r[0] if all_r else {}
@@ -761,7 +1166,7 @@ def validate_agent_configuration_payload(
         source_ref = str(first.get("source_reference") or _RULE_TEMPLATES["PY-15"].source_reference)
     else:  # PY-16
         from backend.app.modules.payer_preidr.agents.py16_idr_readiness.schemas import PY16Config
-        validated = PY16Config.model_validate(payload).model_dump(mode="json")
+        validated = PY16Config.model_validate(strict_payload).model_dump(mode="json")
         name = str(payload.get("configuration_name") or _RULE_TEMPLATES["PY-16"].configuration_name)
         first = (validated.get("rules") or [{}])[0]
         ruleset_id = str(first.get("rule_id") or "PY16-RULESET")
@@ -788,6 +1193,8 @@ def validate_agent_configuration_payload(
         "expiration_date": exp_date.isoformat() if exp_date else None,
         "approval_status": approval_status,
         "approving_authority": authority,
+        "rule_origin": raw_origin,
+        "required_reviewer_role": req_role,
         "source_reference": source_ref,
         "effective_window_active": active_window,
         "window_status": window_status,
@@ -845,6 +1252,13 @@ def resolve_runtime_agent_config(
                     merged["expiration_date"] = row.get("expiration_date")
                 merged["tenant_id"] = str(organization_id)
                 merged["environment_scope"] = row.get("environment_scope") or env_name
+                if normalized in ("PY-05", "PY-06", "PY-09"):
+                    merged["rule_origin"] = row.get("rule_origin") or merged.get("rule_origin") or "PRODUCTION"
+                    merged["required_reviewer_role"] = (
+                        row.get("required_reviewer_role")
+                        or merged.get("required_reviewer_role")
+                        or REQUIRED_REVIEWER_ROLES.get(normalized, "COMPLIANCE")
+                    )
                 return merged
         except Exception:
             # Database may be uninitialized in isolated unit tests; fall through to env lookup.
@@ -857,6 +1271,10 @@ def resolve_runtime_agent_config(
             parsed = json.loads(raw)
             if not isinstance(parsed, dict):
                 raise ValueError(f"{template.env_var} must be a JSON object.")
+            if normalized in ("PY-05", "PY-06", "PY-09") and "approval_status" not in parsed:
+                if normalized == "PY-09" and "evidence_rules" not in parsed:
+                    return {"evidence_rules": parsed, "_legacy_env_configured": True}
+                return {**parsed, "_legacy_env_configured": True}
             return parsed
     return None
 
@@ -969,35 +1387,55 @@ def _build_remaining_agent_dependencies(
     })
 
     # PY-05
-    try:
-        qpa_rules = load_qpa_rules()
-        qpa_configured = qpa_rules.get("source") == "CONFIGURED"
-        py05_status: Literal["CONFIGURED", "PENDING_APPROVAL", "MISSING", "EXPIRED", "INVALID"] = (
-            "CONFIGURED" if qpa_configured else "MISSING"
-        )
-        py05_missing = (
-            []
-            if qpa_configured
-            else ["Approved QPA methodologies (PREIDR_QPA_RULES_JSON) not supplied; only tolerance ($0.01) & input checks run."]
-        )
-    except ValueError as exc:
-        py05_status = "INVALID"
-        py05_missing = [str(exc)]
-    deps.append({
-        "agent_id": "PY-05",
-        "agent_name": "QPA Validation",
-        "rule_name": "Qualified Payment Amount (QPA) Methodology & Tolerance Rules",
-        "purpose": "Verify QPA inputs, tolerances, and approved calculation methodologies.",
-        "inventory_status": py05_status,
-        "approval_status": "APPROVED" if py05_status == "CONFIGURED" else "UNCONFIGURED",
-        "rule_version": "qpa-configured" if py05_status == "CONFIGURED" else "NONE",
-        "effective_date": None,
-        "expiration_date": None,
-        "source_reference": "PREIDR_QPA_RULES_JSON (45 CFR § 149.140 payer methodology policy)",
-        "missing_information": py05_missing,
-    })
+    py05_item = agent_inventory_by_id.get("PY-05")
+    if py05_item and py05_item["normalized_inventory_status"] != "MISSING":
+        deps.append({
+            "agent_id": "PY-05",
+            "agent_name": py05_item["agent_name"],
+            "rule_name": py05_item["configuration_name"],
+            "purpose": "Verify QPA inputs, tolerances, and approved calculation methodologies.",
+            "inventory_status": py05_item["normalized_inventory_status"],
+            "approval_status": py05_item["approval_status"],
+            "rule_origin": py05_item.get("rule_origin", "PRODUCTION"),
+            "required_reviewer_role": py05_item.get("required_reviewer_role", REQUIRED_REVIEWER_ROLES["PY-05"]),
+            "rule_version": py05_item["rule_version"],
+            "effective_date": py05_item["effective_date"],
+            "expiration_date": py05_item["expiration_date"],
+            "source_reference": py05_item["source_reference"],
+            "missing_information": py05_item["validation_errors"] or py05_item["pending_approval_items"],
+        })
+    else:
+        try:
+            qpa_rules = load_qpa_rules()
+            qpa_configured = qpa_rules.get("source") == "CONFIGURED"
+            py05_status: Literal["CONFIGURED", "PENDING_APPROVAL", "MISSING", "EXPIRED", "INVALID"] = (
+                "CONFIGURED" if qpa_configured else "MISSING"
+            )
+            py05_missing = (
+                []
+                if qpa_configured
+                else ["Approved QPA methodologies (PREIDR_QPA_RULES_JSON) not supplied; only tolerance ($0.01) & input checks run."]
+            )
+        except ValueError as exc:
+            py05_status = "INVALID"
+            py05_missing = [str(exc)]
+        deps.append({
+            "agent_id": "PY-05",
+            "agent_name": "QPA Validation",
+            "rule_name": "Qualified Payment Amount (QPA) Methodology & Tolerance Rules",
+            "purpose": "Verify QPA inputs, tolerances, and approved calculation methodologies.",
+            "inventory_status": py05_status,
+            "approval_status": "APPROVED" if py05_status == "CONFIGURED" else "UNCONFIGURED",
+            "rule_origin": "PRODUCTION",
+            "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-05"],
+            "rule_version": "qpa-configured" if py05_status == "CONFIGURED" else "NONE",
+            "effective_date": None,
+            "expiration_date": None,
+            "source_reference": "PREIDR_QPA_RULES_JSON (45 CFR § 149.140 payer methodology policy)",
+            "missing_information": py05_missing,
+        })
 
-    # PY-06 & PY-09 (shared PayerPolicyConfig)
+    # PY-06 & PY-09 (shared PayerPolicyConfig unless tenant DB / env override exists)
     payer_prov = payer_profile.rule_provenance
     win_ok, win_status, win_msg = evaluate_effective_window(
         effective_from=payer_profile.effective_date if payer_prov == "CONFIGURED" else None,
@@ -1017,19 +1455,39 @@ def _build_remaining_agent_dependencies(
             "Approved production PREIDR_PAYER_CONFIG_JSON policy profile not set (using SYNTHETIC_DEMO profile)."
         ]
 
-    deps.append({
-        "agent_id": "PY-06",
-        "agent_name": "Payment Validation",
-        "rule_name": "Payer Payment Reconciliation & Reason Code Policy",
-        "purpose": "Validate billed/allowed/paid tolerances and CARC/RARC adjustments.",
-        "inventory_status": policy_inv_status,
-        "approval_status": policy_app,
-        "rule_version": payer_profile.policy_version,
-        "effective_date": payer_profile.effective_date,
-        "expiration_date": payer_profile.expiration_date,
-        "source_reference": "PREIDR_PAYER_CONFIG_JSON / PREIDR_PAYMENT_RULES_JSON",
-        "missing_information": policy_missing,
-    })
+    py06_item = agent_inventory_by_id.get("PY-06")
+    if py06_item and py06_item["normalized_inventory_status"] != "MISSING":
+        deps.append({
+            "agent_id": "PY-06",
+            "agent_name": py06_item["agent_name"],
+            "rule_name": py06_item["configuration_name"],
+            "purpose": "Validate billed/allowed/paid tolerances and CARC/RARC adjustments.",
+            "inventory_status": py06_item["normalized_inventory_status"],
+            "approval_status": py06_item["approval_status"],
+            "rule_origin": py06_item.get("rule_origin", "PRODUCTION"),
+            "required_reviewer_role": py06_item.get("required_reviewer_role", REQUIRED_REVIEWER_ROLES["PY-06"]),
+            "rule_version": py06_item["rule_version"],
+            "effective_date": py06_item["effective_date"],
+            "expiration_date": py06_item["expiration_date"],
+            "source_reference": py06_item["source_reference"],
+            "missing_information": py06_item["validation_errors"] or py06_item["pending_approval_items"],
+        })
+    else:
+        deps.append({
+            "agent_id": "PY-06",
+            "agent_name": "Payment Validation",
+            "rule_name": "Payer Payment Reconciliation & Reason Code Policy",
+            "purpose": "Validate billed/allowed/paid tolerances and CARC/RARC adjustments.",
+            "inventory_status": policy_inv_status,
+            "approval_status": policy_app,
+            "rule_origin": "SYNTHETIC_DEMO" if payer_prov == "SYNTHETIC_DEMO" else "PRODUCTION",
+            "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-06"],
+            "rule_version": payer_profile.policy_version,
+            "effective_date": payer_profile.effective_date,
+            "expiration_date": payer_profile.expiration_date,
+            "source_reference": "PREIDR_PAYER_CONFIG_JSON / PREIDR_PAYMENT_RULES_JSON",
+            "missing_information": policy_missing,
+        })
 
     # Insert PY-07, PY-08 from agent_inventory_by_id
     for aid, purpose in (
@@ -1044,6 +1502,8 @@ def _build_remaining_agent_dependencies(
             "purpose": purpose,
             "inventory_status": item["normalized_inventory_status"],
             "approval_status": item["approval_status"],
+            "rule_origin": item.get("rule_origin", "PRODUCTION"),
+            "required_reviewer_role": item.get("required_reviewer_role", REQUIRED_REVIEWER_ROLES.get(aid, "COMPLIANCE")),
             "rule_version": item["rule_version"],
             "effective_date": item["effective_date"],
             "expiration_date": item["expiration_date"],
@@ -1052,19 +1512,39 @@ def _build_remaining_agent_dependencies(
         })
 
     # PY-09
-    deps.append({
-        "agent_id": "PY-09",
-        "agent_name": "Evidence Readiness",
-        "rule_name": "Claim-Type Evidence Checklist & Mandatory Field Policy",
-        "purpose": "Check supporting documents and mandatory claim fields before negotiation.",
-        "inventory_status": policy_inv_status,
-        "approval_status": policy_app,
-        "rule_version": payer_profile.policy_version,
-        "effective_date": payer_profile.effective_date,
-        "expiration_date": payer_profile.expiration_date,
-        "source_reference": "PREIDR_PAYER_CONFIG_JSON / PREIDR_EVIDENCE_RULES_JSON",
-        "missing_information": policy_missing,
-    })
+    py09_item = agent_inventory_by_id.get("PY-09")
+    if py09_item and py09_item["normalized_inventory_status"] != "MISSING":
+        deps.append({
+            "agent_id": "PY-09",
+            "agent_name": py09_item["agent_name"],
+            "rule_name": py09_item["configuration_name"],
+            "purpose": "Check supporting documents and mandatory claim fields before negotiation.",
+            "inventory_status": py09_item["normalized_inventory_status"],
+            "approval_status": py09_item["approval_status"],
+            "rule_origin": py09_item.get("rule_origin", "PRODUCTION"),
+            "required_reviewer_role": py09_item.get("required_reviewer_role", REQUIRED_REVIEWER_ROLES["PY-09"]),
+            "rule_version": py09_item["rule_version"],
+            "effective_date": py09_item["effective_date"],
+            "expiration_date": py09_item["expiration_date"],
+            "source_reference": py09_item["source_reference"],
+            "missing_information": py09_item["validation_errors"] or py09_item["pending_approval_items"],
+        })
+    else:
+        deps.append({
+            "agent_id": "PY-09",
+            "agent_name": "Evidence Readiness",
+            "rule_name": "Claim-Type Evidence Checklist & Mandatory Field Policy",
+            "purpose": "Check supporting documents and mandatory claim fields before negotiation.",
+            "inventory_status": policy_inv_status,
+            "approval_status": policy_app,
+            "rule_origin": "SYNTHETIC_DEMO" if payer_prov == "SYNTHETIC_DEMO" else "PRODUCTION",
+            "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-09"],
+            "rule_version": payer_profile.policy_version,
+            "effective_date": payer_profile.effective_date,
+            "expiration_date": payer_profile.expiration_date,
+            "source_reference": "PREIDR_PAYER_CONFIG_JSON / PREIDR_EVIDENCE_RULES_JSON",
+            "missing_information": policy_missing,
+        })
 
     # PY-10
     try:
@@ -1226,6 +1706,11 @@ def get_configuration_inventory(
         eff_date: str | None = None
         exp_date: str | None = None
         authority: str | None = None
+        rule_origin: RuleOriginType = template.rule_origin
+        req_reviewer_role = REQUIRED_REVIEWER_ROLES.get(agent_id, template.required_reviewer_role)
+        approved_by: str | None = None
+        approved_at: str | None = None
+        is_active = bool(active_db)
         source_ref = template.source_reference
         scope = "UNCONFIGURED"
         validation_errors: list[str] = []
@@ -1240,6 +1725,10 @@ def get_configuration_inventory(
             exp_date = active_db.get("expiration_date")
             approval_status = str(active_db.get("approval_status") or "PENDING_APPROVAL")
             authority = active_db.get("approving_authority")
+            rule_origin = str(active_db.get("rule_origin") or candidate_payload.get("rule_origin") or template.rule_origin).upper()  # type: ignore[assignment]
+            req_reviewer_role = str(active_db.get("required_reviewer_role") or req_reviewer_role)
+            approved_by = active_db.get("approved_by")
+            approved_at = active_db.get("approved_at")
             source_ref = str(active_db.get("source_reference") or source_ref)
         elif agent_rows:
             latest = agent_rows[0]
@@ -1251,11 +1740,24 @@ def get_configuration_inventory(
             exp_date = latest.get("expiration_date")
             approval_status = str(latest.get("approval_status") or "PENDING_APPROVAL")
             authority = latest.get("approving_authority")
+            rule_origin = str(latest.get("rule_origin") or candidate_payload.get("rule_origin") or template.rule_origin).upper()  # type: ignore[assignment]
+            req_reviewer_role = str(latest.get("required_reviewer_role") or req_reviewer_role)
+            approved_by = latest.get("approved_by")
+            approved_at = latest.get("approved_at")
             source_ref = str(latest.get("source_reference") or source_ref)
         elif env_raw and env_raw.strip():
             scope = "ENVIRONMENT"
             try:
                 parsed = json.loads(env_raw)
+                if agent_id in ("PY-05", "PY-06", "PY-09") and isinstance(parsed, dict) and "approval_status" not in parsed:
+                    normalized_env = (
+                        {"evidence_rules": parsed}
+                        if agent_id == "PY-09" and "evidence_rules" not in parsed
+                        else dict(parsed)
+                    )
+                    normalized_env.setdefault("approval_status", "APPROVED")
+                    normalized_env.setdefault("approving_authority", "ENVIRONMENT_POLICY")
+                    parsed = normalized_env
                 val = validate_agent_configuration_payload(agent_id, parsed, as_of=ref_date)
                 candidate_payload = val["validated_payload"]
                 rule_id = val["ruleset_id"]
@@ -1264,6 +1766,8 @@ def get_configuration_inventory(
                 exp_date = val["expiration_date"]
                 approval_status = val["approval_status"]
                 authority = val["approving_authority"]
+                rule_origin = str(val.get("rule_origin") or template.rule_origin).upper()  # type: ignore[assignment]
+                req_reviewer_role = str(val.get("required_reviewer_role") or req_reviewer_role)
                 source_ref = val["source_reference"]
             except Exception as exc:
                 config_status = "INVALID"
@@ -1293,11 +1797,16 @@ def get_configuration_inventory(
             {
                 "agent_id": agent_id,
                 "agent_name": template.agent_name,
-                "configuration_name": (active_db or {}).get("configuration_name") or template.configuration_name,
+                "configuration_name": (active_db or (agent_rows[0] if agent_rows else {})).get("configuration_name") or template.configuration_name,
                 "configuration_status": config_status,
                 "normalized_inventory_status": _to_inventory_status(config_status),
                 "approval_status": approval_status,
                 "approving_authority": authority or template.approving_authority,
+                "rule_origin": rule_origin if rule_origin in ("PRODUCTION", "SYNTHETIC_DEMO") else "PRODUCTION",
+                "required_reviewer_role": req_reviewer_role,
+                "is_active": is_active,
+                "approved_by": approved_by,
+                "approved_at": approved_at,
                 "rule_id": rule_id,
                 "rule_version": rule_version,
                 "effective_date": eff_date,
@@ -1311,12 +1820,18 @@ def get_configuration_inventory(
                 "tenant_versions": [
                     {
                         "id": row["id"],
+                        "configuration_name": row.get("configuration_name"),
                         "rule_version": row["rule_version"],
                         "ruleset_id": row["ruleset_id"],
                         "approval_status": row["approval_status"],
                         "approving_authority": row["approving_authority"],
+                        "rule_origin": row.get("rule_origin", "PRODUCTION"),
+                        "required_reviewer_role": row.get("required_reviewer_role"),
+                        "source_reference": row.get("source_reference"),
                         "effective_date": row["effective_date"],
                         "expiration_date": row["expiration_date"],
+                        "approved_by": row.get("approved_by"),
+                        "approved_at": row.get("approved_at"),
                         "is_active": row["is_active"],
                     }
                     for row in agent_rows
@@ -1345,6 +1860,16 @@ def get_configuration_inventory(
             "unconfigured": sum(1 for item in agent_inventory if item["configuration_status"] == "UNCONFIGURED"),
             "expired": sum(1 for item in agent_inventory if item["configuration_status"] == "EXPIRED"),
             "invalid": sum(1 for item in agent_inventory if item["configuration_status"] == "INVALID"),
+            "demo_active": sum(
+                1
+                for item in agent_inventory
+                if item.get("rule_origin") == "SYNTHETIC_DEMO" and item["configuration_status"] == "CONFIGURED"
+            ),
+            "production_active": sum(
+                1
+                for item in agent_inventory
+                if item.get("rule_origin") != "SYNTHETIC_DEMO" and item["configuration_status"] == "CONFIGURED"
+            ),
             "all_16_agents": {
                 "total": len(all_agent_dependencies),
                 "CONFIGURED": sum(1 for item in all_agent_dependencies if item["inventory_status"] == "CONFIGURED"),
@@ -1366,8 +1891,10 @@ def build_agent_configuration_governance(
     has_active_rules: bool = False,
     ignored_rule_ids: list[str] | None = None,
     conflict_detected: bool = False,
+    rule_origin: str | None = None,
+    required_reviewer_role: str | None = None,
 ) -> dict[str, Any]:
-    """Compute standardized AgentConfigurationGovernance telemetry for any of the 7 agents."""
+    """Compute standardized AgentConfigurationGovernance telemetry for any of the 10 configurable agents."""
     template = _RULE_TEMPLATES[agent_id]
     env_name = (
         getattr(config_obj, "environment_scope", None)
@@ -1384,6 +1911,11 @@ def build_agent_configuration_governance(
     top_exp = getattr(config_obj, "expiration_date", None) if config_obj else None
     top_app = getattr(config_obj, "approval_status", None) if config_obj else None
     top_auth = getattr(config_obj, "approving_authority", None) if config_obj else None
+    req_role = (
+        required_reviewer_role
+        or (getattr(config_obj, "required_reviewer_role", None) if config_obj else None)
+        or REQUIRED_REVIEWER_ROLES.get(agent_id, template.required_reviewer_role)
+    )
 
     if selected_rule is not None:
         rule_id = str(getattr(selected_rule, "rule_id", None) or getattr(selected_rule, "authority_id", None) or "") or None
@@ -1400,7 +1932,22 @@ def build_agent_configuration_governance(
         exp = top_exp
         raw_app = top_app
         authority = top_auth
-        source_ref = template.source_reference
+        source_ref = getattr(config_obj, "source_description", None) or template.source_reference
+
+    inferred_demo = (
+        str(authority or "").strip().upper().startswith("SYNTHETIC_DEMO")
+        or str(rule_ver or "").strip().upper().endswith("-DEMO")
+        or str(ruleset_ver or "").strip().upper().endswith("-DEMO")
+        or "SYNTHETIC_DEMO" in str(source_ref or "").upper()
+    )
+    resolved_origin = (
+        rule_origin
+        or (getattr(config_obj, "rule_origin", None) if config_obj else None)
+        or ("SYNTHETIC_DEMO" if inferred_demo else "PRODUCTION")
+    )
+    if str(resolved_origin).upper() not in ("PRODUCTION", "SYNTHETIC_DEMO"):
+        resolved_origin = "PRODUCTION"
+    resolved_role = req_role
 
     eff_str = eff.isoformat() if isinstance(eff, date) else (str(eff) if eff else None)
     exp_str = exp.isoformat() if isinstance(exp, date) else (str(exp) if exp else None)
@@ -1484,6 +2031,8 @@ def build_agent_configuration_governance(
         expiration_date=exp_str,
         approval_status=norm_app,
         approving_authority=authority,
+        rule_origin=str(resolved_origin).upper(),  # type: ignore[arg-type]
+        required_reviewer_role=str(resolved_role),
         source_reference=source_ref,
         scope="TENANT" if tenant_id else ("ENVIRONMENT" if config_obj is not None else "UNCONFIGURED"),
         tenant_id=tenant_id,
@@ -1498,8 +2047,11 @@ def extract_crm_case_governance(outputs: Mapping[str, Any] | None) -> list[dict[
     if not isinstance(outputs, Mapping):
         return []
     key_map = (
+        ("PY-05", "py05_qpa_validation"),
+        ("PY-06", "py06_payment_validation"),
         ("PY-07", "py07_eligibility_pathway"),
         ("PY-08", "py08_deadline_compliance"),
+        ("PY-09", "py09_evidence_readiness"),
         ("PY-11", "py11_batching"),
         ("PY-12", "py12_financial_exposure"),
         ("PY-13", "py13_dispute_triage"),
@@ -1514,15 +2066,21 @@ def extract_crm_case_governance(outputs: Mapping[str, Any] | None) -> list[dict[
             continue
         if isinstance(out, Mapping):
             meta = out.get("metadata") if isinstance(out.get("metadata"), Mapping) else {}
+            prov = str(meta.get("rule_provenance") or out.get("rule_source") or "").upper()
+            inferred_status: RuleConfigurationStatus = (
+                "CONFIGURED" if prov in ("CONFIGURED", "SYNTHETIC_DEMO") else "UNCONFIGURED"
+            )
             items.append(
                 AgentConfigurationGovernance(
                     agent_id=agent_id,
-                    configuration_status="CONFIGURED" if meta.get("rule_provenance") == "CONFIGURED" else "UNCONFIGURED",
+                    configuration_status=inferred_status,
                     configuration_name=_RULE_TEMPLATES[agent_id].configuration_name,
                     rule_id=str(meta.get("ruleset_id") or out.get("selected_rule_id") or out.get("rule_id") or "") or None,
-                    rule_version=str(meta.get("ruleset_version") or out.get("selected_rule_version") or out.get("rule_version") or out.get("ruleset_version") or "NONE"),
+                    rule_version=str(meta.get("ruleset_version") or meta.get("policy_version") or out.get("selected_rule_version") or out.get("rule_version") or out.get("ruleset_version") or "NONE"),
                     effective_date=meta.get("effective_date"),
-                    approval_status=str(out.get("rule_approval_status") or ("APPROVED" if meta.get("rule_provenance") == "CONFIGURED" else "UNCONFIGURED")).upper(),
+                    approval_status=str(out.get("rule_approval_status") or ("APPROVED" if inferred_status == "CONFIGURED" else "UNCONFIGURED")).upper(),
+                    rule_origin="SYNTHETIC_DEMO" if prov == "SYNTHETIC_DEMO" else "PRODUCTION",
+                    required_reviewer_role=REQUIRED_REVIEWER_ROLES.get(agent_id, "COMPLIANCE"),
                     source_reference=_RULE_TEMPLATES[agent_id].source_reference,
                 ).model_dump(mode="json")
             )
@@ -1533,7 +2091,497 @@ def extract_crm_case_governance(outputs: Mapping[str, Any] | None) -> list[dict[
                     configuration_status="UNCONFIGURED",
                     configuration_name=_RULE_TEMPLATES[agent_id].configuration_name,
                     approval_status="UNCONFIGURED",
+                    required_reviewer_role=REQUIRED_REVIEWER_ROLES.get(agent_id, "COMPLIANCE"),
                     source_reference=_RULE_TEMPLATES[agent_id].source_reference,
                 ).model_dump(mode="json")
             )
     return items
+
+
+def get_synthetic_demo_onboarding_bundle() -> dict[str, Any]:
+    """Return a validated, clearly labeled SYNTHETIC_DEMO onboarding bundle covering PY-05..PY-16.
+
+    Safety: All entries are explicitly tagged rule_origin='SYNTHETIC_DEMO' and must NEVER be
+    confused with legally reviewed production policies.
+    """
+    demo_authority = "SYNTHETIC_DEMO_SIMULATION_BOARD"
+    demo_eff = "2026-01-01"
+    demo_exp = "2027-12-31"
+    demo_approved_at = "2026-01-01T00:00:00Z"
+
+    entries: list[dict[str, Any]] = [
+        {
+            "agent_id": "PY-05",
+            "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-05"],
+            "rule_origin": "SYNTHETIC_DEMO",
+            "payload": {
+                "ruleset_id": "PY05-DEMO-2026",
+                "ruleset_version": "2026.1-DEMO",
+                "configuration_name": "Synthetic Demo QPA Methodology & Tolerance Policy",
+                "effective_date": demo_eff,
+                "expiration_date": demo_exp,
+                "approval_status": "APPROVED",
+                "approving_authority": demo_authority,
+                "rule_origin": "SYNTHETIC_DEMO",
+                "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-05"],
+                "source_reference": "SYNTHETIC_DEMO: Modeled benchmark tolerance & indexed rate verification (45 CFR § 149.140 pattern, non-production)",
+                "tolerance": "0.01",
+                "approved_methodologies": {
+                    "CONTRACTED_MEDIAN_2019_INDEXED": {
+                        "methodology_type": "CONTRACTED_MEDIAN_2019_INDEXED",
+                        "version": "2026.1-DEMO",
+                    },
+                    "ELIGIBLE_DATABASE_RATE": {
+                        "methodology_type": "ELIGIBLE_DATABASE_RATE",
+                        "version": "2026.1-DEMO",
+                    },
+                    "FEE_SCHEDULE_PERCENTAGE": {
+                        "methodology_type": "FEE_SCHEDULE_PERCENTAGE",
+                        "version": "2026.1-DEMO",
+                    },
+                },
+            },
+        },
+        {
+            "agent_id": "PY-06",
+            "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-06"],
+            "rule_origin": "SYNTHETIC_DEMO",
+            "payload": {
+                "ruleset_id": "PY06-DEMO-2026",
+                "ruleset_version": "2026.1-DEMO",
+                "configuration_name": "Synthetic Demo Claim Payment Reconciliation Policy",
+                "effective_date": demo_eff,
+                "expiration_date": demo_exp,
+                "approval_status": "APPROVED",
+                "approving_authority": demo_authority,
+                "rule_origin": "SYNTHETIC_DEMO",
+                "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-06"],
+                "source_reference": "SYNTHETIC_DEMO: Modeled payment reconciliation tolerance & X12 CARC/RARC interpretation policy (non-production)",
+                "comparison_tolerance": "0.01",
+                "paid_must_not_exceed_allowed": True,
+                "interpret_reason_codes": True,
+            },
+        },
+        {
+            "agent_id": "PY-07",
+            "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-07"],
+            "rule_origin": "SYNTHETIC_DEMO",
+            "payload": {
+                "ruleset_id": "PY07-DEMO-2026",
+                "ruleset_version": "2026.1-DEMO",
+                "configuration_name": "Synthetic Demo Federal IDR & Alternative Pathway Eligibility Policy",
+                "effective_date": demo_eff,
+                "expiration_date": demo_exp,
+                "provenance": "CONFIGURED",
+                "approval_status": "APPROVED",
+                "approving_authority": demo_authority,
+                "source_description": "SYNTHETIC_DEMO: Modeled NSA Federal IDR & NY State IDR eligibility pathways (non-production)",
+                "federal_idr": {
+                    "rule_id": "FED-IDR-DEMO-01",
+                    "rule_version": "2026.1-DEMO",
+                    "effective_date": demo_eff,
+                    "authoritative_source": "SYNTHETIC_DEMO: Modeled 42 U.S.C. § 300gg-111 / 45 CFR § 149.510 benchmark criteria",
+                    "eligible_dispute_types": [
+                        "OUT_OF_NETWORK_PAYMENT",
+                        "PAYMENT_DISAGREEMENT",
+                        "OON_REIMBURSEMENT",
+                        "QPA_DISPUTE",
+                        "UNDERPAYMENT",
+                    ],
+                    "eligible_plan_types": ["ERISA_SELF_FUNDED", "FEHB"],
+                    "excluded_plan_types": ["MEDICARE", "MEDICAID", "TRICARE"],
+                    "excluded_service_categories": ["DENTAL_ROUTINE"],
+                    "min_service_date": "2022-01-01",
+                    "require_non_zero_dispute_amount": True,
+                },
+                "alternative_pathways": [
+                    {
+                        "pathway_id": "ALT-NY-STATE-IDR-DEMO",
+                        "pathway_name": "NY State Independent Dispute Resolution (Synthetic Demo)",
+                        "jurisdictions": ["NY"],
+                        "plan_types": ["COMMERCIAL_FULLY_INSURED"],
+                        "dispute_types": ["OUT_OF_NETWORK_PAYMENT", "PAYMENT_DISAGREEMENT", "OON_REIMBURSEMENT"],
+                        "min_service_date": "2022-01-01",
+                        "rule_reference": "SYNTHETIC_DEMO: NY Financial Services Law Art. 6 model",
+                        "priority": 10,
+                    }
+                ],
+            },
+        },
+        {
+            "agent_id": "PY-08",
+            "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-08"],
+            "rule_origin": "SYNTHETIC_DEMO",
+            "payload": {
+                "ruleset_id": "PY08-DEMO-2026",
+                "ruleset_version": "2026.1-DEMO",
+                "configuration_name": "Synthetic Demo Statutory Open-Negotiation & IDR Deadlines Policy",
+                "effective_date": demo_eff,
+                "expiration_date": demo_exp,
+                "provenance": "CONFIGURED",
+                "approval_status": "APPROVED",
+                "approving_authority": demo_authority,
+                "source_description": "SYNTHETIC_DEMO: Modeled 30-business-day open negotiation & 4-business-day IDR window (non-production)",
+                "timezone": "America/New_York",
+                "holidays": ["2026-01-01", "2026-07-04", "2026-12-25"],
+                "weekend_days": [5, 6],
+                "default_due_soon_days": 5,
+                "rules": [
+                    {
+                        "rule_id": "DL-DEMO-OPEN-NEG",
+                        "deadline_name": "Synthetic Demo 30-Business-Day Open Negotiation Window",
+                        "stage": "OPEN_NEGOTIATION",
+                        "pathways": ["FEDERAL_IDR"],
+                        "trigger_event": "DISPUTE_RECEIVED",
+                        "trigger_field": "received_date",
+                        "calculation_method": "BUSINESS_DAYS",
+                        "offset_days": 30,
+                        "due_soon_threshold_days": 5,
+                        "completion_event": "NEGOTIATION_CLOSED",
+                        "effective_date": demo_eff,
+                        "rule_version": "2026.1-DEMO",
+                        "authoritative_source": "SYNTHETIC_DEMO: 45 CFR § 149.510(b)(1) model",
+                    },
+                    {
+                        "rule_id": "DL-DEMO-IDR-INIT",
+                        "deadline_name": "Synthetic Demo 4-Business-Day Federal IDR Initiation Window",
+                        "stage": "FEDERAL_IDR",
+                        "pathways": ["FEDERAL_IDR"],
+                        "trigger_event": "OPEN_NEGOTIATION_EXPIRED",
+                        "trigger_field": "open_negotiation_expired_at",
+                        "calculation_method": "BUSINESS_DAYS",
+                        "offset_days": 4,
+                        "due_soon_threshold_days": 2,
+                        "completion_event": "IDR_INITIATED",
+                        "effective_date": demo_eff,
+                        "rule_version": "2026.1-DEMO",
+                        "authoritative_source": "SYNTHETIC_DEMO: 45 CFR § 149.510(b)(2) model",
+                    },
+                ],
+            },
+        },
+        {
+            "agent_id": "PY-09",
+            "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-09"],
+            "rule_origin": "SYNTHETIC_DEMO",
+            "payload": {
+                "ruleset_id": "PY09-DEMO-2026",
+                "ruleset_version": "2026.1-DEMO",
+                "configuration_name": "Synthetic Demo Pre-IDR Evidence Readiness Policy",
+                "effective_date": demo_eff,
+                "expiration_date": demo_exp,
+                "approval_status": "APPROVED",
+                "approving_authority": demo_authority,
+                "rule_origin": "SYNTHETIC_DEMO",
+                "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-09"],
+                "source_reference": "SYNTHETIC_DEMO: Claim-type document checklist model (non-production)",
+                "evidence_rules": {
+                    "professional": ["EOB"],
+                    "institutional": ["EOB", "CLAIM_FORM"],
+                    "*": ["EOB"],
+                },
+            },
+        },
+        {
+            "agent_id": "PY-11",
+            "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-11"],
+            "rule_origin": "SYNTHETIC_DEMO",
+            "payload": {
+                "ruleset_version": "2026.1-DEMO",
+                "configuration_name": "Synthetic Demo Federal IDR Claim Batching Policy",
+                "effective_date": demo_eff,
+                "expiration_date": demo_exp,
+                "approval_status": "approved",
+                "approving_authority": demo_authority,
+                "allow_test_fixtures": False,
+                "rules": [
+                    {
+                        "rule_id": "PY11-DEMO-BATCH-01",
+                        "name": "Same-Provider Same-Service-Code Batching (Synthetic Demo)",
+                        "description": "Demonstrates batch eligibility for identical provider and CPT/HCPCS code.",
+                        "rule_version": "2026.1-DEMO",
+                        "approval_status": "approved",
+                        "enabled": True,
+                        "fixture_only": False,
+                        "source_reference": "SYNTHETIC_DEMO: 45 CFR § 149.510(c)(3) pattern",
+                        "source_pinpoint": "SYNTHETIC_DEMO § 149.510(c)(3)(i)",
+                        "effective_from": demo_eff,
+                        "effective_to": demo_exp,
+                        "grouping_criteria": [
+                            {"field": "provider_id", "mode": "must_match"},
+                            {"field": "service_code", "mode": "must_match"},
+                        ],
+                        "min_line_count": 1,
+                        "max_line_count": 50,
+                        "owner": "Demo Operations Lead",
+                        "approver": demo_authority,
+                    }
+                ],
+            },
+        },
+        {
+            "agent_id": "PY-12",
+            "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-12"],
+            "rule_origin": "SYNTHETIC_DEMO",
+            "payload": {
+                "ruleset_version": "2026.1-DEMO",
+                "configuration_name": "Synthetic Demo Financial Exposure & IDR Fee Schedule",
+                "effective_date": demo_eff,
+                "expiration_date": demo_exp,
+                "approval_status": "approved",
+                "approving_authority": demo_authority,
+                "allow_test_fixtures": False,
+                "decimal_places": 2,
+                "rules": [
+                    {
+                        "rule_id": "PY12-DEMO-ADMIN-FEE",
+                        "rule_version": "2026.1-DEMO",
+                        "name": "Synthetic Demo IDR Administrative Fee",
+                        "amount": "115.00",
+                        "annual_rate": None,
+                        "currency": "USD",
+                        "effective_from": demo_eff,
+                        "effective_to": demo_exp,
+                        "approval_status": "approved",
+                        "enabled": True,
+                        "source_reference": "SYNTHETIC_DEMO: Administrative fee benchmark assumption",
+                        "fixture_only": False,
+                    },
+                    {
+                        "rule_id": "PY12-DEMO-IDRE-FEE",
+                        "rule_version": "2026.1-DEMO",
+                        "name": "Synthetic Demo Single-Dispute IDRE Fee",
+                        "amount": "670.00",
+                        "annual_rate": None,
+                        "currency": "USD",
+                        "effective_from": demo_eff,
+                        "effective_to": demo_exp,
+                        "approval_status": "approved",
+                        "enabled": True,
+                        "source_reference": "SYNTHETIC_DEMO: IDRE entity fee assumption",
+                        "fixture_only": False,
+                    },
+                ],
+            },
+        },
+        {
+            "agent_id": "PY-13",
+            "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-13"],
+            "rule_origin": "SYNTHETIC_DEMO",
+            "payload": {
+                "ruleset_version": "2026.1-DEMO",
+                "configuration_name": "Synthetic Demo Pre-IDR Triage & SLA Scoring Policy",
+                "effective_date": demo_eff,
+                "expiration_date": demo_exp,
+                "approval_status": "approved",
+                "approving_authority": demo_authority,
+                "allow_test_fixtures": False,
+                "rules": [
+                    {
+                        "rule_id": "PY13-DEMO-TRIAGE-01",
+                        "rule_version": "2026.1-DEMO",
+                        "name": "Synthetic Demo Pre-IDR Triage Policy",
+                        "approval_status": "approved",
+                        "enabled": True,
+                        "fixture_only": False,
+                        "source_reference": "SYNTHETIC_DEMO: Payer triage scoring charter",
+                        "source_pinpoint": "SYNTHETIC_DEMO Section 4.1",
+                        "effective_from": demo_eff,
+                        "effective_to": demo_exp,
+                        "owner": "Demo Operations Lead",
+                        "approver": demo_authority,
+                        "weights": {
+                            "deadline_urgency": "0.5",
+                            "financial_exposure": "0.5",
+                        },
+                        "category_scores": {
+                            "deadline_urgency": {
+                                "overdue": 100,
+                                "due": 80,
+                                "on_track": 30,
+                                "unknown": 50,
+                            },
+                            "financial_exposure": {
+                                "high": 95,
+                                "medium": 65,
+                                "low": 25,
+                                "unknown": 40,
+                            },
+                        },
+                        "financial_currency": "USD",
+                        "financial_amount_basis": "remaining_disputed_amount",
+                        "financial_medium_threshold": "1000.00",
+                        "financial_high_threshold": "5000.00",
+                        "priority_thresholds": {
+                            "CRITICAL": 85,
+                            "HIGH": 65,
+                            "MEDIUM": 40,
+                            "LOW": 0,
+                        },
+                        "escalation_categories": {
+                            "deadline_urgency": ["overdue"]
+                        },
+                        "critical_evidence_gap_escalation": True,
+                    }
+                ],
+            },
+        },
+        {
+            "agent_id": "PY-15",
+            "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-15"],
+            "rule_origin": "SYNTHETIC_DEMO",
+            "payload": {
+                "ruleset_version": "2026.1-DEMO",
+                "configuration_name": "Synthetic Demo Negotiation Posture & Financial Authority Policy",
+                "effective_date": demo_eff,
+                "expiration_date": demo_exp,
+                "approval_status": "approved",
+                "approving_authority": demo_authority,
+                "allow_test_fixtures": False,
+                "negotiation_rules": [
+                    {
+                        "rule_id": "PY15-DEMO-NEG-01",
+                        "name": "Eligible Federal IDR Open-Negotiation Posture (Synthetic Demo)",
+                        "rule_version": "2026.1-DEMO",
+                        "enabled": True,
+                        "approval_status": "approved",
+                        "fixture_only": False,
+                        "effective_from": demo_eff,
+                        "effective_to": demo_exp,
+                        "source_reference": "SYNTHETIC_DEMO: Pre-IDR negotiation posture matrix",
+                        "strategy": "NEGOTIATE",
+                        "required_contexts": ["PY-07", "PY-08", "PY-12", "PY-13"],
+                        "conditions": [
+                            {"field": "py07_status", "any_of": ["PASS"]},
+                            {"field": "py12_status", "any_of": ["PASS", "NEEDS_REVIEW", "UNKNOWN"]},
+                        ],
+                        "financial_conditions": [],
+                        "next_action": "Initiate open negotiation offer within approved FinancialAuthority cap.",
+                        "rationale": "Eligible IDR dispute with bounded financial exposure.",
+                        "precedence": 100,
+                        "owner": "Demo Negotiation Lead",
+                        "approver": demo_authority,
+                    }
+                ],
+                "offer_range_rules": [
+                    {
+                        "rule_id": "PY15-DEMO-OFFER-01",
+                        "name": "Standard Negotiation Offer Authority Band (Synthetic Demo)",
+                        "rule_version": "2026.1-DEMO",
+                        "enabled": True,
+                        "approval_status": "approved",
+                        "fixture_only": False,
+                        "effective_from": demo_eff,
+                        "effective_to": demo_exp,
+                        "source_reference": "SYNTHETIC_DEMO: Finance VP offer cap charter",
+                        "owner": "Demo Finance Lead",
+                        "approver": demo_authority,
+                        "minimum_offer": "100.00",
+                        "maximum_offer": "5000.00",
+                        "recommended_initial_offer": "750.00",
+                        "currency": "USD",
+                        "exposure_basis": "remaining_disputed_amount",
+                        "required_eligibility_statuses": ["PASS"],
+                        "required_deadline_statuses": ["ON_TRACK", "DUE_SOON", "DUE", "UNKNOWN"],
+                        "rounding_places": 2,
+                        "financial_authority": {
+                            "authority_id": "AUTH-DEMO-OFFER-01",
+                            "authority_reference": "SYNTHETIC_DEMO-FA-2026-01",
+                            "approval_status": "approved",
+                            "approved_by": demo_authority,
+                            "approved_at": demo_approved_at,
+                            "effective_from": demo_eff,
+                            "effective_to": demo_exp,
+                            "maximum_offer_amount": "5000.00",
+                            "maximum_concession_amount": "1500.00",
+                            "currency": "USD",
+                        },
+                    }
+                ],
+                "concession_rules": [
+                    {
+                        "rule_id": "PY15-DEMO-CONC-01",
+                        "name": "Bounded Concession Band (Synthetic Demo)",
+                        "rule_version": "2026.1-DEMO",
+                        "enabled": True,
+                        "approval_status": "approved",
+                        "fixture_only": False,
+                        "effective_from": demo_eff,
+                        "effective_to": demo_exp,
+                        "source_reference": "SYNTHETIC_DEMO: Pre-IDR concession ceiling charter",
+                        "owner": "Demo Finance Lead",
+                        "approver": demo_authority,
+                        "maximum_concession_amount": "1500.00",
+                        "recommended_concession_amount": "500.00",
+                        "currency": "USD",
+                        "exposure_basis": "remaining_disputed_amount",
+                        "financial_authority": {
+                            "authority_id": "AUTH-DEMO-CONC-01",
+                            "authority_reference": "SYNTHETIC_DEMO-FA-2026-02",
+                            "approval_status": "approved",
+                            "approved_by": demo_authority,
+                            "approved_at": demo_approved_at,
+                            "effective_from": demo_eff,
+                            "effective_to": demo_exp,
+                            "maximum_offer_amount": "5000.00",
+                            "maximum_concession_amount": "1500.00",
+                            "currency": "USD",
+                        },
+                    }
+                ],
+            },
+        },
+        {
+            "agent_id": "PY-16",
+            "required_reviewer_role": REQUIRED_REVIEWER_ROLES["PY-16"],
+            "rule_origin": "SYNTHETIC_DEMO",
+            "payload": {
+                "ruleset_version": "2026.1-DEMO",
+                "configuration_name": "Synthetic Demo IDR Readiness Gate Policy",
+                "effective_date": demo_eff,
+                "expiration_date": demo_exp,
+                "approval_status": "approved",
+                "approving_authority": demo_authority,
+                "allow_test_fixtures": False,
+                "rules": [
+                    {
+                        "rule_id": "PY16-DEMO-READY-01",
+                        "rule_version": "2026.1-DEMO",
+                        "source_reference": "SYNTHETIC_DEMO: Pre-IDR readiness & approval gate charter",
+                        "enabled": True,
+                        "approval_status": "approved",
+                        "approved_by": demo_authority,
+                        "approved_at": demo_approved_at,
+                        "effective_from": demo_eff,
+                        "effective_to": demo_exp,
+                        "fixture_only": False,
+                        "required_dimensions": [
+                            "qpa",
+                            "eligibility",
+                            "deadline",
+                            "batching",
+                            "financial",
+                            "triage",
+                            "evidence",
+                            "approval",
+                        ],
+                        "critical_blocker_dimensions": ["eligibility", "deadline", "qpa", "evidence"],
+                        "required_evidence_types": ["EOB"],
+                        "required_approval_ids": ["human-review-lifecycle"],
+                    }
+                ],
+            },
+        },
+    ]
+    return {
+        "bundle_id": "PREIDR-SYNTHETIC-DEMO-V1",
+        "rule_origin": "SYNTHETIC_DEMO",
+        "notice": (
+            "SYNTHETIC DEMO SIMULATION RULES ONLY — Explicitly labeled non-production rulesets for "
+            "demonstrating configured end-to-end Pre-IDR workflow behavior. Requires separate "
+            "Compliance, Actuarial, Finance, and Legal approval for production use."
+        ),
+        "approving_authority": demo_authority,
+        "entries": entries,
+    }
+

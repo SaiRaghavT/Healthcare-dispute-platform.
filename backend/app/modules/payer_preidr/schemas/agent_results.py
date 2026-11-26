@@ -211,6 +211,7 @@ class EvidenceReadinessResult(BaseModel):
     source_references: list[dict[str, Any]] = Field(default_factory=list)
     narrative_interpretation: dict[str, Any] | None = None
     ai_enrichment: dict[str, Any] | None = None
+    configuration_governance: dict[str, Any] | None = None
 
 
 class CommunicationQualityInput(AgentInput):

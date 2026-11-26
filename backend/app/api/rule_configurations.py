@@ -22,9 +22,11 @@ from backend.app.modules.payer_preidr.repositories.rule_configuration_repository
 )
 from backend.app.modules.payer_preidr.services.rule_configuration_service import (
     CONFIGURABLE_AGENT_IDS,
+    RuleOriginType,
     get_configuration_inventory,
     get_rule_template,
     get_rule_templates,
+    get_synthetic_demo_onboarding_bundle,
     parse_iso_date_strict,
     validate_agent_configuration_payload,
 )
@@ -40,9 +42,19 @@ class RuleConfigurationSaveRequest(BaseModel):
     configuration_name: str | None = Field(default=None, min_length=1, max_length=256)
     approval_status: Literal["DRAFT", "PENDING_APPROVAL", "APPROVED", "REVOKED"] = "PENDING_APPROVAL"
     approving_authority: str | None = Field(default=None, max_length=256)
+    rule_origin: RuleOriginType = "PRODUCTION"
+    required_reviewer_role: str | None = Field(default=None, min_length=1, max_length=128)
     environment_scope: str = Field(default_factory=lambda: os.getenv("APP_ENV", "production") or "production", min_length=1, max_length=64)
     activate: bool = False
     config_payload: dict[str, Any]
+
+
+class SyntheticDemoOnboardRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    environment_scope: str = Field(default_factory=lambda: os.getenv("APP_ENV", "production") or "production", min_length=1, max_length=64)
+    activate: bool = True
+    agent_ids: list[str] | None = None
 
 
 class RuleConfigurationValidateRequest(BaseModel):
@@ -139,7 +151,10 @@ def save_tenant_rule_configuration(
             if norm in ("PY-11", "PY-12", "PY-13", "PY-15", "PY-16")
             else payload.approval_status
         ),
+        "rule_origin": payload.rule_origin,
     }
+    if payload.required_reviewer_role:
+        merged_payload["required_reviewer_role"] = payload.required_reviewer_role
     if payload.configuration_name:
         merged_payload["configuration_name"] = payload.configuration_name
     if payload.approving_authority:
@@ -172,12 +187,73 @@ def save_tenant_rule_configuration(
             activate=payload.activate,
             actor_subject=actor.subject,
             actor_role=actor.role.value,
+            rule_origin=payload.rule_origin,
+            required_reviewer_role=validated["required_reviewer_role"],
         )
         return {"configuration": saved, "validation": validated}
     except (RuleConfigurationStateError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (PsycopgError, RuntimeError) as exc:
         logger.warning("Failed saving rule configuration agent=%s error=%s", norm, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Rule configuration repository is unavailable.") from None
+
+
+@router.post("/onboarding/demo-bundle")
+def onboard_synthetic_demo_bundle(
+    payload: SyntheticDemoOnboardRequest | None = None,
+    actor: AuthenticatedActor = Depends(require_permission(Permission.TENANT_ADMIN)),
+) -> dict[str, Any]:
+    """Stage, validate, and activate clearly marked SYNTHETIC_DEMO rules for PY-05..PY-16 (Administrator only)."""
+    req = payload or SyntheticDemoOnboardRequest()
+    bundle = get_synthetic_demo_onboarding_bundle()
+    selected_ids = (
+        {aid.strip().upper() for aid in req.agent_ids if aid and aid.strip()}
+        if req.agent_ids
+        else None
+    )
+    saved_configs: list[dict[str, Any]] = []
+    try:
+        for entry in bundle["entries"]:
+            aid = entry["agent_id"]
+            if selected_ids is not None and aid not in selected_ids:
+                continue
+            entry_payload = {**entry["payload"], "rule_origin": "SYNTHETIC_DEMO"}
+            validated = validate_agent_configuration_payload(aid, entry_payload)
+            eff_date = parse_iso_date_strict(validated["effective_date"])
+            if eff_date is None:
+                raise ValueError(f"Invalid demo bundle effective_date for {aid}.")
+            exp_date = parse_iso_date_strict(validated.get("expiration_date"))
+            saved = rule_configuration_repository.upsert_tenant_rule_configuration(
+                str(actor.organization_id),
+                agent_id=aid,
+                configuration_name=validated["configuration_name"],
+                ruleset_id=validated["ruleset_id"],
+                rule_version=validated["rule_version"],
+                effective_date=eff_date,
+                expiration_date=exp_date,
+                approval_status="APPROVED",
+                approving_authority=bundle["approving_authority"],
+                source_reference=validated["source_reference"],
+                environment_scope=req.environment_scope,
+                config_payload=validated["validated_payload"],
+                activate=req.activate,
+                actor_subject=actor.subject,
+                actor_role=actor.role.value,
+                rule_origin="SYNTHETIC_DEMO",
+                required_reviewer_role=entry["required_reviewer_role"],
+            )
+            saved_configs.append(saved)
+        return {
+            "bundle_id": bundle["bundle_id"],
+            "rule_origin": "SYNTHETIC_DEMO",
+            "notice": bundle["notice"],
+            "activated_count": len(saved_configs),
+            "configurations": saved_configs,
+        }
+    except (RuleConfigurationStateError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (PsycopgError, RuntimeError) as exc:
+        logger.warning("Failed onboarding synthetic demo bundle error=%s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Rule configuration repository is unavailable.") from None
 
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import NegotiationWorkspace from '../components/NegotiationWorkspace'
 import {
   adjudicateClaim,
+  approveTenantRuleConfiguration,
   authorizeCaseIdr,
   closeCrmCase,
   failCaseNegotiation,
@@ -19,17 +20,20 @@ import {
   getWorkflowResult,
   getWorkflowReview,
   initiateClaimDispute,
+  onboardSyntheticDemoBundle,
   openCaseNegotiation,
   recordCaseIdrOutcome,
   recordCaseSettlement,
   recordNegotiationCommunication,
   recordNegotiationOffer,
   runPreIdrWorkflow,
+  saveTenantRuleConfiguration,
   simulateClaimPayment,
   submitCaseIdr,
   submitWorkflowReview,
   submitClaim,
   syncCrmCaseHandoff,
+  validateTenantRuleConfiguration,
 } from '../services/crmApi'
 import { getOidcManager, handleOidcRedirect } from '../services/oidcClient'
 
@@ -55,9 +59,9 @@ function Lifecycle({ stages, active, title }) {
 }
 
 function Status({ value }) {
-  const tone = value === 'FAILED' || value === 'REJECTED' ? 'danger'
-    : value === 'COMPLETED' || value === 'VALIDATED' || value === 'ADJUDICATED' || value === 'REMITTANCE_GENERATED' ? 'success'
-      : value === 'SIMULATED' || value === 'PENDING_REVIEW' ? 'info' : 'neutral'
+  const tone = ['FAILED', 'REJECTED', 'EXPIRED', 'INVALID', 'REVOKED'].includes(value) ? 'danger'
+    : ['COMPLETED', 'VALIDATED', 'ADJUDICATED', 'REMITTANCE_GENERATED', 'CONFIGURED', 'APPROVED', 'PRODUCTION'].includes(value) ? 'success'
+      : ['SIMULATED', 'PENDING_REVIEW', 'PENDING_APPROVAL', 'SYNTHETIC_DEMO', 'DRAFT', 'NOT_YET_EFFECTIVE'].includes(value) ? 'info' : 'neutral'
   return <span className={`lc-status ${tone}`}>{value || 'UNKNOWN'}</span>
 }
 
@@ -97,6 +101,13 @@ export default function ClaimLifecycleCRM() {
   const [disputeForm, setDisputeForm] = useState(() => ({ provider_formally_initiates: false, reason: '', amount_in_dispute: '', received_date: new Date().toISOString().slice(0, 10), deadline: '', assigned_reviewer: '' }))
   const [documentFile, setDocumentFile] = useState(null)
   const [reviewReason, setReviewReason] = useState('Reviewed claim and workflow evidence.')
+  const [ruleAgentId, setRuleAgentId] = useState('PY-07')
+  const [ruleOrigin, setRuleOrigin] = useState('PRODUCTION')
+  const [ruleApprovalStatus, setRuleApprovalStatus] = useState('PENDING_APPROVAL')
+  const [ruleAuthority, setRuleAuthority] = useState('')
+  const [ruleActivate, setRuleActivate] = useState(false)
+  const [rulePayloadDraft, setRulePayloadDraft] = useState('')
+  const [ruleValidationResult, setRuleValidationResult] = useState(null)
 
   const filteredClaims = useMemo(() => claims.filter((claim) => {
     const matchesQuery = `${claim.claim_number} ${claim.provider_name} ${claim.member_id}`.toLowerCase().includes(query.toLowerCase())
@@ -350,6 +361,79 @@ export default function ClaimLifecycleCRM() {
     finally { setBusy(false) }
   }
 
+  const loadRuleTemplateDraft = (agentId) => {
+    const tpl = (ruleConfigOverview?.templates || []).find((item) => item.agent_id === agentId)
+    setRuleAgentId(agentId)
+    setRuleValidationResult(null)
+    if (tpl?.template_payload) {
+      setRulePayloadDraft(JSON.stringify(tpl.template_payload, null, 2))
+      setRuleOrigin(tpl.rule_origin || 'PRODUCTION')
+      setRuleApprovalStatus(tpl.approval_status || 'PENDING_APPROVAL')
+    }
+  }
+
+  const validateRuleDraft = async () => {
+    if (!token) return
+    setBusy(true); setError('')
+    try {
+      const parsed = JSON.parse(rulePayloadDraft || '{}')
+      const res = await validateTenantRuleConfiguration(token, { agent_id: ruleAgentId, config_payload: parsed })
+      setRuleValidationResult(res)
+      setNotice(`Validated ${ruleAgentId} payload cleanly (window active: ${String(Boolean(res.effective_window_active))}).`)
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
+  const saveRuleDraft = async (event) => {
+    event.preventDefault()
+    if (!token) return
+    setBusy(true); setError('')
+    try {
+      const parsed = JSON.parse(rulePayloadDraft || '{}')
+      await saveTenantRuleConfiguration(token, ruleAgentId, {
+        approval_status: ruleApprovalStatus,
+        approving_authority: ruleAuthority.trim() || null,
+        rule_origin: ruleOrigin,
+        activate: ruleActivate,
+        config_payload: parsed,
+      })
+      await refreshAll(token)
+      setNotice(`Saved ${ruleAgentId} rule configuration (${ruleOrigin}, ${ruleApprovalStatus}${ruleActivate ? ', ACTIVATED' : ''}).`)
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
+  const approveAndActivateVersion = async (agentId, ruleVersion, authorityFallback) => {
+    if (!token) return
+    const authority = (ruleAuthority || authorityFallback || '').trim()
+    if (!authority || authority.toUpperCase().startsWith('PENDING')) {
+      setError('Enter an explicit named Approving Authority (not PENDING*) before approving & activating.')
+      return
+    }
+    setBusy(true); setError('')
+    try {
+      await approveTenantRuleConfiguration(token, agentId, {
+        rule_version: ruleVersion,
+        approving_authority: authority,
+        activate: true,
+      })
+      await refreshAll(token)
+      setNotice(`Approved and activated ${agentId} version ${ruleVersion} (${authority}).`)
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
+  const activateDemoSimulationBundle = async () => {
+    if (!token) return
+    setBusy(true); setError('')
+    try {
+      const res = await onboardSyntheticDemoBundle(token, { activate: true })
+      await refreshAll(token)
+      setNotice(`Activated ${res.activated_count} SYNTHETIC_DEMO rules (${res.bundle_id}) for end-to-end simulation.`)
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }
+
   const claimActiveStage = (claim) => claim.status === 'REMITTANCE_GENERATED' ? 'REMITTANCE_GENERATED'
     : claim.status === 'ADJUDICATED' ? 'ADJUDICATED' : claim.status
   const disputeActiveStage = (dispute) => {
@@ -461,13 +545,61 @@ export default function ClaimLifecycleCRM() {
           {token && activePage === 'Agent Monitoring' ? <article className="lc-panel"><h2>Claim and dispute agent execution</h2><DataTable headers={['Record', 'CL-01 Intake', 'CL-02 Adjudication', 'CL-03 Payment/remittance', 'PY workflow']} rows={claims.map((claim) => <tr key={claim.id}><td>{claim.claim_number}</td><td><Status value={claim.agent_status?.['CL-01']} /></td><td><Status value={claim.agent_status?.['CL-02']} /></td><td><Status value={claim.agent_status?.['CL-03']} /></td><td>{disputes.find((item) => item.claimRecordId === claim.id)?.workflowStatus || 'Not initiated'}</td></tr>)} /></article> : null}
 
           {token && activePage === 'Rule Configs' ? <article className="lc-panel">
-            <h2>Rule Configuration Governance &amp; Templates</h2>
-            <p className="lc-muted">Only PAYER_ADMINISTRATOR accounts can stage, modify, or approve regulatory and business rules. Unapproved or unconfigured policies enforce human review.</p>
+            <h2>Rule Configuration Governance &amp; Tenant Onboarding</h2>
+            <p className="lc-muted">Only <code>PAYER_ADMINISTRATOR</code> accounts can stage, modify, approve, or activate regulatory and business rules. Synthetic Demo rules are explicitly isolated via <code>SYNTHETIC_DEMO</code> provenance and never represent legally approved production policies.</p>
             {ruleConfigOverview?.inventory ? (
               <>
-                <p className="lc-muted">
-                  Configured: <strong>{ruleConfigOverview.inventory.summary?.configured ?? 0}</strong> · Pending approval: <strong>{ruleConfigOverview.inventory.summary?.pending_approval ?? 0}</strong> · Unconfigured: <strong>{ruleConfigOverview.inventory.summary?.unconfigured ?? 0}</strong> · Expired: <strong>{ruleConfigOverview.inventory.summary?.expired ?? 0}</strong> · Environment: {ruleConfigOverview.inventory.environment}
-                </p>
+                <div className="lc-panel-head" style={{ marginBottom: '0.6rem' }}>
+                  <p className="lc-muted" style={{ margin: 0 }}>
+                    Tenant: <code>{ruleConfigOverview.inventory.organization_id || '—'}</code> · Configured: <strong>{ruleConfigOverview.inventory.summary?.configured ?? 0}</strong> (Prod: {ruleConfigOverview.inventory.summary?.production_active ?? 0}, Demo: {ruleConfigOverview.inventory.summary?.demo_active ?? 0}) · Pending: <strong>{ruleConfigOverview.inventory.summary?.pending_approval ?? 0}</strong> · Unconfigured: <strong>{ruleConfigOverview.inventory.summary?.unconfigured ?? 0}</strong> · Expired: <strong>{ruleConfigOverview.inventory.summary?.expired ?? 0}</strong> · Env: {ruleConfigOverview.inventory.environment}
+                  </p>
+                  <button type="button" className="lc-button secondary" disabled={busy} onClick={activateDemoSimulationBundle}>
+                    Activate Synthetic Demo Rules (PY-05 → PY-16)
+                  </button>
+                </div>
+
+                <h3>Tenant Rule Onboarding Workbench (Stage · Validate · Approve · Activate)</h3>
+                <form className="lc-form" onSubmit={saveRuleDraft} style={{ marginBottom: '1rem', padding: '0.75rem', border: '1px solid #d7d2c6', borderRadius: '0.5rem' }}>
+                  <div className="lc-actions" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+                    <label>Agent{' '}
+                      <select value={ruleAgentId} onChange={(e) => setRuleAgentId(e.target.value)}>
+                        {(ruleConfigOverview.inventory.configurable_agents || []).map((item) => (
+                          <option key={item.agent_id} value={item.agent_id}>{item.agent_id} · {item.agent_name} ({item.required_reviewer_role})</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>Origin{' '}
+                      <select value={ruleOrigin} onChange={(e) => setRuleOrigin(e.target.value)}>
+                        <option value="PRODUCTION">PRODUCTION</option>
+                        <option value="SYNTHETIC_DEMO">SYNTHETIC_DEMO</option>
+                      </select>
+                    </label>
+                    <label>Approval Status{' '}
+                      <select value={ruleApprovalStatus} onChange={(e) => setRuleApprovalStatus(e.target.value)}>
+                        <option value="PENDING_APPROVAL">PENDING_APPROVAL</option>
+                        <option value="DRAFT">DRAFT</option>
+                        <option value="APPROVED">APPROVED</option>
+                        <option value="REVOKED">REVOKED</option>
+                      </select>
+                    </label>
+                    <label>Approving Authority{' '}
+                      <input type="text" placeholder="e.g. Chief Compliance Officer" value={ruleAuthority} onChange={(e) => setRuleAuthority(e.target.value)} />
+                    </label>
+                    <label>
+                      <input type="checkbox" checked={ruleActivate} onChange={(e) => setRuleActivate(e.target.checked)} /> Activate immediately (requires APPROVED + active effective window)
+                    </label>
+                    <button type="button" className="lc-button secondary" disabled={busy} onClick={() => loadRuleTemplateDraft(ruleAgentId)}>Load Template</button>
+                    <button type="button" className="lc-button secondary" disabled={busy} onClick={validateRuleDraft}>Validate JSON</button>
+                    <button type="submit" className="lc-button" disabled={busy}>Save / Stage Rule</button>
+                  </div>
+                  <textarea rows={8} value={rulePayloadDraft} onChange={(e) => setRulePayloadDraft(e.target.value)} placeholder="Click Load Template or paste validated agent rule JSON..." style={{ width: '100%', fontFamily: 'monospace', marginTop: '0.5rem' }} />
+                  {ruleValidationResult ? (
+                    <p className="lc-muted" style={{ marginTop: '0.35rem' }}>
+                      Validation: <Status value={ruleValidationResult.valid ? 'VALIDATED' : 'INVALID'} /> · Version <code>{ruleValidationResult.rule_version}</code> · Required Reviewer Role: <strong>{ruleValidationResult.required_reviewer_role}</strong> · Effective Window Active: {String(Boolean(ruleValidationResult.effective_window_active))}
+                    </p>
+                  ) : null}
+                </form>
+
                 <h3>Already Configured Project Policies</h3>
                 <DataTable
                   headers={['Component', 'Rule ID', 'Version', 'Effective Date', 'Status', 'Source']}
@@ -477,31 +609,47 @@ export default function ClaimLifecycleCRM() {
                     </tr>
                   ))}
                 />
-                <h3>PY-07 · PY-08 · PY-11 · PY-12 · PY-13 · PY-15 · PY-16 Configuration Inventory</h3>
+                <h3>PY-05 · PY-06 · PY-07 · PY-08 · PY-09 · PY-11 · PY-12 · PY-13 · PY-15 · PY-16 Configuration Inventory</h3>
                 <DataTable
-                  headers={['Agent', 'Configuration', 'Status', 'Approval', 'Version', 'Effective / Expiry', 'Approving Authority', 'Pending Approval Items']}
-                  rows={(ruleConfigOverview.inventory.configurable_agents || []).map((item) => (
-                    <tr key={item.agent_id}>
-                      <td><strong>{item.agent_id}</strong> · {item.agent_name}</td>
-                      <td>{item.configuration_name}</td>
-                      <td><Status value={item.configuration_status} /></td>
-                      <td><Status value={item.approval_status} /></td>
-                      <td><code>{item.rule_version || 'NONE'}</code></td>
-                      <td>{item.effective_date || '—'}{item.expiration_date ? ` → ${item.expiration_date}` : ''}</td>
-                      <td>{item.approving_authority || '—'}</td>
-                      <td>{(item.pending_approval_items || []).join('; ') || 'None'}</td>
-                    </tr>
-                  ))}
+                  headers={['Agent', 'Configuration', 'Status', 'Approval', 'Origin', 'Reviewer Role', 'Version', 'Effective / Expiry', 'Approving Authority / By', 'Pending Items / Action']}
+                  rows={(ruleConfigOverview.inventory.configurable_agents || []).map((item) => {
+                    const stagedVersion = (item.tenant_versions || []).find((v) => v.approval_status === 'PENDING_APPROVAL')
+                    return (
+                      <tr key={item.agent_id}>
+                        <td><strong>{item.agent_id}</strong> · {item.agent_name}</td>
+                        <td>{item.configuration_name}<br /><small className="lc-muted">{item.source_reference}</small></td>
+                        <td><Status value={item.configuration_status} />{item.is_active ? <small className="lc-muted"> (Active)</small> : null}</td>
+                        <td><Status value={item.approval_status} /></td>
+                        <td><Status value={item.rule_origin || 'PRODUCTION'} /></td>
+                        <td><code>{item.required_reviewer_role || 'COMPLIANCE'}</code></td>
+                        <td><code>{item.rule_version || 'NONE'}</code></td>
+                        <td>{item.effective_date || '—'}{item.expiration_date ? ` → ${item.expiration_date}` : ''}</td>
+                        <td>{item.approving_authority || '—'}{item.approved_by ? <><br /><small className="lc-muted">By: {item.approved_by}</small></> : null}</td>
+                        <td>
+                          {(item.pending_approval_items || []).join('; ') || 'None'}
+                          {stagedVersion ? (
+                            <div style={{ marginTop: '0.35rem' }}>
+                              <button type="button" className="lc-button secondary" disabled={busy} onClick={() => approveAndActivateVersion(item.agent_id, stagedVersion.rule_version, item.approving_authority)}>
+                                Approve &amp; Activate {stagedVersion.rule_version}
+                              </button>
+                            </div>
+                          ) : null}
+                        </td>
+                      </tr>
+                    )
+                  })}
                 />
                 <h3>All 16 Pre-IDR Agent Configuration Dependencies</h3>
                 <DataTable
-                  headers={['Agent', 'Rule / Dependency', 'Status', 'Approval', 'Version', 'Effective / Expiry', 'Missing Information']}
+                  headers={['Agent', 'Rule / Dependency', 'Status', 'Approval', 'Origin', 'Reviewer Role', 'Version', 'Effective / Expiry', 'Missing Information']}
                   rows={(ruleConfigOverview.inventory.all_agent_dependencies || []).map((item) => (
                     <tr key={item.agent_id}>
                       <td><strong>{item.agent_id}</strong> · {item.agent_name}</td>
                       <td>{item.rule_name}</td>
                       <td><Status value={item.inventory_status} /></td>
                       <td><Status value={item.approval_status} /></td>
+                      <td><Status value={item.rule_origin || 'PRODUCTION'} /></td>
+                      <td><code>{item.required_reviewer_role || 'CORE_STANDARD'}</code></td>
                       <td><code>{item.rule_version || 'NONE'}</code></td>
                       <td>{item.effective_date || '—'}{item.expiration_date ? ` → ${item.expiration_date}` : ''}</td>
                       <td>{(item.missing_information || []).join('; ') || 'None'}</td>
@@ -510,7 +658,7 @@ export default function ClaimLifecycleCRM() {
                 />
                 <h3>Configuration Change Audit History</h3>
                 <DataTable
-                  headers={['Timestamp', 'Agent', 'Action', 'Version', 'Approval', 'Authority', 'Actor']}
+                  headers={['Timestamp', 'Agent', 'Action', 'Version', 'Approval', 'Origin', 'Authority / Role', 'Actor']}
                   rows={(ruleConfigOverview.auditEvents || []).map((ev) => (
                     <tr key={ev.id}>
                       <td>{ev.created_at || '—'}</td>
@@ -518,14 +666,15 @@ export default function ClaimLifecycleCRM() {
                       <td><code>{ev.action}</code></td>
                       <td><code>{ev.rule_version}</code></td>
                       <td><Status value={ev.approval_status} /></td>
-                      <td>{ev.approving_authority || '—'}</td>
+                      <td><Status value={ev.rule_origin || 'PRODUCTION'} /></td>
+                      <td>{ev.approving_authority || '—'}{ev.required_reviewer_role ? ` (${ev.required_reviewer_role})` : ''}</td>
                       <td>{ev.actor_subject} ({ev.actor_role})</td>
                     </tr>
                   ))}
                   empty="No tenant configuration changes recorded yet."
                 />
                 <details style={{ marginTop: '0.75rem' }}>
-                  <summary>View Validated JSON Configuration Templates (PY-07 → PY-16)</summary>
+                  <summary>View Validated JSON Configuration Templates (PY-05 → PY-16)</summary>
                   <pre className="lc-json">{JSON.stringify(ruleConfigOverview.templates || [], null, 2)}</pre>
                 </details>
               </>

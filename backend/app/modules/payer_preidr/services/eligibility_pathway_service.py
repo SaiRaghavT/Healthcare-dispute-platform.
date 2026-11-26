@@ -386,6 +386,11 @@ def evaluate_eligibility_pathway(payload: Mapping[str, Any]) -> EligibilityPathw
     else:
         config_status = "CONFIGURED"
 
+    inferred_demo = (
+        str(rules.approving_authority or "").strip().upper().startswith("SYNTHETIC_DEMO")
+        or str(rules.ruleset_version or "").strip().upper().endswith("-DEMO")
+        or "SYNTHETIC_DEMO" in str(rules.source_description or "").upper()
+    )
     py07_governance = AgentConfigurationGovernance(
         agent_id="PY-07",
         configuration_status=config_status,  # type: ignore[arg-type]
@@ -397,6 +402,8 @@ def evaluate_eligibility_pathway(payload: Mapping[str, Any]) -> EligibilityPathw
         expiration_date=rules.expiration_date,
         approval_status=norm_approval,
         approving_authority=rules.approving_authority,
+        rule_origin="SYNTHETIC_DEMO" if inferred_demo else "PRODUCTION",
+        required_reviewer_role="LEGAL_AND_COMPLIANCE",
         source_reference=rules.source_description,
         scope="TENANT" if rules.tenant_id else ("ENVIRONMENT" if rules.provenance == "CONFIGURED" else "UNCONFIGURED"),
         tenant_id=rules.tenant_id,

@@ -1,0 +1,546 @@
+{
+  "bundle_id": "PREIDR-SYNTHETIC-DEMO-V1",
+  "rule_origin": "SYNTHETIC_DEMO",
+  "notice": "SYNTHETIC DEMO SIMULATION RULES ONLY \u2014 Explicitly labeled non-production rulesets for demonstrating configured end-to-end Pre-IDR workflow behavior. Requires separate Compliance, Actuarial, Finance, and Legal approval for production use.",
+  "approving_authority": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+  "entries": [
+    {
+      "agent_id": "PY-05",
+      "required_reviewer_role": "COMPLIANCE_AND_ACTUARIAL",
+      "rule_origin": "SYNTHETIC_DEMO",
+      "payload": {
+        "ruleset_id": "PY05-DEMO-2026",
+        "ruleset_version": "2026.1-DEMO",
+        "configuration_name": "Synthetic Demo QPA Methodology & Tolerance Policy",
+        "effective_date": "2026-01-01",
+        "expiration_date": "2027-12-31",
+        "approval_status": "APPROVED",
+        "approving_authority": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+        "rule_origin": "SYNTHETIC_DEMO",
+        "required_reviewer_role": "COMPLIANCE_AND_ACTUARIAL",
+        "source_reference": "SYNTHETIC_DEMO: Modeled benchmark tolerance & indexed rate verification (45 CFR \u00a7 149.140 pattern, non-production)",
+        "tolerance": "0.01",
+        "approved_methodologies": {
+          "CONTRACTED_MEDIAN_2019_INDEXED": {
+            "methodology_type": "CONTRACTED_MEDIAN_2019_INDEXED",
+            "version": "2026.1-DEMO"
+          },
+          "ELIGIBLE_DATABASE_RATE": {
+            "methodology_type": "ELIGIBLE_DATABASE_RATE",
+            "version": "2026.1-DEMO"
+          },
+          "FEE_SCHEDULE_PERCENTAGE": {
+            "methodology_type": "FEE_SCHEDULE_PERCENTAGE",
+            "version": "2026.1-DEMO"
+          }
+        }
+      }
+    },
+    {
+      "agent_id": "PY-06",
+      "required_reviewer_role": "FINANCE_AND_OPERATIONS",
+      "rule_origin": "SYNTHETIC_DEMO",
+      "payload": {
+        "ruleset_id": "PY06-DEMO-2026",
+        "ruleset_version": "2026.1-DEMO",
+        "configuration_name": "Synthetic Demo Claim Payment Reconciliation Policy",
+        "effective_date": "2026-01-01",
+        "expiration_date": "2027-12-31",
+        "approval_status": "APPROVED",
+        "approving_authority": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+        "rule_origin": "SYNTHETIC_DEMO",
+        "required_reviewer_role": "FINANCE_AND_OPERATIONS",
+        "source_reference": "SYNTHETIC_DEMO: Modeled payment reconciliation tolerance & X12 CARC/RARC interpretation policy (non-production)",
+        "comparison_tolerance": "0.01",
+        "paid_must_not_exceed_allowed": true,
+        "interpret_reason_codes": true
+      }
+    },
+    {
+      "agent_id": "PY-07",
+      "required_reviewer_role": "LEGAL_AND_COMPLIANCE",
+      "rule_origin": "SYNTHETIC_DEMO",
+      "payload": {
+        "ruleset_id": "PY07-DEMO-2026",
+        "ruleset_version": "2026.1-DEMO",
+        "configuration_name": "Synthetic Demo Federal IDR & Alternative Pathway Eligibility Policy",
+        "effective_date": "2026-01-01",
+        "expiration_date": "2027-12-31",
+        "provenance": "CONFIGURED",
+        "approval_status": "APPROVED",
+        "approving_authority": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+        "source_description": "SYNTHETIC_DEMO: Modeled NSA Federal IDR & NY State IDR eligibility pathways (non-production)",
+        "federal_idr": {
+          "rule_id": "FED-IDR-DEMO-01",
+          "rule_version": "2026.1-DEMO",
+          "effective_date": "2026-01-01",
+          "authoritative_source": "SYNTHETIC_DEMO: Modeled 42 U.S.C. \u00a7 300gg-111 / 45 CFR \u00a7 149.510 benchmark criteria",
+          "eligible_dispute_types": [
+            "OUT_OF_NETWORK_PAYMENT",
+            "PAYMENT_DISAGREEMENT",
+            "OON_REIMBURSEMENT",
+            "QPA_DISPUTE",
+            "UNDERPAYMENT"
+          ],
+          "eligible_plan_types": [
+            "ERISA_SELF_FUNDED",
+            "FEHB"
+          ],
+          "excluded_plan_types": [
+            "MEDICARE",
+            "MEDICAID",
+            "TRICARE"
+          ],
+          "excluded_service_categories": [
+            "DENTAL_ROUTINE"
+          ],
+          "min_service_date": "2022-01-01",
+          "require_non_zero_dispute_amount": true
+        },
+        "alternative_pathways": [
+          {
+            "pathway_id": "ALT-NY-STATE-IDR-DEMO",
+            "pathway_name": "NY State Independent Dispute Resolution (Synthetic Demo)",
+            "jurisdictions": [
+              "NY"
+            ],
+            "plan_types": [
+              "COMMERCIAL_FULLY_INSURED"
+            ],
+            "dispute_types": [
+              "OUT_OF_NETWORK_PAYMENT",
+              "PAYMENT_DISAGREEMENT",
+              "OON_REIMBURSEMENT"
+            ],
+            "min_service_date": "2022-01-01",
+            "rule_reference": "SYNTHETIC_DEMO: NY Financial Services Law Art. 6 model",
+            "priority": 10
+          }
+        ]
+      }
+    },
+    {
+      "agent_id": "PY-08",
+      "required_reviewer_role": "LEGAL_AND_COMPLIANCE",
+      "rule_origin": "SYNTHETIC_DEMO",
+      "payload": {
+        "ruleset_id": "PY08-DEMO-2026",
+        "ruleset_version": "2026.1-DEMO",
+        "configuration_name": "Synthetic Demo Statutory Open-Negotiation & IDR Deadlines Policy",
+        "effective_date": "2026-01-01",
+        "expiration_date": "2027-12-31",
+        "provenance": "CONFIGURED",
+        "approval_status": "APPROVED",
+        "approving_authority": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+        "source_description": "SYNTHETIC_DEMO: Modeled 30-business-day open negotiation & 4-business-day IDR window (non-production)",
+        "timezone": "America/New_York",
+        "holidays": [
+          "2026-01-01",
+          "2026-07-04",
+          "2026-12-25"
+        ],
+        "weekend_days": [
+          5,
+          6
+        ],
+        "default_due_soon_days": 5,
+        "rules": [
+          {
+            "rule_id": "DL-DEMO-OPEN-NEG",
+            "deadline_name": "Synthetic Demo 30-Business-Day Open Negotiation Window",
+            "stage": "OPEN_NEGOTIATION",
+            "pathways": [
+              "FEDERAL_IDR"
+            ],
+            "trigger_event": "DISPUTE_RECEIVED",
+            "trigger_field": "received_date",
+            "calculation_method": "BUSINESS_DAYS",
+            "offset_days": 30,
+            "due_soon_threshold_days": 5,
+            "completion_event": "NEGOTIATION_CLOSED",
+            "effective_date": "2026-01-01",
+            "rule_version": "2026.1-DEMO",
+            "authoritative_source": "SYNTHETIC_DEMO: 45 CFR \u00a7 149.510(b)(1) model"
+          },
+          {
+            "rule_id": "DL-DEMO-IDR-INIT",
+            "deadline_name": "Synthetic Demo 4-Business-Day Federal IDR Initiation Window",
+            "stage": "FEDERAL_IDR",
+            "pathways": [
+              "FEDERAL_IDR"
+            ],
+            "trigger_event": "OPEN_NEGOTIATION_EXPIRED",
+            "trigger_field": "open_negotiation_expired_at",
+            "calculation_method": "BUSINESS_DAYS",
+            "offset_days": 4,
+            "due_soon_threshold_days": 2,
+            "completion_event": "IDR_INITIATED",
+            "effective_date": "2026-01-01",
+            "rule_version": "2026.1-DEMO",
+            "authoritative_source": "SYNTHETIC_DEMO: 45 CFR \u00a7 149.510(b)(2) model"
+          }
+        ]
+      }
+    },
+    {
+      "agent_id": "PY-09",
+      "required_reviewer_role": "OPERATIONS_AND_COMPLIANCE",
+      "rule_origin": "SYNTHETIC_DEMO",
+      "payload": {
+        "ruleset_id": "PY09-DEMO-2026",
+        "ruleset_version": "2026.1-DEMO",
+        "configuration_name": "Synthetic Demo Pre-IDR Evidence Readiness Policy",
+        "effective_date": "2026-01-01",
+        "expiration_date": "2027-12-31",
+        "approval_status": "APPROVED",
+        "approving_authority": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+        "rule_origin": "SYNTHETIC_DEMO",
+        "required_reviewer_role": "OPERATIONS_AND_COMPLIANCE",
+        "source_reference": "SYNTHETIC_DEMO: Claim-type document checklist model (non-production)",
+        "evidence_rules": {
+          "professional": [
+            "EOB"
+          ],
+          "institutional": [
+            "EOB",
+            "CLAIM_FORM"
+          ],
+          "*": [
+            "EOB"
+          ]
+        }
+      }
+    },
+    {
+      "agent_id": "PY-11",
+      "required_reviewer_role": "LEGAL_AND_OPERATIONS",
+      "rule_origin": "SYNTHETIC_DEMO",
+      "payload": {
+        "ruleset_version": "2026.1-DEMO",
+        "configuration_name": "Synthetic Demo Federal IDR Claim Batching Policy",
+        "effective_date": "2026-01-01",
+        "expiration_date": "2027-12-31",
+        "approval_status": "approved",
+        "approving_authority": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+        "allow_test_fixtures": false,
+        "rules": [
+          {
+            "rule_id": "PY11-DEMO-BATCH-01",
+            "name": "Same-Provider Same-Service-Code Batching (Synthetic Demo)",
+            "description": "Demonstrates batch eligibility for identical provider and CPT/HCPCS code.",
+            "rule_version": "2026.1-DEMO",
+            "approval_status": "approved",
+            "enabled": true,
+            "fixture_only": false,
+            "source_reference": "SYNTHETIC_DEMO: 45 CFR \u00a7 149.510(c)(3) pattern",
+            "source_pinpoint": "SYNTHETIC_DEMO \u00a7 149.510(c)(3)(i)",
+            "effective_from": "2026-01-01",
+            "effective_to": "2027-12-31",
+            "grouping_criteria": [
+              {
+                "field": "provider_id",
+                "mode": "must_match"
+              },
+              {
+                "field": "service_code",
+                "mode": "must_match"
+              }
+            ],
+            "min_line_count": 1,
+            "max_line_count": 50,
+            "owner": "Demo Operations Lead",
+            "approver": "SYNTHETIC_DEMO_SIMULATION_BOARD"
+          }
+        ]
+      }
+    },
+    {
+      "agent_id": "PY-12",
+      "required_reviewer_role": "FINANCE_AND_COMPLIANCE",
+      "rule_origin": "SYNTHETIC_DEMO",
+      "payload": {
+        "ruleset_version": "2026.1-DEMO",
+        "configuration_name": "Synthetic Demo Financial Exposure & IDR Fee Schedule",
+        "effective_date": "2026-01-01",
+        "expiration_date": "2027-12-31",
+        "approval_status": "approved",
+        "approving_authority": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+        "allow_test_fixtures": false,
+        "decimal_places": 2,
+        "rules": [
+          {
+            "rule_id": "PY12-DEMO-ADMIN-FEE",
+            "rule_version": "2026.1-DEMO",
+            "name": "Synthetic Demo IDR Administrative Fee",
+            "amount": "115.00",
+            "annual_rate": null,
+            "currency": "USD",
+            "effective_from": "2026-01-01",
+            "effective_to": "2027-12-31",
+            "approval_status": "approved",
+            "enabled": true,
+            "source_reference": "SYNTHETIC_DEMO: Administrative fee benchmark assumption",
+            "fixture_only": false
+          },
+          {
+            "rule_id": "PY12-DEMO-IDRE-FEE",
+            "rule_version": "2026.1-DEMO",
+            "name": "Synthetic Demo Single-Dispute IDRE Fee",
+            "amount": "670.00",
+            "annual_rate": null,
+            "currency": "USD",
+            "effective_from": "2026-01-01",
+            "effective_to": "2027-12-31",
+            "approval_status": "approved",
+            "enabled": true,
+            "source_reference": "SYNTHETIC_DEMO: IDRE entity fee assumption",
+            "fixture_only": false
+          }
+        ]
+      }
+    },
+    {
+      "agent_id": "PY-13",
+      "required_reviewer_role": "OPERATIONS_AND_COMPLIANCE",
+      "rule_origin": "SYNTHETIC_DEMO",
+      "payload": {
+        "ruleset_version": "2026.1-DEMO",
+        "configuration_name": "Synthetic Demo Pre-IDR Triage & SLA Scoring Policy",
+        "effective_date": "2026-01-01",
+        "expiration_date": "2027-12-31",
+        "approval_status": "approved",
+        "approving_authority": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+        "allow_test_fixtures": false,
+        "rules": [
+          {
+            "rule_id": "PY13-DEMO-TRIAGE-01",
+            "rule_version": "2026.1-DEMO",
+            "name": "Synthetic Demo Pre-IDR Triage Policy",
+            "approval_status": "approved",
+            "enabled": true,
+            "fixture_only": false,
+            "source_reference": "SYNTHETIC_DEMO: Payer triage scoring charter",
+            "source_pinpoint": "SYNTHETIC_DEMO Section 4.1",
+            "effective_from": "2026-01-01",
+            "effective_to": "2027-12-31",
+            "owner": "Demo Operations Lead",
+            "approver": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+            "weights": {
+              "deadline_urgency": "0.5",
+              "financial_exposure": "0.5"
+            },
+            "category_scores": {
+              "deadline_urgency": {
+                "overdue": 100,
+                "due": 80,
+                "on_track": 30,
+                "unknown": 50
+              },
+              "financial_exposure": {
+                "high": 95,
+                "medium": 65,
+                "low": 25,
+                "unknown": 40
+              }
+            },
+            "financial_currency": "USD",
+            "financial_amount_basis": "remaining_disputed_amount",
+            "financial_medium_threshold": "1000.00",
+            "financial_high_threshold": "5000.00",
+            "priority_thresholds": {
+              "CRITICAL": 85,
+              "HIGH": 65,
+              "MEDIUM": 40,
+              "LOW": 0
+            },
+            "escalation_categories": {
+              "deadline_urgency": [
+                "overdue"
+              ]
+            },
+            "critical_evidence_gap_escalation": true
+          }
+        ]
+      }
+    },
+    {
+      "agent_id": "PY-15",
+      "required_reviewer_role": "FINANCE_AND_LEGAL",
+      "rule_origin": "SYNTHETIC_DEMO",
+      "payload": {
+        "ruleset_version": "2026.1-DEMO",
+        "configuration_name": "Synthetic Demo Negotiation Posture & Financial Authority Policy",
+        "effective_date": "2026-01-01",
+        "expiration_date": "2027-12-31",
+        "approval_status": "approved",
+        "approving_authority": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+        "allow_test_fixtures": false,
+        "negotiation_rules": [
+          {
+            "rule_id": "PY15-DEMO-NEG-01",
+            "name": "Eligible Federal IDR Open-Negotiation Posture (Synthetic Demo)",
+            "rule_version": "2026.1-DEMO",
+            "enabled": true,
+            "approval_status": "approved",
+            "fixture_only": false,
+            "effective_from": "2026-01-01",
+            "effective_to": "2027-12-31",
+            "source_reference": "SYNTHETIC_DEMO: Pre-IDR negotiation posture matrix",
+            "strategy": "NEGOTIATE",
+            "required_contexts": [
+              "PY-07",
+              "PY-08",
+              "PY-12",
+              "PY-13"
+            ],
+            "conditions": [
+              {
+                "field": "py07_status",
+                "any_of": [
+                  "PASS"
+                ]
+              },
+              {
+                "field": "py12_status",
+                "any_of": [
+                  "PASS",
+                  "NEEDS_REVIEW",
+                  "UNKNOWN"
+                ]
+              }
+            ],
+            "financial_conditions": [],
+            "next_action": "Initiate open negotiation offer within approved FinancialAuthority cap.",
+            "rationale": "Eligible IDR dispute with bounded financial exposure.",
+            "precedence": 100,
+            "owner": "Demo Negotiation Lead",
+            "approver": "SYNTHETIC_DEMO_SIMULATION_BOARD"
+          }
+        ],
+        "offer_range_rules": [
+          {
+            "rule_id": "PY15-DEMO-OFFER-01",
+            "name": "Standard Negotiation Offer Authority Band (Synthetic Demo)",
+            "rule_version": "2026.1-DEMO",
+            "enabled": true,
+            "approval_status": "approved",
+            "fixture_only": false,
+            "effective_from": "2026-01-01",
+            "effective_to": "2027-12-31",
+            "source_reference": "SYNTHETIC_DEMO: Finance VP offer cap charter",
+            "owner": "Demo Finance Lead",
+            "approver": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+            "minimum_offer": "100.00",
+            "maximum_offer": "5000.00",
+            "recommended_initial_offer": "750.00",
+            "currency": "USD",
+            "exposure_basis": "remaining_disputed_amount",
+            "required_eligibility_statuses": [
+              "PASS"
+            ],
+            "required_deadline_statuses": [
+              "ON_TRACK",
+              "DUE_SOON",
+              "DUE",
+              "UNKNOWN"
+            ],
+            "rounding_places": 2,
+            "financial_authority": {
+              "authority_id": "AUTH-DEMO-OFFER-01",
+              "authority_reference": "SYNTHETIC_DEMO-FA-2026-01",
+              "approval_status": "approved",
+              "approved_by": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+              "approved_at": "2026-01-01T00:00:00Z",
+              "effective_from": "2026-01-01",
+              "effective_to": "2027-12-31",
+              "maximum_offer_amount": "5000.00",
+              "maximum_concession_amount": "1500.00",
+              "currency": "USD"
+            }
+          }
+        ],
+        "concession_rules": [
+          {
+            "rule_id": "PY15-DEMO-CONC-01",
+            "name": "Bounded Concession Band (Synthetic Demo)",
+            "rule_version": "2026.1-DEMO",
+            "enabled": true,
+            "approval_status": "approved",
+            "fixture_only": false,
+            "effective_from": "2026-01-01",
+            "effective_to": "2027-12-31",
+            "source_reference": "SYNTHETIC_DEMO: Pre-IDR concession ceiling charter",
+            "owner": "Demo Finance Lead",
+            "approver": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+            "maximum_concession_amount": "1500.00",
+            "recommended_concession_amount": "500.00",
+            "currency": "USD",
+            "exposure_basis": "remaining_disputed_amount",
+            "financial_authority": {
+              "authority_id": "AUTH-DEMO-CONC-01",
+              "authority_reference": "SYNTHETIC_DEMO-FA-2026-02",
+              "approval_status": "approved",
+              "approved_by": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+              "approved_at": "2026-01-01T00:00:00Z",
+              "effective_from": "2026-01-01",
+              "effective_to": "2027-12-31",
+              "maximum_offer_amount": "5000.00",
+              "maximum_concession_amount": "1500.00",
+              "currency": "USD"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "agent_id": "PY-16",
+      "required_reviewer_role": "COMPLIANCE_AND_LEGAL",
+      "rule_origin": "SYNTHETIC_DEMO",
+      "payload": {
+        "ruleset_version": "2026.1-DEMO",
+        "configuration_name": "Synthetic Demo IDR Readiness Gate Policy",
+        "effective_date": "2026-01-01",
+        "expiration_date": "2027-12-31",
+        "approval_status": "approved",
+        "approving_authority": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+        "allow_test_fixtures": false,
+        "rules": [
+          {
+            "rule_id": "PY16-DEMO-READY-01",
+            "rule_version": "2026.1-DEMO",
+            "source_reference": "SYNTHETIC_DEMO: Pre-IDR readiness & approval gate charter",
+            "enabled": true,
+            "approval_status": "approved",
+            "approved_by": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+            "approved_at": "2026-01-01T00:00:00Z",
+            "effective_from": "2026-01-01",
+            "effective_to": "2027-12-31",
+            "fixture_only": false,
+            "required_dimensions": [
+              "qpa",
+              "eligibility",
+              "deadline",
+              "batching",
+              "financial",
+              "triage",
+              "evidence",
+              "approval"
+            ],
+            "critical_blocker_dimensions": [
+              "eligibility",
+              "deadline",
+              "qpa",
+              "evidence"
+            ],
+            "required_evidence_types": [
+              "EOB"
+            ],
+            "required_approval_ids": [
+              "human-review-lifecycle"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

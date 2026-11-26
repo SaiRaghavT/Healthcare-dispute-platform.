@@ -12,6 +12,7 @@ class PaymentValidationState(TypedDict, total=False):
     document_result: dict[str, Any]
     reconciliation_result: dict[str, Any]
     validation_result: dict[str, Any]
+    payment_rules: dict[str, Any]
     payment_validation_result: dict[str, Any]
     error: str
 
@@ -40,6 +41,7 @@ def validate_payment_node(
             document_result=state["document_result"],
             reconciliation_result=state["reconciliation_result"],
             validation_result=state["validation_result"],
+            config=state.get("payment_rules"),
         )
     except (TypeError, ValueError):
         return {"error": "Payment validation could not be completed."}

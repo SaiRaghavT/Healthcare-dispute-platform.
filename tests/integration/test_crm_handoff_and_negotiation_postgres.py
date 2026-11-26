@@ -1079,3 +1079,218 @@ def test_tenant_rule_configuration_lifecycle_rbac_and_isolation_postgres():
             app.dependency_overrides[get_current_actor] = original
         _cleanup_org(org_a)
         _cleanup_org(org_b)
+
+
+def test_phase5_full_configured_demo_onboarding_to_closure_lifecycle_postgres():
+    """Verify 10-agent SYNTHETIC_DEMO onboarding in Postgres -> CL-01..03 -> Dispute -> PY-01..16 -> CRM Negotiation -> Closure."""
+    from backend.app.core.authorization import AuthenticatedActor, Role, get_current_actor
+    from backend.app.modules.payer_preidr.agent_registry import PAYER_PREIDR_AGENT_IDS
+    from backend.app.modules.payer_preidr.services.rule_configuration_service import (
+        CONFIGURABLE_AGENT_IDS,
+    )
+
+    org_a = _create_org("P5_SIM_A")
+    org_b = _create_org("P5_SIM_B")
+    admin_a = AuthenticatedActor(
+        issuer="https://phase5-it.invalid",
+        subject="admin-p5-a",
+        organization_id=org_a,
+        role=Role.PAYER_ADMINISTRATOR,
+    )
+    analyst_a = AuthenticatedActor(
+        issuer="https://phase5-it.invalid",
+        subject="analyst-p5-a",
+        organization_id=org_a,
+        role=Role.DISPUTE_ANALYST,
+    )
+    admin_b = AuthenticatedActor(
+        issuer="https://phase5-it.invalid",
+        subject="admin-p5-b",
+        organization_id=org_b,
+        role=Role.PAYER_ADMINISTRATOR,
+    )
+    current = [analyst_a]
+    original = app.dependency_overrides.get(get_current_actor)
+    app.dependency_overrides[get_current_actor] = lambda: current[0]
+    try:
+        with TestClient(app) as client:
+            # Analyst cannot onboard demo bundle (RBAC 403)
+            assert client.post("/api/payer-crm/rule-configurations/onboarding/demo-bundle").status_code == 403
+
+            # Admin onboards & activates all 10 SYNTHETIC_DEMO rules into PostgreSQL for Tenant A
+            current[0] = admin_a
+            onboard_resp = client.post(
+                "/api/payer-crm/rule-configurations/onboarding/demo-bundle",
+                json={"activate": True},
+            )
+            assert onboard_resp.status_code == 200, onboard_resp.text
+            onboard_data = onboard_resp.json()
+            assert onboard_data["rule_origin"] == "SYNTHETIC_DEMO"
+            assert onboard_data["activated_count"] == 10
+            assert {c["agent_id"] for c in onboard_data["configurations"]} == set(CONFIGURABLE_AGENT_IDS)
+
+            # Overview shows all 10 configurable agents CONFIGURED with SYNTHETIC_DEMO origin & audit trail
+            ov_a = client.get("/api/payer-crm/rule-configurations").json()
+            assert ov_a["inventory"]["summary"]["configured"] == 10
+            assert ov_a["inventory"]["summary"]["demo_active"] == 10
+            assert ov_a["inventory"]["summary"]["production_active"] == 0
+            assert len(ov_a["auditEvents"]) >= 10
+            assert all(ev["rule_origin"] == "SYNTHETIC_DEMO" for ev in ov_a["auditEvents"])
+
+            # Tenant B remains strictly isolated (0 active rules, 0 audit events)
+            current[0] = admin_b
+            ov_b = client.get("/api/payer-crm/rule-configurations").json()
+            assert ov_b["inventory"]["summary"]["configured"] == 0
+            assert ov_b["auditEvents"] == []
+
+            # Switch back to Tenant A: CL-01 -> CL-02 -> CL-03 -> Provider Dispute -> Configured PY-01..16
+            current[0] = admin_a
+            claim_num = f"CLM-P5-{org_a.hex[:8]}"
+            sub = client.post(
+                "/api/claims",
+                json={
+                    "claim_number": claim_num,
+                    "provider_name": "Metro Simulation Hospital",
+                    "provider_npi": "1234567893",
+                    "member_id": "MEM-P5-01",
+                    "service_date": "2026-10-12",
+                    "claim_type": "PROFESSIONAL",
+                    "lines": [
+                        {
+                            "line_id": "1",
+                            "procedure_code": "99285",
+                            "units": "1",
+                            "billed_amount": "1800.00",
+                            "diagnosis_codes": ["J18.9"],
+                        }
+                    ],
+                },
+            )
+            assert sub.status_code == 201, sub.text
+            claim_id = sub.json()["claim_id"]
+
+            adj = client.post(
+                f"/api/claims/{claim_id}/adjudicate",
+                json={
+                    "decisions": [
+                        {
+                            "line_id": "1",
+                            "covered": True,
+                            "allowed_amount": "1200.00",
+                            "member_responsibility": "0.00",
+                        }
+                    ],
+                    "reviewer_note": "CL-02 simulation adjudication",
+                },
+            )
+            assert adj.status_code == 200, adj.text
+            assert client.post(f"/api/claims/{claim_id}/process-payment").status_code == 200
+
+            disp = client.post(
+                f"/api/claims/{claim_id}/initiate-dispute",
+                json={
+                    "provider_formally_initiates": True,
+                    "reason": "Provider formally initiates dispute on allowed QPA rate.",
+                    "amount_in_dispute": "600.00",
+                    "received_date": "2026-11-01",
+                    "deadline": "2027-01-15",
+                    "assigned_reviewer": "Reviewer-P5",
+                },
+            )
+            assert disp.status_code == 201, disp.text
+
+            eob = (
+                f"EXPLANATION OF BENEFITS (EOB)\nClaim Number: {claim_num}\nMember ID: MEM-P5-01\n"
+                "Provider NPI: 1234567893\nDate of Service: 2026-10-12\nBilled Amount: $1800.00\n"
+                "Allowed Amount: $1200.00\nPaid Amount: $1200.00\nDiagnosis Code: J18.9\nProcedure Code: 99285\n"
+            ).encode("utf-8")
+
+            wf = client.post(
+                "/api/payer-preidr/workflows/run",
+                data={
+                    "dispute": json.dumps({
+                        "claimId": claim_num,
+                        "claimRecordId": claim_id,
+                        "provider": "Metro Simulation Hospital",
+                        "member": "MEM-P5-01",
+                        "serviceDate": "2026-10-12",
+                        "receivedDate": "2026-11-01",
+                        "assignedUser": "Reviewer-P5",
+                        "deadline": "2027-01-15",
+                        "amount": "600.00",
+                        "billedAmount": "1800.00",
+                        "allowedAmount": "1200.00",
+                        "paidAmount": "1200.00",
+                        "reason": "Provider disputes allowed QPA amount.",
+                        "claimType": "PROFESSIONAL",
+                    }),
+                    "qpa_input": json.dumps({
+                        "supplied_qpa": "1200.00",
+                        "plan_id": "PLAN-ERISA-P5",
+                        "procedure_codes": ["99285"],
+                        "methodology_type": "CONTRACTED_MEDIAN_2019_INDEXED",
+                        "calculation_inputs": {"median_contracted_rate_2019": "1000.00", "cpi_u_index_factor": "1.20"},
+                    }),
+                    "eligibility_input": json.dumps({
+                        "payer": "Tenant A Simulation Plan",
+                        "plan_type": "ERISA_SELF_FUNDED",
+                        "dispute_type": "OUT_OF_NETWORK_PAYMENT",
+                    }),
+                    "deadline_input": json.dumps({"as_of": "2026-11-05"}),
+                    "batching_input": json.dumps({
+                        "line_items": [{
+                            "line_item_id": "L1",
+                            "provider_id": {"value": "Metro Simulation Hospital", "availability": "available"},
+                            "service_code": {"value": "99285", "availability": "available"},
+                            "service_date": {"value": "2026-10-12", "availability": "available"},
+                            "claim_reference": {"value": claim_num, "availability": "available"},
+                        }],
+                    }),
+                },
+                files={"file": ("eob.txt", eob, "text/plain")},
+                headers={"Idempotency-Key": f"p5-e2e-{org_a.hex}"},
+            )
+            assert wf.status_code == 201, wf.text
+            wf_body = wf.json()
+            wf_data = wf_body["data"]
+            assert all(wf_body["agent_status"][aid] == "COMPLETED" for aid in PAYER_PREIDR_AGENT_IDS)
+            assert wf_data["qpa_validation_result"]["status"] == "VALIDATED"
+            assert wf_data["payment_validation_result"]["status"] == "PASSED"
+            assert wf_data["eligibility_pathway_result"]["status"] == "ELIGIBLE"
+            assert wf_data["evidence_readiness_result"]["readiness_status"] == "READY"
+            assert wf_data["negotiation_strategy_result"]["strategy"] == "NEGOTIATE"
+            assert wf_data["rule_configuration_snapshot"]
+            assert set(wf_data["rule_configuration_snapshot"].keys()) >= set(CONFIGURABLE_AGENT_IDS)
+
+            dispute_id = wf_data["dispute"]["id"]
+            detail = client.get(f"/api/payer-crm/cases/{dispute_id}")
+            assert detail.status_code == 200
+            gov_by_agent = {g["agent_id"]: g for g in detail.json()["configurationGovernance"]}
+            assert set(gov_by_agent.keys()) == set(CONFIGURABLE_AGENT_IDS)
+            for aid in CONFIGURABLE_AGENT_IDS:
+                assert gov_by_agent[aid]["configuration_status"] == "CONFIGURED"
+                assert gov_by_agent[aid]["rule_origin"] == "SYNTHETIC_DEMO"
+
+            # Negotiation -> Mutual Settlement -> Fulfill -> Closure
+            assert client.post(f"/api/payer-crm/cases/{dispute_id}/negotiation/open", json={"reason": "Open configured negotiation."}).status_code == 200
+            assert client.post(
+                f"/api/payer-crm/cases/{dispute_id}/settlement",
+                json={"settlement_amount": "450.00", "settlement_terms": "Agreed settlement under demo cap", "agreed_by_both_parties": True},
+            ).status_code == 200
+            assert client.post(
+                f"/api/payer-crm/cases/{dispute_id}/settlement/fulfill",
+                json={"fulfillment_reference": "PAY-P5-DEMO-01", "notes": "Simulated payment released"},
+            ).status_code == 200
+            closed = client.post(
+                f"/api/payer-crm/cases/{dispute_id}/close",
+                json={"closure_notes": "Phase 5 end-to-end simulation closed."},
+            )
+            assert closed.status_code == 200
+            assert closed.json()["case"]["handoffStatus"] == "CLOSED"
+    finally:
+        if original is None:
+            app.dependency_overrides.pop(get_current_actor, None)
+        else:
+            app.dependency_overrides[get_current_actor] = original
+        _cleanup_org(org_a)
+        _cleanup_org(org_b)

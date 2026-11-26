@@ -16,6 +16,7 @@ class PaymentValidationAgent:
         document_result: Mapping[str, Any],
         reconciliation_result: Mapping[str, Any],
         validation_result: Mapping[str, Any],
+        config: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         inputs = (
             ("dispute", dispute),
@@ -33,6 +34,7 @@ class PaymentValidationAgent:
                 document_result=document_result,
                 reconciliation_result=reconciliation_result,
                 validation_result=validation_result,
+                config=config,
             )
         except (DecimalException, TypeError, ValueError):
             raise ValueError("Payment validation inputs could not be processed.") from None

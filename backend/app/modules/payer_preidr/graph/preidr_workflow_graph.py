@@ -57,7 +57,9 @@ from backend.app.modules.payer_preidr.services.upstream_adapter_service import (
     run_py16_for_workflow,
 )
 from backend.app.modules.payer_preidr.services.rule_configuration_service import (
+    evaluate_policy_runtime_governance,
     resolve_runtime_agent_config,
+    strip_governance_metadata,
 )
 from backend.app.modules.payer_preidr.agent_registry import (
     PAYER_PREIDR_AGENT_IDS,
@@ -114,7 +116,9 @@ class PreIDRWorkflowState(TypedDict, total=False):
     reconciliation_result: dict[str, Any]
     validation_result: dict[str, Any]
     qpa_input: dict[str, Any]
+    qpa_rules: dict[str, Any]
     qpa_validation_result: dict[str, Any]
+    payment_rules: dict[str, Any]
     payment_validation_result: dict[str, Any]
     eligibility_input: dict[str, Any]
     eligibility_rules: dict[str, Any]
@@ -123,6 +127,7 @@ class PreIDRWorkflowState(TypedDict, total=False):
     deadline_rules: dict[str, Any]
     crm_events: list[dict[str, Any]]
     deadline_compliance_result: dict[str, Any]
+    evidence_rules: dict[str, Any]
     evidence_readiness_result: dict[str, Any]
     communication_draft: str
     generate_communication_draft: bool
@@ -1271,6 +1276,13 @@ def run_py05(state: PreIDRWorkflowState) -> dict[str, Any]:
             if isinstance(reconciled_document, Mapping)
             else state["document_result"]
         )
+        resolved_qpa = resolve_runtime_agent_config(
+            "PY-05",
+            explicit_override=state.get("qpa_rules"),
+            checkpoint_snapshot=state.get("rule_configuration_snapshot"),
+            organization_id=str(state["organization_id"]) if state.get("organization_id") else None,
+        )
+        qpa_usable, qpa_gov = evaluate_policy_runtime_governance("PY-05", resolved_qpa)
         result = qpa_validation_agent.validate(
             dispute=state["dispute"],
             document_result=document_result,
@@ -1279,6 +1291,7 @@ def run_py05(state: PreIDRWorkflowState) -> dict[str, Any]:
             validation_result=state["validation_result"],
             payment_validation_result=state.get("payment_validation_result"),
             qpa_input=state.get("qpa_input"),
+            qpa_rules=strip_governance_metadata(resolved_qpa) if (resolved_qpa and qpa_usable) else None,
         )
         result = _validate_agent_output(
             "PY-05",
@@ -1293,6 +1306,8 @@ def run_py05(state: PreIDRWorkflowState) -> dict[str, Any]:
                 "explanation": str,
             },
         )
+        if resolved_qpa is not None or "metadata" in result:
+            result["configuration_governance"] = qpa_gov
     except Exception as exc:
         category, retryable = _failure_category(exc)
         return _failed(
@@ -1307,6 +1322,7 @@ def run_py05(state: PreIDRWorkflowState) -> dict[str, Any]:
     statuses["PY-05"] = "COMPLETED"
     return {
         "qpa_validation_result": result,
+        "rule_configuration_snapshot": _pin_snapshot(state, "PY-05", resolved_qpa),
         "agent_status": statuses,
     }
 
@@ -1321,14 +1337,22 @@ def run_py06(state: PreIDRWorkflowState) -> dict[str, Any]:
             if isinstance(reconciled_document, Mapping)
             else state["document_result"]
         )
-        result = payment_validation_graph.invoke(
-            {
-                "dispute": state["dispute"],
-                "document_result": document_result,
-                "reconciliation_result": state["reconciliation_result"],
-                "validation_result": state["validation_result"],
-            }
+        resolved_pay = resolve_runtime_agent_config(
+            "PY-06",
+            explicit_override=state.get("payment_rules"),
+            checkpoint_snapshot=state.get("rule_configuration_snapshot"),
+            organization_id=str(state["organization_id"]) if state.get("organization_id") else None,
         )
+        pay_usable, pay_gov = evaluate_policy_runtime_governance("PY-06", resolved_pay)
+        invoke_pay: dict[str, Any] = {
+            "dispute": state["dispute"],
+            "document_result": document_result,
+            "reconciliation_result": state["reconciliation_result"],
+            "validation_result": state["validation_result"],
+        }
+        if resolved_pay and pay_usable:
+            invoke_pay["payment_rules"] = strip_governance_metadata(resolved_pay)
+        result = payment_validation_graph.invoke(invoke_pay)
         if result.get("error"):
             raise ClassifiedWorkflowFailure(
                 "PY-06 returned an error result.",
@@ -1346,6 +1370,8 @@ def run_py06(state: PreIDRWorkflowState) -> dict[str, Any]:
                 "issues": (list, tuple),
             },
         )
+        if resolved_pay is not None or "metadata" in payment_result:
+            payment_result["configuration_governance"] = pay_gov
     except Exception as exc:
         category, retryable = _failure_category(exc)
         return _failed(
@@ -1360,6 +1386,7 @@ def run_py06(state: PreIDRWorkflowState) -> dict[str, Any]:
     statuses["PY-06"] = "COMPLETED"
     return {
         "payment_validation_result": payment_result,
+        "rule_configuration_snapshot": _pin_snapshot(state, "PY-06", resolved_pay),
         "agent_status": statuses,
     }
 
@@ -1515,6 +1542,13 @@ def run_py08(state: PreIDRWorkflowState) -> dict[str, Any]:
 def run_py09(state: PreIDRWorkflowState) -> dict[str, Any]:
     llm_errors: list[dict[str, Any]] | None = None
     try:
+        resolved_ev = resolve_runtime_agent_config(
+            "PY-09",
+            explicit_override=state.get("evidence_rules"),
+            checkpoint_snapshot=state.get("rule_configuration_snapshot"),
+            organization_id=str(state["organization_id"]) if state.get("organization_id") else None,
+        )
+        ev_usable, ev_gov = evaluate_policy_runtime_governance("PY-09", resolved_ev)
         payload = {
             "dispute": state["dispute"],
             "document_result": state["document_result"],
@@ -1524,6 +1558,18 @@ def run_py09(state: PreIDRWorkflowState) -> dict[str, Any]:
         }
         if "document_results" in state:
             payload["document_results"] = state["document_results"]
+        if resolved_ev and ev_usable:
+            raw_ev = (
+                resolved_ev.get("evidence_rules")
+                if isinstance(resolved_ev.get("evidence_rules"), Mapping)
+                else strip_governance_metadata(resolved_ev)
+            )
+            payload["evidence_rules"] = dict(raw_ev)
+            payload["evidence_rule_source"] = (
+                "SYNTHETIC_DEMO"
+                if ev_gov.get("rule_origin") == "SYNTHETIC_DEMO"
+                else "CONFIGURED"
+            )
         result = evidence_readiness_agent.assess(payload)
         result = _validate_agent_output(
             "PY-09",
@@ -1536,6 +1582,8 @@ def run_py09(state: PreIDRWorkflowState) -> dict[str, Any]:
                 "missing_evidence": (list, tuple),
             },
         )
+        if resolved_ev is not None or "evidence_rule_source" in result:
+            result["configuration_governance"] = ev_gov
         material = bool(
             result.get("review_required")
             or result.get("readiness_status") != "READY"
@@ -1595,6 +1643,7 @@ def run_py09(state: PreIDRWorkflowState) -> dict[str, Any]:
     statuses["PY-09"] = "COMPLETED"
     output: dict[str, Any] = {
         "evidence_readiness_result": result,
+        "rule_configuration_snapshot": _pin_snapshot(state, "PY-09", resolved_ev),
         "agent_status": statuses,
     }
     if llm_errors is not None:

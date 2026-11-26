@@ -1,0 +1,50 @@
+{
+  "agent_id": "PY-05",
+  "agent_name": "QPA Validation",
+  "configuration_name": "Qualifying Payment Amount (QPA) Methodology & Tolerance Policy Template",
+  "configuration_version": "2026.1-TEMPLATE",
+  "effective_date": "2026-01-01",
+  "expiration_date": null,
+  "source_reference": "45 CFR § 149.140 Qualifying Payment Amount Methodology (pending Compliance & Actuarial sign-off)",
+  "approval_status": "PENDING_APPROVAL",
+  "approving_authority": "PENDING_COMPLIANCE_AND_ACTUARIAL_APPROVAL",
+  "rule_origin": "PRODUCTION",
+  "required_reviewer_role": "COMPLIANCE_AND_ACTUARIAL",
+  "scope": "TENANT_OR_ENVIRONMENT",
+  "environment_scope": "production",
+  "env_var": "PREIDR_QPA_RULES_JSON",
+  "payload_key": "qpa_rules",
+  "required_fields": [
+    "ruleset_id",
+    "ruleset_version",
+    "effective_date",
+    "approval_status",
+    "approving_authority",
+    "source_reference",
+    "tolerance",
+    "approved_methodologies"
+  ],
+  "validation_rules": [
+    "Strict PY05RuleConfig validation with extra='forbid'",
+    "tolerance must be a finite non-negative Decimal amount",
+    "Only APPROVED methodologies within effective_date..expiration_date perform independent QPA verification"
+  ],
+  "pending_approval_items": [
+    "Actuarial/Compliance-approved 2019 median contracted rate indexing and eligible database sources",
+    "Approved service-specific fee schedule percentages and rounding tolerances"
+  ],
+  "template_payload": {
+    "ruleset_id": "PY05-QPA-TEMPLATE",
+    "ruleset_version": "2026.1-TEMPLATE",
+    "configuration_name": "Qualifying Payment Amount (QPA) Methodology & Tolerance Policy Template",
+    "effective_date": "2026-01-01",
+    "expiration_date": null,
+    "approval_status": "PENDING_APPROVAL",
+    "approving_authority": "PENDING_COMPLIANCE_AND_ACTUARIAL_APPROVAL",
+    "rule_origin": "PRODUCTION",
+    "required_reviewer_role": "COMPLIANCE_AND_ACTUARIAL",
+    "source_reference": "45 CFR § 149.140 (locator only — pending Actuarial/Compliance approval)",
+    "tolerance": "0.01",
+    "approved_methodologies": {}
+  }
+}

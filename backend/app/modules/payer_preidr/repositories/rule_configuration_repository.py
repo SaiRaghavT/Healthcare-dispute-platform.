@@ -43,6 +43,8 @@ def _row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
         "approved_at": row[17].isoformat() if isinstance(row[17], datetime) else None,
         "created_at": row[18].isoformat() if isinstance(row[18], datetime) else None,
         "updated_at": row[19].isoformat() if isinstance(row[19], datetime) else None,
+        "rule_origin": (row[20] if len(row) > 20 and row[20] else "PRODUCTION"),
+        "required_reviewer_role": (row[21] if len(row) > 21 and row[21] else "COMPLIANCE"),
     }
 
 
@@ -67,7 +69,8 @@ def list_tenant_rule_configurations(
                rule_version, effective_date, expiration_date, approval_status,
                approving_authority, source_reference, environment_scope,
                config_payload, is_active, created_by, updated_by,
-               approved_by, approved_at, created_at, updated_at
+               approved_by, approved_at, created_at, updated_at,
+               rule_origin, required_reviewer_role
         FROM tenant_rule_configurations
         WHERE {' AND '.join(clauses)}
         ORDER BY agent_id ASC, is_active DESC, updated_at DESC
@@ -97,7 +100,8 @@ def get_active_tenant_rule_configuration(
                        rule_version, effective_date, expiration_date, approval_status,
                        approving_authority, source_reference, environment_scope,
                        config_payload, is_active, created_by, updated_by,
-                       approved_by, approved_at, created_at, updated_at
+                       approved_by, approved_at, created_at, updated_at,
+                       rule_origin, required_reviewer_role
                 FROM tenant_rule_configurations
                 WHERE organization_id = %s
                   AND agent_id = %s
@@ -128,7 +132,8 @@ def get_active_tenant_rule_map(
                        rule_version, effective_date, expiration_date, approval_status,
                        approving_authority, source_reference, environment_scope,
                        config_payload, is_active, created_by, updated_by,
-                       approved_by, approved_at, created_at, updated_at
+                       approved_by, approved_at, created_at, updated_at,
+                       rule_origin, required_reviewer_role
                 FROM tenant_rule_configurations
                 WHERE organization_id = %s
                   AND environment_scope = %s
@@ -159,11 +164,28 @@ def upsert_tenant_rule_configuration(
     activate: bool,
     actor_subject: str,
     actor_role: str,
+    rule_origin: str = "PRODUCTION",
+    required_reviewer_role: str = "COMPLIANCE",
 ) -> dict[str, Any]:
     tenant_id = UUID(organization_id)
+    normalized_origin = str(rule_origin or "PRODUCTION").strip().upper()
+    if normalized_origin not in ("PRODUCTION", "SYNTHETIC_DEMO"):
+        raise RuleConfigurationStateError(
+            f"Unsupported rule_origin '{rule_origin}'. Expected PRODUCTION or SYNTHETIC_DEMO."
+        )
+    normalized_reviewer_role = str(required_reviewer_role or "COMPLIANCE").strip() or "COMPLIANCE"
     if approval_status == "APPROVED" and (not approving_authority or not approving_authority.strip()):
         raise RuleConfigurationStateError(
             "approving_authority is required when saving an APPROVED rule configuration."
+        )
+    if (
+        approval_status == "APPROVED"
+        and normalized_origin != "SYNTHETIC_DEMO"
+        and approving_authority
+        and approving_authority.strip().upper().startswith("PENDING")
+    ):
+        raise RuleConfigurationStateError(
+            "APPROVED production rules require a named approving_authority, not a PENDING placeholder."
         )
     if activate and approval_status != "APPROVED":
         raise RuleConfigurationStateError(
@@ -206,9 +228,9 @@ def upsert_tenant_rule_configuration(
                         rule_version, effective_date, expiration_date, approval_status,
                         approving_authority, source_reference, environment_scope,
                         config_payload, is_active, created_by, updated_by,
-                        approved_by, approved_at
+                        approved_by, approved_at, rule_origin, required_reviewer_role
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (organization_id, agent_id, environment_scope, rule_version)
                     DO UPDATE SET
                         configuration_name = EXCLUDED.configuration_name,
@@ -223,12 +245,15 @@ def upsert_tenant_rule_configuration(
                         updated_by = EXCLUDED.updated_by,
                         approved_by = COALESCE(EXCLUDED.approved_by, tenant_rule_configurations.approved_by),
                         approved_at = COALESCE(EXCLUDED.approved_at, tenant_rule_configurations.approved_at),
+                        rule_origin = EXCLUDED.rule_origin,
+                        required_reviewer_role = EXCLUDED.required_reviewer_role,
                         updated_at = CURRENT_TIMESTAMP
                     RETURNING id, organization_id, agent_id, configuration_name, ruleset_id,
                               rule_version, effective_date, expiration_date, approval_status,
                               approving_authority, source_reference, environment_scope,
                               config_payload, is_active, created_by, updated_by,
-                              approved_by, approved_at, created_at, updated_at
+                              approved_by, approved_at, created_at, updated_at,
+                              rule_origin, required_reviewer_role
                     """,
                     (
                         config_id,
@@ -249,6 +274,8 @@ def upsert_tenant_rule_configuration(
                         actor_subject,
                         approved_by,
                         approved_at,
+                        normalized_origin,
+                        normalized_reviewer_role,
                     ),
                 )
                 saved = _row_to_dict(cursor.fetchone())
@@ -257,9 +284,9 @@ def upsert_tenant_rule_configuration(
                     INSERT INTO rule_configuration_audit_events (
                         id, configuration_id, organization_id, agent_id, action,
                         rule_version, approval_status, approving_authority,
-                        actor_subject, actor_role, details
+                        actor_subject, actor_role, details, rule_origin, required_reviewer_role
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
                     """,
                     (
                         uuid4(),
@@ -272,7 +299,13 @@ def upsert_tenant_rule_configuration(
                         approving_authority,
                         actor_subject,
                         actor_role,
-                        json.dumps({"ruleset_id": ruleset_id, "environment_scope": environment_scope}),
+                        json.dumps({
+                            "ruleset_id": ruleset_id,
+                            "environment_scope": environment_scope,
+                            "rule_origin": normalized_origin,
+                        }),
+                        normalized_origin,
+                        normalized_reviewer_role,
                     ),
                 )
                 return saved
@@ -298,27 +331,35 @@ def approve_tenant_rule_configuration(
     try:
         with connection:
             with connection.cursor() as cursor:
-                if activate:
-                    cursor.execute(
-                        """
-                        SELECT effective_date, expiration_date
-                        FROM tenant_rule_configurations
-                        WHERE organization_id = %s
-                          AND agent_id = %s
-                          AND environment_scope = %s
-                          AND rule_version = %s
-                        LIMIT 1
-                        """,
-                        (tenant_id, agent_id, environment_scope, rule_version),
+                cursor.execute(
+                    """
+                    SELECT effective_date, expiration_date, rule_origin, required_reviewer_role
+                    FROM tenant_rule_configurations
+                    WHERE organization_id = %s
+                      AND agent_id = %s
+                      AND environment_scope = %s
+                      AND rule_version = %s
+                    LIMIT 1
+                    """,
+                    (tenant_id, agent_id, environment_scope, rule_version),
+                )
+                target_meta = cursor.fetchone()
+                if target_meta is None:
+                    raise RuleConfigurationNotFoundError(
+                        f"Rule configuration {agent_id} version '{rule_version}' not found for tenant."
                     )
-                    target_dates = cursor.fetchone()
-                    if target_dates is None:
-                        raise RuleConfigurationNotFoundError(
-                            f"Rule configuration {agent_id} version '{rule_version}' not found for tenant."
-                        )
+                target_eff, target_exp, target_origin, target_req_role = target_meta
+                if (
+                    str(target_origin or "PRODUCTION").upper() != "SYNTHETIC_DEMO"
+                    and approving_authority.strip().upper().startswith("PENDING")
+                ):
+                    raise RuleConfigurationStateError(
+                        "Approval requires an explicit named approving_authority, not a PENDING placeholder."
+                    )
+                if activate:
                     win_ok, _, win_reason = evaluate_effective_window(
-                        effective_from=target_dates[0],
-                        effective_to=target_dates[1],
+                        effective_from=target_eff,
+                        effective_to=target_exp,
                     )
                     if not win_ok:
                         raise RuleConfigurationStateError(
@@ -353,7 +394,8 @@ def approve_tenant_rule_configuration(
                               rule_version, effective_date, expiration_date, approval_status,
                               approving_authority, source_reference, environment_scope,
                               config_payload, is_active, created_by, updated_by,
-                              approved_by, approved_at, created_at, updated_at
+                              approved_by, approved_at, created_at, updated_at,
+                              rule_origin, required_reviewer_role
                     """,
                     (
                         approving_authority.strip(),
@@ -377,9 +419,9 @@ def approve_tenant_rule_configuration(
                     INSERT INTO rule_configuration_audit_events (
                         id, configuration_id, organization_id, agent_id, action,
                         rule_version, approval_status, approving_authority,
-                        actor_subject, actor_role, details
+                        actor_subject, actor_role, details, rule_origin, required_reviewer_role
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
                     """,
                     (
                         uuid4(),
@@ -392,7 +434,12 @@ def approve_tenant_rule_configuration(
                         approving_authority.strip(),
                         actor_subject,
                         actor_role,
-                        json.dumps({"environment_scope": environment_scope}),
+                        json.dumps({
+                            "environment_scope": environment_scope,
+                            "rule_origin": updated["rule_origin"],
+                        }),
+                        updated["rule_origin"],
+                        target_req_role,
                     ),
                 )
                 return updated
@@ -420,7 +467,8 @@ def list_rule_configuration_audit_events(
                 f"""
                 SELECT id, configuration_id, organization_id, agent_id, action,
                        rule_version, approval_status, approving_authority,
-                       actor_subject, actor_role, details, created_at
+                       actor_subject, actor_role, details, created_at,
+                       rule_origin, required_reviewer_role
                 FROM rule_configuration_audit_events
                 WHERE {' AND '.join(clauses)}
                 ORDER BY created_at DESC
@@ -442,6 +490,8 @@ def list_rule_configuration_audit_events(
                     "actor_role": row[9],
                     "details": dict(row[10] or {}),
                     "created_at": row[11].isoformat() if isinstance(row[11], datetime) else None,
+                    "rule_origin": row[12] if len(row) > 12 and row[12] else "PRODUCTION",
+                    "required_reviewer_role": row[13] if len(row) > 13 else None,
                 }
                 for row in cursor.fetchall()
             ]
