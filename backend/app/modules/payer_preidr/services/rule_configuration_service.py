@@ -861,6 +861,314 @@ def resolve_runtime_agent_config(
     return None
 
 
+def _to_inventory_status(config_status: str) -> Literal["CONFIGURED", "PENDING_APPROVAL", "MISSING", "EXPIRED", "INVALID"]:
+    if config_status == "CONFIGURED":
+        return "CONFIGURED"
+    if config_status == "EXPIRED":
+        return "EXPIRED"
+    if config_status in ("INVALID", "CONFLICT"):
+        return "INVALID"
+    if config_status in ("PENDING_APPROVAL", "NOT_YET_EFFECTIVE"):
+        return "PENDING_APPROVAL"
+    return "MISSING"
+
+
+def _build_remaining_agent_dependencies(
+    *,
+    ref_date: date,
+    payer_profile: Any,
+    agent_inventory_by_id: Mapping[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    from backend.app.core.llm import (
+        LLMConfigurationError,
+        get_embedding_config,
+        get_llm_config,
+        validate_embedding_config,
+        validate_llm_config,
+    )
+    from backend.app.modules.payer_preidr.services.communication_quality_service import (
+        load_communication_quality_config,
+    )
+    from backend.app.modules.payer_preidr.services.qpa_validation_service import (
+        load_qpa_rules,
+    )
+    from backend.app.modules.payer_preidr.services.similar_dispute_service import (
+        load_similarity_config,
+    )
+
+    deps: list[dict[str, Any]] = []
+
+    # PY-01
+    deps.append({
+        "agent_id": "PY-01",
+        "agent_name": "Dispute Intake",
+        "rule_name": "Dispute Intake Validation & Duplicate Detection",
+        "purpose": "Required field validation, financial parsing, and tenant duplicate detection.",
+        "inventory_status": "CONFIGURED",
+        "approval_status": "APPROVED",
+        "rule_version": "core-v1",
+        "effective_date": "2026-01-01",
+        "expiration_date": None,
+        "source_reference": "backend/app/modules/payer_preidr/services/intake_service.py",
+        "missing_information": [],
+    })
+
+    # PY-02
+    llm_cfg = get_llm_config()
+    try:
+        validate_llm_config(llm_cfg)
+        py02_status: Literal["CONFIGURED", "PENDING_APPROVAL", "MISSING", "EXPIRED", "INVALID"] = (
+            "CONFIGURED" if llm_cfg.enabled else "MISSING"
+        )
+        py02_missing = [] if llm_cfg.enabled else ["Set LLM_ENABLED=true and GROQ_API_KEY for live document AI."]
+    except LLMConfigurationError as exc:
+        py02_status = "INVALID"
+        py02_missing = [str(exc)]
+    deps.append({
+        "agent_id": "PY-02",
+        "agent_name": "Document Intelligence",
+        "rule_name": "OCR & AI Document Classification/Extraction Provider",
+        "purpose": "OCR/text extraction, classification, and source-grounded field extraction.",
+        "inventory_status": py02_status,
+        "approval_status": "APPROVED" if py02_status == "CONFIGURED" else "PENDING_APPROVAL",
+        "rule_version": f"{llm_cfg.provider}:{llm_cfg.model or 'unset'}",
+        "effective_date": ref_date.isoformat(),
+        "expiration_date": None,
+        "source_reference": "LLM_PROVIDER / GROQ_MODEL / local OCR adapter",
+        "missing_information": py02_missing,
+    })
+
+    # PY-03
+    deps.append({
+        "agent_id": "PY-03",
+        "agent_name": "Claim Reconciliation",
+        "rule_name": "Intake-to-Document Field Reconciliation",
+        "purpose": "Compare dispute intake fields against extracted document values and flag conflicts.",
+        "inventory_status": "CONFIGURED",
+        "approval_status": "APPROVED",
+        "rule_version": "core-v1",
+        "effective_date": "2026-01-01",
+        "expiration_date": None,
+        "source_reference": "backend/app/modules/payer_preidr/services/claim_reconciliation_service.py",
+        "missing_information": [],
+    })
+
+    # PY-04
+    deps.append({
+        "agent_id": "PY-04",
+        "agent_name": "Data Validation",
+        "rule_name": "X12 WPC CARC/RARC Code Reference & Claim Type Validation",
+        "purpose": "Validate ICD-10/CPT formats, dates, monetary fields, and X12 CARC/RARC codes.",
+        "inventory_status": "CONFIGURED",
+        "approval_status": "APPROVED",
+        "rule_version": payer_profile.code_references.reference_version,
+        "effective_date": payer_profile.code_references.effective_date,
+        "expiration_date": None,
+        "source_reference": payer_profile.code_references.authoritative_source,
+        "missing_information": [],
+    })
+
+    # PY-05
+    try:
+        qpa_rules = load_qpa_rules()
+        qpa_configured = qpa_rules.get("source") == "CONFIGURED"
+        py05_status: Literal["CONFIGURED", "PENDING_APPROVAL", "MISSING", "EXPIRED", "INVALID"] = (
+            "CONFIGURED" if qpa_configured else "MISSING"
+        )
+        py05_missing = (
+            []
+            if qpa_configured
+            else ["Approved QPA methodologies (PREIDR_QPA_RULES_JSON) not supplied; only tolerance ($0.01) & input checks run."]
+        )
+    except ValueError as exc:
+        py05_status = "INVALID"
+        py05_missing = [str(exc)]
+    deps.append({
+        "agent_id": "PY-05",
+        "agent_name": "QPA Validation",
+        "rule_name": "Qualified Payment Amount (QPA) Methodology & Tolerance Rules",
+        "purpose": "Verify QPA inputs, tolerances, and approved calculation methodologies.",
+        "inventory_status": py05_status,
+        "approval_status": "APPROVED" if py05_status == "CONFIGURED" else "UNCONFIGURED",
+        "rule_version": "qpa-configured" if py05_status == "CONFIGURED" else "NONE",
+        "effective_date": None,
+        "expiration_date": None,
+        "source_reference": "PREIDR_QPA_RULES_JSON (45 CFR § 149.140 payer methodology policy)",
+        "missing_information": py05_missing,
+    })
+
+    # PY-06 & PY-09 (shared PayerPolicyConfig)
+    payer_prov = payer_profile.rule_provenance
+    win_ok, win_status, win_msg = evaluate_effective_window(
+        effective_from=payer_profile.effective_date if payer_prov == "CONFIGURED" else None,
+        effective_to=payer_profile.expiration_date if payer_prov == "CONFIGURED" else None,
+        as_of=ref_date,
+    )
+    if payer_prov == "CONFIGURED":
+        policy_inv_status: Literal["CONFIGURED", "PENDING_APPROVAL", "MISSING", "EXPIRED", "INVALID"] = (
+            "CONFIGURED" if win_ok else _to_inventory_status(win_status or "EXPIRED")
+        )
+        policy_app = "APPROVED"
+        policy_missing = [win_msg] if win_msg else []
+    else:
+        policy_inv_status = "PENDING_APPROVAL" if payer_prov == "SYNTHETIC_DEMO" else "MISSING"
+        policy_app = "PENDING_APPROVAL"
+        policy_missing = [
+            "Approved production PREIDR_PAYER_CONFIG_JSON policy profile not set (using SYNTHETIC_DEMO profile)."
+        ]
+
+    deps.append({
+        "agent_id": "PY-06",
+        "agent_name": "Payment Validation",
+        "rule_name": "Payer Payment Reconciliation & Reason Code Policy",
+        "purpose": "Validate billed/allowed/paid tolerances and CARC/RARC adjustments.",
+        "inventory_status": policy_inv_status,
+        "approval_status": policy_app,
+        "rule_version": payer_profile.policy_version,
+        "effective_date": payer_profile.effective_date,
+        "expiration_date": payer_profile.expiration_date,
+        "source_reference": "PREIDR_PAYER_CONFIG_JSON / PREIDR_PAYMENT_RULES_JSON",
+        "missing_information": policy_missing,
+    })
+
+    # Insert PY-07, PY-08 from agent_inventory_by_id
+    for aid, purpose in (
+        ("PY-07", "Classify dispute types and determine Federal IDR / alternative pathway eligibility."),
+        ("PY-08", "Calculate statutory open-negotiation / IDR deadlines and compliance status."),
+    ):
+        item = agent_inventory_by_id[aid]
+        deps.append({
+            "agent_id": aid,
+            "agent_name": item["agent_name"],
+            "rule_name": item["configuration_name"],
+            "purpose": purpose,
+            "inventory_status": item["normalized_inventory_status"],
+            "approval_status": item["approval_status"],
+            "rule_version": item["rule_version"],
+            "effective_date": item["effective_date"],
+            "expiration_date": item["expiration_date"],
+            "source_reference": item["source_reference"],
+            "missing_information": item["validation_errors"] or item["pending_approval_items"],
+        })
+
+    # PY-09
+    deps.append({
+        "agent_id": "PY-09",
+        "agent_name": "Evidence Readiness",
+        "rule_name": "Claim-Type Evidence Checklist & Mandatory Field Policy",
+        "purpose": "Check supporting documents and mandatory claim fields before negotiation.",
+        "inventory_status": policy_inv_status,
+        "approval_status": policy_app,
+        "rule_version": payer_profile.policy_version,
+        "effective_date": payer_profile.effective_date,
+        "expiration_date": payer_profile.expiration_date,
+        "source_reference": "PREIDR_PAYER_CONFIG_JSON / PREIDR_EVIDENCE_RULES_JSON",
+        "missing_information": policy_missing,
+    })
+
+    # PY-10
+    try:
+        comm_cfg = load_communication_quality_config()
+        py10_missing: list[str] = []
+        if not comm_cfg["required_information"]:
+            py10_missing.append("Optional PY10_REQUIRED_INFORMATION_JSON checklist not set (AI + heuristic checks active).")
+        if not comm_cfg["tone_review_terms"]:
+            py10_missing.append("Optional PY10_TONE_REVIEW_TERMS_JSON watchlist not set (default professionalism checks active).")
+        py10_status: Literal["CONFIGURED", "PENDING_APPROVAL", "MISSING", "EXPIRED", "INVALID"] = (
+            "CONFIGURED" if py02_status == "CONFIGURED" else py02_status
+        )
+    except ValueError as exc:
+        py10_status = "INVALID"
+        py10_missing = [str(exc)]
+    deps.append({
+        "agent_id": "PY-10",
+        "agent_name": "Communication Quality",
+        "rule_name": "Communication Tone, Completeness & AI Quality Evaluation",
+        "purpose": "Evaluate communication drafts for accuracy, clarity, tone, and completeness.",
+        "inventory_status": py10_status,
+        "approval_status": "APPROVED" if py10_status == "CONFIGURED" else "PENDING_APPROVAL",
+        "rule_version": f"{llm_cfg.provider}:{llm_cfg.model or 'unset'}",
+        "effective_date": ref_date.isoformat(),
+        "expiration_date": None,
+        "source_reference": "PY10_MAX_SENTENCE_WORDS / PY10_REQUIRED_INFORMATION_JSON / LLM_PROVIDER",
+        "missing_information": py10_missing,
+    })
+
+    # PY-11, PY-12, PY-13
+    for aid, purpose in (
+        ("PY-11", "Group related dispute lines under approved Federal IDR / payer batching rules."),
+        ("PY-12", "Calculate dispute exposure, IDR fee assumptions, and cost benchmarks."),
+        ("PY-13", "Score and prioritize disputes for analyst triage and SLA escalation."),
+    ):
+        item = agent_inventory_by_id[aid]
+        deps.append({
+            "agent_id": aid,
+            "agent_name": item["agent_name"],
+            "rule_name": item["configuration_name"],
+            "purpose": purpose,
+            "inventory_status": item["normalized_inventory_status"],
+            "approval_status": item["approval_status"],
+            "rule_version": item["rule_version"],
+            "effective_date": item["effective_date"],
+            "expiration_date": item["expiration_date"],
+            "source_reference": item["source_reference"],
+            "missing_information": item["validation_errors"] or item["pending_approval_items"],
+        })
+
+    # PY-14
+    emb_cfg = get_embedding_config()
+    try:
+        sim_cfg = load_similarity_config()
+        validate_embedding_config(emb_cfg)
+        py14_status: Literal["CONFIGURED", "PENDING_APPROVAL", "MISSING", "EXPIRED", "INVALID"] = (
+            "CONFIGURED" if (emb_cfg.enabled and py02_status == "CONFIGURED") else ("MISSING" if not emb_cfg.enabled else py02_status)
+        )
+        py14_missing = list(py02_missing)
+        py14_version = (
+            f"{emb_cfg.provider}:{emb_cfg.model} "
+            f"(min_score={sim_cfg['minimum_score']}, weights={len(sim_cfg['feature_weights'])})"
+        )
+    except (LLMConfigurationError, ValueError) as exc:
+        py14_status = "INVALID"
+        py14_missing = [str(exc)]
+        py14_version = f"{emb_cfg.provider}:{emb_cfg.model or 'unset'}"
+    deps.append({
+        "agent_id": "PY-14",
+        "agent_name": "Similar Dispute & Pattern",
+        "rule_name": "Similarity Weights, Local Embeddings & AI Pattern Synthesis",
+        "purpose": "Find tenant-scoped historical disputes via PostgreSQL vectors and Groq explanation.",
+        "inventory_status": py14_status,
+        "approval_status": "APPROVED" if py14_status == "CONFIGURED" else "PENDING_APPROVAL",
+        "rule_version": py14_version,
+        "effective_date": ref_date.isoformat(),
+        "expiration_date": None,
+        "source_reference": "PY14_SIMILARITY_CONFIG_JSON / LOCAL_EMBEDDING_MODEL / LLM_PROVIDER",
+        "missing_information": py14_missing,
+    })
+
+    # PY-15, PY-16
+    for aid, purpose in (
+        ("PY-15", "Recommend negotiation posture, offer range, and concession authority limits."),
+        ("PY-16", "Verify readiness gates and human approvals prior to IDR escalation."),
+    ):
+        item = agent_inventory_by_id[aid]
+        deps.append({
+            "agent_id": aid,
+            "agent_name": item["agent_name"],
+            "rule_name": item["configuration_name"],
+            "purpose": purpose,
+            "inventory_status": item["normalized_inventory_status"],
+            "approval_status": item["approval_status"],
+            "rule_version": item["rule_version"],
+            "effective_date": item["effective_date"],
+            "expiration_date": item["expiration_date"],
+            "source_reference": item["source_reference"],
+            "missing_information": item["validation_errors"] or item["pending_approval_items"],
+        })
+
+    return deps
+
+
 def get_configuration_inventory(
     *,
     organization_id: str | None = None,
@@ -987,6 +1295,7 @@ def get_configuration_inventory(
                 "agent_name": template.agent_name,
                 "configuration_name": (active_db or {}).get("configuration_name") or template.configuration_name,
                 "configuration_status": config_status,
+                "normalized_inventory_status": _to_inventory_status(config_status),
                 "approval_status": approval_status,
                 "approving_authority": authority or template.approving_authority,
                 "rule_id": rule_id,
@@ -1015,12 +1324,20 @@ def get_configuration_inventory(
             }
         )
 
+    inventory_by_id = {item["agent_id"]: item for item in agent_inventory}
+    all_agent_dependencies = _build_remaining_agent_dependencies(
+        ref_date=ref_date,
+        payer_profile=payer_profile,
+        agent_inventory_by_id=inventory_by_id,
+    )
+
     return {
         "evaluated_at": ref_date.isoformat(),
         "environment": env_name,
         "organization_id": organization_id,
         "configured_policies": configured_policies,
         "configurable_agents": agent_inventory,
+        "all_agent_dependencies": all_agent_dependencies,
         "summary": {
             "total_agents": len(agent_inventory),
             "configured": sum(1 for item in agent_inventory if item["configuration_status"] == "CONFIGURED"),
@@ -1028,6 +1345,14 @@ def get_configuration_inventory(
             "unconfigured": sum(1 for item in agent_inventory if item["configuration_status"] == "UNCONFIGURED"),
             "expired": sum(1 for item in agent_inventory if item["configuration_status"] == "EXPIRED"),
             "invalid": sum(1 for item in agent_inventory if item["configuration_status"] == "INVALID"),
+            "all_16_agents": {
+                "total": len(all_agent_dependencies),
+                "CONFIGURED": sum(1 for item in all_agent_dependencies if item["inventory_status"] == "CONFIGURED"),
+                "PENDING_APPROVAL": sum(1 for item in all_agent_dependencies if item["inventory_status"] == "PENDING_APPROVAL"),
+                "MISSING": sum(1 for item in all_agent_dependencies if item["inventory_status"] == "MISSING"),
+                "EXPIRED": sum(1 for item in all_agent_dependencies if item["inventory_status"] == "EXPIRED"),
+                "INVALID": sum(1 for item in all_agent_dependencies if item["inventory_status"] == "INVALID"),
+            },
         },
     }
 

@@ -493,6 +493,37 @@ export default function ClaimLifecycleCRM() {
                     </tr>
                   ))}
                 />
+                <h3>All 16 Pre-IDR Agent Configuration Dependencies</h3>
+                <DataTable
+                  headers={['Agent', 'Rule / Dependency', 'Status', 'Approval', 'Version', 'Effective / Expiry', 'Missing Information']}
+                  rows={(ruleConfigOverview.inventory.all_agent_dependencies || []).map((item) => (
+                    <tr key={item.agent_id}>
+                      <td><strong>{item.agent_id}</strong> · {item.agent_name}</td>
+                      <td>{item.rule_name}</td>
+                      <td><Status value={item.inventory_status} /></td>
+                      <td><Status value={item.approval_status} /></td>
+                      <td><code>{item.rule_version || 'NONE'}</code></td>
+                      <td>{item.effective_date || '—'}{item.expiration_date ? ` → ${item.expiration_date}` : ''}</td>
+                      <td>{(item.missing_information || []).join('; ') || 'None'}</td>
+                    </tr>
+                  ))}
+                />
+                <h3>Configuration Change Audit History</h3>
+                <DataTable
+                  headers={['Timestamp', 'Agent', 'Action', 'Version', 'Approval', 'Authority', 'Actor']}
+                  rows={(ruleConfigOverview.auditEvents || []).map((ev) => (
+                    <tr key={ev.id}>
+                      <td>{ev.created_at || '—'}</td>
+                      <td><strong>{ev.agent_id}</strong></td>
+                      <td><code>{ev.action}</code></td>
+                      <td><code>{ev.rule_version}</code></td>
+                      <td><Status value={ev.approval_status} /></td>
+                      <td>{ev.approving_authority || '—'}</td>
+                      <td>{ev.actor_subject} ({ev.actor_role})</td>
+                    </tr>
+                  ))}
+                  empty="No tenant configuration changes recorded yet."
+                />
                 <details style={{ marginTop: '0.75rem' }}>
                   <summary>View Validated JSON Configuration Templates (PY-07 → PY-16)</summary>
                   <pre className="lc-json">{JSON.stringify(ruleConfigOverview.templates || [], null, 2)}</pre>

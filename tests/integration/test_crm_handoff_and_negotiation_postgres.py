@@ -1055,6 +1055,23 @@ def test_tenant_rule_configuration_lifecycle_rbac_and_isolation_postgres():
             py07_gov = next(g for g in gov_list if g["agent_id"] == "PY-07")
             assert py07_gov["configuration_status"] == "CONFIGURED"
             assert py07_gov["approval_status"] == "APPROVED"
+
+            # Staging an expired rule is allowed (activate=False), but activating it via /approve MUST fail (400)
+            exp_tpl = dict(get_rule_template("PY-07")["template_payload"])
+            exp_tpl["ruleset_id"] = "PY07-PG-EXPIRED"
+            exp_tpl["ruleset_version"] = "2024.PG.EXP"
+            exp_tpl["effective_date"] = "2024-01-01"
+            exp_tpl["expiration_date"] = "2024-12-31"
+            exp_stage = client.put(
+                "/api/payer-crm/rule-configurations/PY-07",
+                json={"approval_status": "PENDING_APPROVAL", "activate": False, "config_payload": exp_tpl},
+            )
+            assert exp_stage.status_code == 200
+            exp_act = client.post(
+                "/api/payer-crm/rule-configurations/PY-07/approve",
+                json={"rule_version": "2024.PG.EXP", "approving_authority": "Compliance VP", "activate": True},
+            )
+            assert exp_act.status_code == 400
     finally:
         if original is None:
             app.dependency_overrides.pop(get_current_actor, None)

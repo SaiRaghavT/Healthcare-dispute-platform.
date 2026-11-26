@@ -147,6 +147,11 @@ def save_tenant_rule_configuration(
 
     try:
         validated = validate_agent_configuration_payload(norm, merged_payload)
+        if payload.activate and not validated["effective_window_active"]:
+            raise ValueError(
+                validated.get("window_reason")
+                or "Cannot activate a rule configuration outside its active effective window."
+            )
         eff_date = parse_iso_date_strict(validated["effective_date"])
         if eff_date is None:
             raise ValueError("Validated effective_date is invalid.")

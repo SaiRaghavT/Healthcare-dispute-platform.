@@ -8,6 +8,9 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from backend.app.core.database import get_db_connection
+from backend.app.modules.payer_preidr.services.rule_configuration_service import (
+    evaluate_effective_window,
+)
 
 
 class RuleConfigurationNotFoundError(LookupError):
@@ -166,6 +169,15 @@ def upsert_tenant_rule_configuration(
         raise RuleConfigurationStateError(
             "Only APPROVED configurations may be activated for execution."
         )
+    if activate:
+        win_ok, _, win_reason = evaluate_effective_window(
+            effective_from=effective_date,
+            effective_to=expiration_date,
+        )
+        if not win_ok:
+            raise RuleConfigurationStateError(
+                win_reason or "Cannot activate a rule configuration outside its active effective window."
+            )
 
     approved_by = actor_subject if approval_status == "APPROVED" else None
     approved_at = datetime.now(timezone.utc) if approval_status == "APPROVED" else None
@@ -287,6 +299,31 @@ def approve_tenant_rule_configuration(
         with connection:
             with connection.cursor() as cursor:
                 if activate:
+                    cursor.execute(
+                        """
+                        SELECT effective_date, expiration_date
+                        FROM tenant_rule_configurations
+                        WHERE organization_id = %s
+                          AND agent_id = %s
+                          AND environment_scope = %s
+                          AND rule_version = %s
+                        LIMIT 1
+                        """,
+                        (tenant_id, agent_id, environment_scope, rule_version),
+                    )
+                    target_dates = cursor.fetchone()
+                    if target_dates is None:
+                        raise RuleConfigurationNotFoundError(
+                            f"Rule configuration {agent_id} version '{rule_version}' not found for tenant."
+                        )
+                    win_ok, _, win_reason = evaluate_effective_window(
+                        effective_from=target_dates[0],
+                        effective_to=target_dates[1],
+                    )
+                    if not win_ok:
+                        raise RuleConfigurationStateError(
+                            win_reason or "Cannot activate a rule configuration outside its active effective window."
+                        )
                     cursor.execute(
                         """
                         UPDATE tenant_rule_configurations

@@ -467,3 +467,58 @@ def test_rbac_blocks_non_admin_rule_modification_in_api():
             app.dependency_overrides.pop(get_current_actor, None)
         else:
             app.dependency_overrides[get_current_actor] = original
+
+
+def test_full_16_agent_inventory_statuses_and_expired_activation_blocked(monkeypatch):
+    monkeypatch.setenv(
+        "PREIDR_QPA_RULES_JSON",
+        json.dumps({"tolerance": "0.01", "approved_methodologies": {"CONTRACTED_MEDIAN_2019_INDEXED": {"rate": "450.00"}}}),
+    )
+    inv = get_configuration_inventory()
+    deps = {item["agent_id"]: item for item in inv["all_agent_dependencies"]}
+    assert set(deps) == {f"PY-{i:02d}" for i in range(1, 17)}
+    assert deps["PY-01"]["inventory_status"] == "CONFIGURED"
+    assert deps["PY-04"]["inventory_status"] == "CONFIGURED"
+    assert deps["PY-05"]["inventory_status"] == "CONFIGURED"
+    assert deps["PY-06"]["inventory_status"] == "PENDING_APPROVAL"
+    assert deps["PY-07"]["inventory_status"] == "MISSING"
+
+    monkeypatch.setenv("PREIDR_QPA_RULES_JSON", "{invalid")
+    inv_bad = get_configuration_inventory()
+    deps_bad = {item["agent_id"]: item for item in inv_bad["all_agent_dependencies"]}
+    assert deps_bad["PY-05"]["inventory_status"] == "INVALID"
+
+    # Admin cannot activate an EXPIRED rule via API
+    org_a = UUID("00000000-0000-0000-0000-0000000000c2")
+    admin = AuthenticatedActor(
+        issuer="https://rbac.invalid",
+        subject="admin-exp-1",
+        organization_id=org_a,
+        role=Role.PAYER_ADMINISTRATOR,
+    )
+    expired_tpl = copy.deepcopy(get_rule_templates()[0]["template_payload"])
+    expired_tpl["effective_date"] = "2024-01-01"
+    expired_tpl["expiration_date"] = "2024-12-31"
+    expired_tpl["approval_status"] = "APPROVED"
+    expired_tpl["approving_authority"] = "Compliance Officer"
+
+    original = app.dependency_overrides.get(get_current_actor)
+    app.dependency_overrides[get_current_actor] = lambda: admin
+    try:
+        with TestClient(app) as client:
+            resp = client.put(
+                "/api/payer-crm/rule-configurations/PY-07",
+                json={
+                    "approval_status": "APPROVED",
+                    "approving_authority": "Compliance Officer",
+                    "activate": True,
+                    "config_payload": expired_tpl,
+                },
+            )
+            assert resp.status_code == 400
+            assert "expired" in resp.json()["detail"].lower()
+    finally:
+        if original is None:
+            app.dependency_overrides.pop(get_current_actor, None)
+        else:
+            app.dependency_overrides[get_current_actor] = original
