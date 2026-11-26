@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas import (
     DocumentProcessingStatus,
     EvidenceCategory,
     EvidenceDocumentInput,
@@ -111,14 +111,16 @@ class EvidenceRetrievalService:
                 else None
             )
             status_map = {
+                "NOT_PROCESSED": DocumentProcessingStatus.NOT_PROCESSED,
                 "COMPLETED": DocumentProcessingStatus.PROCESSED,
                 "PARTIAL": DocumentProcessingStatus.PARTIAL,
                 "FAILED": DocumentProcessingStatus.FAILED,
                 "PROCESSING": DocumentProcessingStatus.PROCESSING,
+                "UNKNOWN": DocumentProcessingStatus.UNKNOWN,
             }
             processing_status = status_map.get(
-                str(status_value or "").upper(),
-                DocumentProcessingStatus.NOT_PROCESSED,
+                str(status_value or "").strip().upper(),
+                DocumentProcessingStatus.UNKNOWN,
             )
 
             classification = (

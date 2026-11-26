@@ -19,7 +19,7 @@ import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
-from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas import (
     EvidenceCategory,
     EvidenceRequirementFinding,
     EvidenceReadinessRequest,
@@ -42,7 +42,8 @@ def test_alembic_single_head_reconciliation():
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
     assert len(heads) == 1, f"Expected exactly 1 Alembic head, but found {heads}"
-    assert heads[0] == "20261119_0019", f"Expected head 20261119_0019, got {heads[0]}"
+    ancestors = {revision.revision for revision in script.iterate_revisions(heads[0], "base")}
+    assert "20261119_0019" in ancestors
 
     merge_rev = script.get_revision("20261119_0019")
     assert merge_rev is not None

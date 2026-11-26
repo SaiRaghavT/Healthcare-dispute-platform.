@@ -13,13 +13,13 @@ from backend.app.modules.provider_preidr.api.auth import router as auth_router
 from backend.app.modules.provider_preidr.api.a03_underpayment import router as a03_underpayment_router
 from backend.app.modules.provider_preidr.api.canonical_claims import router as canonical_claim_router
 from backend.app.modules.provider_preidr.api.canonical_claims import association_router
-from backend.app.modules.provider_preidr.agents.document_intake.router import (
+from backend.app.modules.provider_preidr.agents.a08_document_intake.router import (
     router as document_router,
 )
-from backend.app.modules.provider_preidr.agents.document_intelligence.router import (
+from backend.app.modules.provider_preidr.agents.a09_document_intelligence.router import (
     router as document_intelligence_router,
 )
-from backend.app.modules.provider_preidr.agents.evidence_readiness.router import (
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.router import (
     router as evidence_readiness_router,
 )
 from backend.app.modules.provider_preidr.agents.a04_carc_rarc_intelligence.router import (
@@ -37,8 +37,15 @@ from backend.app.modules.provider_preidr.agents.a07_batching_intelligence.router
 from backend.app.modules.provider_preidr.api.workflow import (
     router as workflow_router,
 )
-from backend.app.modules.provider_preidr.agents.contract_pricing.router import (
+from backend.app.modules.provider_preidr.agents.a11_contract_pricing.router import (
     router as contract_pricing_router,
+)
+
+from backend.app.modules.provider_preidr.agents.a12_financial_analysis.router import (
+    router as financial_analysis_router,
+)
+from backend.app.modules.provider_preidr.agents.a13_negotiation_strategy.router import (
+    router as negotiation_strategy_router,
 )
 
 app = FastAPI(
@@ -93,6 +100,9 @@ app.include_router(
     contract_pricing_router,
     prefix="/api/v1/provider-preidr",
 )
+
+app.include_router(financial_analysis_router, prefix="/api/v1/provider-preidr")
+app.include_router(negotiation_strategy_router, prefix="/api/v1/provider-preidr")
 
 
 @app.get("/health", tags=["System"], summary="Health check")

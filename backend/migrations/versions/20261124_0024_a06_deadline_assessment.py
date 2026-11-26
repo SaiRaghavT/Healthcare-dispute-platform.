@@ -4,8 +4,9 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision = "20261119_0018"
-down_revision = "20261118_0017"
+
+revision = "20261124_0024"
+down_revision = "20261123_0023"
 branch_labels = None
 depends_on = None
 

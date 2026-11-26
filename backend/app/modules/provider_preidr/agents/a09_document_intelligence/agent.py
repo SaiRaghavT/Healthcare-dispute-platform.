@@ -13,7 +13,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from backend.app.modules.provider_preidr.agents.document_intelligence.schemas import (
+from backend.app.modules.provider_preidr.agents.a09_document_intelligence.schemas import (
     ClaimDocumentIntelligenceOutput,
     DocumentIntelligenceResult,
     ExtractedEntity,

@@ -14,7 +14,7 @@ from tests.support.postgres_isolation import (
 )
 
 BASELINE = "20261118_0017"
-HEAD = "20261120_0020"
+HEAD = "20261124_0026"
 
 EVIDENCE_DDL = (
     """CREATE TABLE public.dispute_party (

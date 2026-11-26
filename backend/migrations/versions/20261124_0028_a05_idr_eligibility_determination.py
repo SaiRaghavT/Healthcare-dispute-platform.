@@ -1,16 +1,12 @@
-"""Create A05 Federal IDR Eligibility Determination persistence table.
-
-Revision ID: 20261122_0023
-Revises: 20261122_0022
-Create Date: 2026-11-22
-"""
+"""Create A05 Federal IDR eligibility determination persistence."""
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
-revision = "20261122_0023"
-down_revision = "20261122_0022"
+
+revision = "20261124_0028"
+down_revision = "20261124_0027"
 branch_labels = None
 depends_on = None
 
@@ -41,24 +37,18 @@ def upgrade() -> None:
         sa.Column("raw_input", JSONB(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.UniqueConstraint(
-            "provider_organization_id",
-            "claim_id",
-            "input_hash",
+            "provider_organization_id", "claim_id", "input_hash",
             name="uq_a05_determination_tenant_claim_input",
         ),
         schema="public",
     )
     op.create_index(
-        "ix_a05_determination_tenant_claim",
-        "idr_eligibility_determinations",
-        ["provider_organization_id", "claim_id"],
-        schema="public",
+        "ix_a05_determination_tenant_claim", "idr_eligibility_determinations",
+        ["provider_organization_id", "claim_id"], schema="public",
     )
     op.create_index(
-        "ix_a05_determination_tenant_created",
-        "idr_eligibility_determinations",
-        ["provider_organization_id", "created_at"],
-        schema="public",
+        "ix_a05_determination_tenant_created", "idr_eligibility_determinations",
+        ["provider_organization_id", "created_at"], schema="public",
     )
 
 

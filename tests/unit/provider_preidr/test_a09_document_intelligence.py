@@ -15,15 +15,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from langchain_core.documents import Document
 
-from backend.app.modules.provider_preidr.agents.document_intelligence.agent import (
+from backend.app.modules.provider_preidr.agents.a09_document_intelligence.agent import (
     DocumentIntelligenceAgent,
     a09_intelligence_node,
     run_a09_document_intelligence,
 )
-from backend.app.modules.provider_preidr.agents.document_intelligence.router import (
+from backend.app.modules.provider_preidr.agents.a09_document_intelligence.router import (
     router as intel_router,
 )
-from backend.app.modules.provider_preidr.agents.document_intelligence.schemas import (
+from backend.app.modules.provider_preidr.agents.a09_document_intelligence.schemas import (
     ClaimDocumentIntelligenceOutput,
     DocumentIntelligenceResult,
 )
@@ -242,7 +242,7 @@ def test_a09_intelligence_node_mutates_state():
         document_service=fake_doc_svc,
     )
     # Monkeypatch DocumentIntelligenceAgent in the node
-    import backend.app.modules.provider_preidr.agents.document_intelligence.agent as agent_mod
+    import backend.app.modules.provider_preidr.agents.a09_document_intelligence.agent as agent_mod
     orig_agent = agent_mod.DocumentIntelligenceAgent
     agent_mod.DocumentIntelligenceAgent = lambda: agent
     try:
@@ -274,7 +274,7 @@ def test_a09_router_endpoints(monkeypatch):
     )
 
     monkeypatch.setattr(
-        "backend.app.modules.provider_preidr.agents.document_intelligence.router.DocumentIntelligenceAgent",
+        "backend.app.modules.provider_preidr.agents.a09_document_intelligence.router.DocumentIntelligenceAgent",
         lambda: agent,
     )
     app = FastAPI()

@@ -7,6 +7,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.app.modules.provider_preidr.schemas.underpayment import (
+    BenchmarkSourceType,
+    VerifiedContractBenchmark,
+)
+
 
 class ContractPricingBase(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
@@ -16,6 +21,18 @@ class ContractPricingResultStatus(str, Enum):
     CANDIDATES_FOUND = "CANDIDATES_FOUND"
     NO_CANDIDATES = "NO_CANDIDATES"
     INSUFFICIENT_DATA = "INSUFFICIENT_DATA"
+
+
+class PricingCandidateReviewStatus(str, Enum):
+    PENDING_REVIEW = "PENDING_REVIEW"
+    VERIFIED = "VERIFIED"
+    REJECTED = "REJECTED"
+    STALE = "STALE"
+
+
+class PricingExtractionMethod(str, Enum):
+    LLM = "LLM"
+    RULE_BASED_FALLBACK = "RULE_BASED_FALLBACK"
 
 
 class ClaimLinePricingMatchStatus(str, Enum):
@@ -41,6 +58,22 @@ class PricingTermCandidate(ContractPricingBase):
     candidate_value: str | None = None
     source_text: str = Field(min_length=1, max_length=1200)
     requires_human_review: bool = True
+    candidate_id: UUID | None = None
+    review_status: PricingCandidateReviewStatus | None = None
+    extraction_method: PricingExtractionMethod = PricingExtractionMethod.RULE_BASED_FALLBACK
+    extraction_confidence: float | None = Field(default=None, ge=0, le=1)
+    extraction_provider: str | None = None
+    extraction_model: str | None = None
+    extraction_prompt_version: str | None = None
+
+
+class PricingExtractionSummary(ContractPricingBase):
+    ai_used: bool = False
+    provider: str | None = None
+    model: str | None = None
+    prompt_version: str | None = None
+    fallback_used: bool = False
+    fallback_reasons: list[str] = Field(default_factory=list)
 
 
 class ContractDocumentAssessment(ContractPricingBase):
@@ -87,3 +120,39 @@ class ContractPricingResponse(ContractPricingBase):
     claim_line_reviews: list[ClaimLinePricingReview] = Field(default_factory=list)
     evaluated_document_ids: list[UUID] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
+    extraction: PricingExtractionSummary = Field(default_factory=PricingExtractionSummary)
+
+
+class BenchmarkVerificationRequest(ContractPricingBase):
+    """Human-confirmed benchmark details tied to a persisted A11 candidate."""
+
+    dispute_id: UUID
+    candidate_id: UUID
+
+    source_type: BenchmarkSourceType
+    payer_identifier: str = Field(min_length=1, max_length=255)
+    provider_identifier: str | None = Field(default=None, max_length=255)
+    payer_wide_applicability_confirmed: bool
+    service_code: str = Field(min_length=1, max_length=50)
+    modifiers: tuple[str, ...] = ()
+    effective_from: date
+    effective_to: date | None = None
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    expected_allowed_amount: Decimal = Field(ge=0)
+    expected_amount_basis: str = Field(min_length=1, max_length=1000)
+
+
+class BenchmarkVerificationResponse(ContractPricingBase):
+    dispute_id: UUID
+    benchmark: VerifiedContractBenchmark
+    candidate: PricingTermCandidate
+
+
+class PricingCandidateQueueResponse(ContractPricingBase):
+    dispute_id: UUID
+    candidates: list[PricingTermCandidate] = Field(default_factory=list)
+
+
+class PricingCandidateReviewResponse(ContractPricingBase):
+    dispute_id: UUID
+    candidate: PricingTermCandidate

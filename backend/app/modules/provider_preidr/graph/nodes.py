@@ -6,16 +6,16 @@ import logging
 from typing import Any, Dict, List
 from uuid import UUID
 
-from backend.app.modules.provider_preidr.agents.document_intake.agent import (
+from backend.app.modules.provider_preidr.agents.a08_document_intake.agent import (
     DocumentIntakeAgent,
 )
-from backend.app.modules.provider_preidr.agents.document_intelligence.agent import (
+from backend.app.modules.provider_preidr.agents.a09_document_intelligence.agent import (
     DocumentIntelligenceAgent,
 )
-from backend.app.modules.provider_preidr.agents.evidence_readiness.agent import (
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.agent import (
     EvidenceReadinessAgent,
 )
-from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas import (
     EvidenceReadinessRequest,
     EvidenceStage,
 )

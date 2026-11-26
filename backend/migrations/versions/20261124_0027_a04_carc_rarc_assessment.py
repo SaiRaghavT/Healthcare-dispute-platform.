@@ -1,16 +1,12 @@
-"""Create A04 CARC/RARC Assessment persistence table.
-
-Revision ID: 20261122_0022
-Revises: 20261121_0021
-Create Date: 2026-11-22
-"""
+"""Create A04 CARC/RARC assessment persistence."""
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
-revision = "20261122_0022"
-down_revision = "20261121_0021"
+
+revision = "20261124_0027"
+down_revision = "20261124_0026"
 branch_labels = None
 depends_on = None
 
@@ -39,24 +35,18 @@ def upgrade() -> None:
         sa.Column("raw_input", JSONB(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.UniqueConstraint(
-            "provider_organization_id",
-            "claim_id",
-            "input_hash",
+            "provider_organization_id", "claim_id", "input_hash",
             name="uq_a04_assessment_tenant_claim_input",
         ),
         schema="public",
     )
     op.create_index(
-        "ix_a04_assessment_tenant_claim",
-        "carc_rarc_assessments",
-        ["provider_organization_id", "claim_id"],
-        schema="public",
+        "ix_a04_assessment_tenant_claim", "carc_rarc_assessments",
+        ["provider_organization_id", "claim_id"], schema="public",
     )
     op.create_index(
-        "ix_a04_assessment_tenant_created",
-        "carc_rarc_assessments",
-        ["provider_organization_id", "created_at"],
-        schema="public",
+        "ix_a04_assessment_tenant_created", "carc_rarc_assessments",
+        ["provider_organization_id", "created_at"], schema="public",
     )
 
 

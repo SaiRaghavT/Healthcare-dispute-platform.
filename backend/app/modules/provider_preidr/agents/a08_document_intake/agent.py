@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from backend.app.modules.provider_preidr.agents.document_intake.schemas import (
+from backend.app.modules.provider_preidr.agents.a08_document_intake.schemas import (
     A08DocumentRecord,
     A08IntakeOutput,
     DocumentCategory,

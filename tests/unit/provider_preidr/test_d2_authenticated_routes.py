@@ -4,8 +4,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
-from backend.app.modules.provider_preidr.agents.document_intake import router as intake_router
-from backend.app.modules.provider_preidr.agents.document_intelligence import router as intelligence_router
+from backend.app.modules.provider_preidr.agents.a08_document_intake import router as intake_router
+from backend.app.modules.provider_preidr.agents.a09_document_intelligence import router as intelligence_router
 from backend.app.modules.provider_preidr.services.provider_context import (
     ProviderContext,
     get_provider_context,

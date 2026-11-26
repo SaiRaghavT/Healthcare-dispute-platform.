@@ -16,15 +16,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.app.core.database import get_db
-from backend.app.modules.provider_preidr.agents.evidence_readiness.agent import (
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.agent import (
     EvidenceReadinessAgent,
     a10_readiness_node,
     run_a10_evidence_readiness,
 )
-from backend.app.modules.provider_preidr.agents.evidence_readiness.router import (
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.router import (
     router as readiness_router,
 )
-from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas import (
     DocumentProcessingStatus,
     EvidenceCategory,
     EvidenceDocumentInput,
@@ -436,11 +436,11 @@ def test_a10_human_review_resolves_candidate_and_recalculates_readiness(monkeypa
 
     provider = ProviderContext(organization_id=organization_id, user_id=reviewer_id)
     monkeypatch.setattr(
-        "backend.app.modules.provider_preidr.agents.evidence_readiness.router.require_active_dispute_party",
+        "backend.app.modules.provider_preidr.agents.a10_evidence_readiness.router.require_active_dispute_party",
         lambda **kwargs: None,
     )
     monkeypatch.setattr(
-        "backend.app.modules.provider_preidr.agents.evidence_readiness.router.EvidenceReadinessAgent",
+        "backend.app.modules.provider_preidr.agents.a10_evidence_readiness.router.EvidenceReadinessAgent",
         FakeAgent,
     )
     saved_reviews = []
@@ -486,7 +486,7 @@ def test_a10_human_review_resolves_candidate_and_recalculates_readiness(monkeypa
             )]
 
     monkeypatch.setattr(
-        "backend.app.modules.provider_preidr.agents.evidence_readiness.router.EvidenceReviewRepository",
+        "backend.app.modules.provider_preidr.agents.a10_evidence_readiness.router.EvidenceReviewRepository",
         FakeReviewRepository,
     )
     app = FastAPI()
@@ -598,7 +598,7 @@ def test_a10_readiness_node_mutates_state():
         "organization_id": org_id,
     }
 
-    import backend.app.modules.provider_preidr.agents.evidence_readiness.agent as agent_mod
+    import backend.app.modules.provider_preidr.agents.a10_evidence_readiness.agent as agent_mod
     orig_agent = agent_mod.EvidenceReadinessAgent
     agent_mod.EvidenceReadinessAgent = lambda: EvidenceReadinessAgent(document_service=fake_doc_svc)
 
@@ -616,7 +616,7 @@ def test_a10_router_claim_endpoint(monkeypatch):
     org_id = uuid4()
     provider = ProviderContext(organization_id=org_id, user_id=uuid4())
     monkeypatch.setattr(
-        "backend.app.modules.provider_preidr.agents.evidence_readiness.router.EvidenceReadinessAgent",
+        "backend.app.modules.provider_preidr.agents.a10_evidence_readiness.router.EvidenceReadinessAgent",
         lambda: EvidenceReadinessAgent(),
     )
 
