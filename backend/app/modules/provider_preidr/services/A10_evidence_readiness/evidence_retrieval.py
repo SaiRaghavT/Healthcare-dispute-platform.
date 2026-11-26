@@ -10,14 +10,14 @@ from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas i
     EvidenceDocumentInput,
 )
 
-from backend.app.modules.provider_preidr.services.document_intelligence.vector_store import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.vector_store import (
     VectorStore,
 )
 
 from .evidence_matcher import RetrievedEvidenceChunk
 
 if TYPE_CHECKING:
-    from backend.app.modules.provider_preidr.services.document_processing.repository import (
+    from backend.app.modules.provider_preidr.services.A08_document_processing.repository import (
         DocumentRepository,
     )
 
@@ -40,7 +40,7 @@ class EvidenceRetrievalService:
         vector_store: VectorStore | None = None,
     ):
         if repository is None:
-            from backend.app.modules.provider_preidr.services.document_processing.repository import (
+            from backend.app.modules.provider_preidr.services.A08_document_processing.repository import (
                 DocumentRepository,
             )
 

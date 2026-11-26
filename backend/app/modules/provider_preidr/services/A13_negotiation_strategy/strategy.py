@@ -12,10 +12,11 @@ from backend.app.modules.provider_preidr.agents.a13_negotiation_strategy.schemas
 )
 from backend.app.modules.provider_preidr.models.canonical_claim import CanonicalClaim
 from backend.app.modules.provider_preidr.models.carc_rarc_assessment import CarcRarcAssessmentRecord
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_review_repository import (
+from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_review_repository import (
     EvidenceReviewRepository,
 )
 
+from .payer_context import payer_talking_point
 from .service import NegotiationStrategyBlocked, compare_federal_idr
 
 
@@ -84,6 +85,10 @@ def _talking_points(
                 statement=f"An evidence reviewer marked {review.requirement_code} satisfied.",
                 source_document_ids=tuple(sorted(documents)),
             ))
+    if request.a14_profile is not None:
+        points.append(payer_talking_point(
+            db, reference=request.a14_profile, organization_id=organization_id, claim_id=comparison.claim_id,
+        ))
     return points
 
 
@@ -123,6 +128,7 @@ def build_strategy(
         "deadline_assessment_id": str(request.deadline_assessment_id),
         "a04_assessment_id": str(request.a04_assessment_id) if request.a04_assessment_id else None,
         "a10_assessment_id": str(request.a10_assessment_id) if request.a10_assessment_id else None,
+        "a14_profile": request.a14_profile.model_dump(mode="json") if request.a14_profile else None,
         "talking_points": [point.model_dump(mode="json") for point in points],
         "draft_negotiation_message": (
             "Please review the out-of-network payment for the item or service identified in the accompanying "

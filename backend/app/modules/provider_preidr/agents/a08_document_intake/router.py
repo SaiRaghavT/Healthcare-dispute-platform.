@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from backend.app.modules.provider_preidr.agents.a08_document_intake.agent import (
     DocumentIntakeAgent,
 )
-from backend.app.modules.provider_preidr.services.document_processing.document_service import (
+from backend.app.modules.provider_preidr.services.A08_document_processing.document_service import (
     DocumentAccessDeniedError,
     DocumentConflictError,
     DocumentNotFoundError,

@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.modules.provider_preidr.agents.a12_financial_analysis.schemas import Cost, Fraction
+from backend.app.modules.provider_preidr.agents.a14_payer_intelligence.schemas import PayerProfileReference
 
 
 class StrategyModel(BaseModel):
@@ -76,6 +77,7 @@ class CreateNegotiationStrategy(FederalIdrComparisonRequest):
     target_fraction: Fraction
     a04_assessment_id: UUID | None = None
     a10_assessment_id: UUID | None = None
+    a14_profile: PayerProfileReference | None = None
 
 
 class ReviseNegotiationStrategy(CreateNegotiationStrategy):
@@ -83,8 +85,9 @@ class ReviseNegotiationStrategy(CreateNegotiationStrategy):
 
 
 class StrategyTalkingPoint(StrategyModel):
-    agent: Literal["A04", "A05", "A06", "A10"]
+    agent: Literal["A04", "A05", "A06", "A10", "A14"]
     result_id: UUID
+    result_version: int | None = None
     statement: str
     source_document_ids: tuple[UUID, ...] = ()
 
@@ -107,6 +110,7 @@ class NegotiationStrategy(StrategyModel):
     deadline_assessment_id: UUID
     a04_assessment_id: UUID | None = None
     a10_assessment_id: UUID | None = None
+    a14_profile: PayerProfileReference | None = None
     talking_points: tuple[StrategyTalkingPoint, ...]
     draft_negotiation_message: str
 

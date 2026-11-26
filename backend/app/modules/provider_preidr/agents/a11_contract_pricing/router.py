@@ -16,7 +16,7 @@ from backend.app.modules.provider_preidr.agents.a11_contract_pricing.schemas imp
     PricingCandidateReviewResponse,
     PricingCandidateReviewStatus,
 )
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_retrieval import (
+from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_retrieval import (
     EvidenceRetrievalError,
 )
 from backend.app.modules.provider_preidr.services.provider_context import (

@@ -18,13 +18,13 @@ from backend.app.modules.provider_preidr.agents.a09_document_intelligence.schema
     DocumentIntelligenceResult,
     ExtractedEntity,
 )
-from backend.app.modules.provider_preidr.services.document_intelligence.document_intelligence_service import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.document_intelligence_service import (
     DocumentIntelligenceService,
 )
-from backend.app.modules.provider_preidr.services.document_intelligence.llm_extractor import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.llm_extractor import (
     LLMDocumentIntelligenceService,
 )
-from backend.app.modules.provider_preidr.services.document_processing.document_service import (
+from backend.app.modules.provider_preidr.services.A08_document_processing.document_service import (
     DocumentService,
 )
 

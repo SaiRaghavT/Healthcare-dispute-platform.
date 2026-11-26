@@ -16,7 +16,7 @@ from backend.app.modules.provider_preidr.agents.a11_contract_pricing.schemas imp
 from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas import (
     EvidenceDocumentInput,
 )
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_matcher import (
+from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_matcher import (
     RetrievedEvidenceChunk,
 )
 

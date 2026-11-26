@@ -1,7 +1,7 @@
 from unittest.mock import Mock
 
-import backend.app.modules.provider_preidr.services.document_processing.repository as repository_module
-from backend.app.modules.provider_preidr.services.document_processing.repository import (
+import backend.app.modules.provider_preidr.services.A08_document_processing.repository as repository_module
+from backend.app.modules.provider_preidr.services.A08_document_processing.repository import (
     DocumentRepository,
 )
 

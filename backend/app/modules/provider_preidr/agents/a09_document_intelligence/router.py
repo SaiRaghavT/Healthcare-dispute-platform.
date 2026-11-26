@@ -12,7 +12,7 @@ from backend.app.modules.provider_preidr.agents.a09_document_intelligence.agent 
 from backend.app.modules.provider_preidr.schemas.document_intelligence import (
     RAGQuestionRequest,
 )
-from backend.app.modules.provider_preidr.services.document_intelligence.rag_service import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.rag_service import (
     RAGService,
 )
 from backend.app.modules.provider_preidr.services.provider_context import (

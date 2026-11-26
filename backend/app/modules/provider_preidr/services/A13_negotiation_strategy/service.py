@@ -9,8 +9,8 @@ from backend.app.modules.provider_preidr.agents.a13_negotiation_strategy.schemas
     NegotiationFinancialComparison,
     NegotiationStrategyRequest,
 )
-from backend.app.modules.provider_preidr.services.financial_analysis.repository import get_consolidation
-from backend.app.modules.provider_preidr.services.financial_analysis.service import (
+from backend.app.modules.provider_preidr.services.A12_financial_analysis.repository import get_consolidation
+from backend.app.modules.provider_preidr.services.A12_financial_analysis.service import (
     check_consolidation_freshness,
 )
 

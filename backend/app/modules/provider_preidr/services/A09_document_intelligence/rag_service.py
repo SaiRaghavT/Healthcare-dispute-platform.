@@ -1,14 +1,14 @@
 
 from langchain_ollama import ChatOllama
 
-from backend.app.modules.provider_preidr.services.document_intelligence.embedding_service import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.embedding_service import (
     EmbeddingService,
 )
 
-from backend.app.modules.provider_preidr.services.document_intelligence.vector_store import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.vector_store import (
     VectorStore,
 )
-from backend.app.modules.provider_preidr.services.document_intelligence.retrieval_scope import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.retrieval_scope import (
     validate_organization_id,
     validate_retrieval_scope,
 )

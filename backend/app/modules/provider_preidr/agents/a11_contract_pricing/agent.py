@@ -29,13 +29,13 @@ from backend.app.modules.provider_preidr.agents.a11_contract_pricing.candidate_r
 from backend.app.modules.provider_preidr.agents.a11_contract_pricing.pricing_candidate_extractor import (
     PricingCandidateExtractor,
 )
-from backend.app.modules.provider_preidr.services.document_intelligence.document_classifier import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.document_classifier import (
     DocumentClassifier,
 )
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_retrieval import (
+from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_retrieval import (
     EvidenceRetrievalService,
 )
-from backend.app.modules.provider_preidr.services.contract_pricing.claim_line_repository import (
+from backend.app.modules.provider_preidr.services.A11_contract_pricing.claim_line_repository import (
     DisputeClaimLineRepository,
 )
 from backend.app.modules.provider_preidr.agents.a03_underpayment_detection.contractual_benchmark_db_repository import (
@@ -45,7 +45,7 @@ from backend.app.modules.provider_preidr.schemas.underpayment import (
     BenchmarkVerificationStatus,
     VerifiedContractBenchmark,
 )
-from backend.app.modules.provider_preidr.services.document_processing.repository import (
+from backend.app.modules.provider_preidr.services.A08_document_processing.repository import (
     DocumentRepository,
 )
 

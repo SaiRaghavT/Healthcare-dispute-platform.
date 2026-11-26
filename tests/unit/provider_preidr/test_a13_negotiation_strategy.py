@@ -18,9 +18,9 @@ from backend.app.modules.provider_preidr.agents.a13_negotiation_strategy.schemas
     FederalIdrComparisonRequest,
     NegotiationStrategyRequest,
 )
-from backend.app.modules.provider_preidr.services.negotiation_strategy import service
-from backend.app.modules.provider_preidr.services.negotiation_strategy.strategy import _offer_amounts
-from backend.app.modules.provider_preidr.services.negotiation_strategy.federal_idr import verify_federal_idr_window
+from backend.app.modules.provider_preidr.services.A13_negotiation_strategy import service
+from backend.app.modules.provider_preidr.services.A13_negotiation_strategy.strategy import _offer_amounts
+from backend.app.modules.provider_preidr.services.A13_negotiation_strategy.federal_idr import verify_federal_idr_window
 
 
 @pytest.fixture

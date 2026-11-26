@@ -8,11 +8,11 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
 from backend.app.core.human_auth import require_permission
-from backend.app.modules.provider_preidr.services.financial_analysis.repository import (
+from backend.app.modules.provider_preidr.services.A12_financial_analysis.repository import (
     append_consolidation,
     get_consolidation,
 )
-from backend.app.modules.provider_preidr.services.financial_analysis.service import check_consolidation_freshness
+from backend.app.modules.provider_preidr.services.A12_financial_analysis.service import check_consolidation_freshness
 from backend.app.modules.provider_preidr.services.provider_context import ProviderContext, get_provider_context
 
 from .schemas import (
