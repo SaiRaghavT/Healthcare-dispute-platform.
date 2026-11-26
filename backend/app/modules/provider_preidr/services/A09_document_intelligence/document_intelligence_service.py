@@ -1,33 +1,33 @@
 
-from backend.app.modules.provider_preidr.services.document_intelligence.retrieval_service import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.retrieval_service import (
     DocumentRetrievalService,
 )
 
-from backend.app.modules.provider_preidr.services.document_intelligence.pdf_extractor import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.pdf_extractor import (
     PDFExtractor,
 )
 
-from backend.app.modules.provider_preidr.services.document_intelligence.text_chunker import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.text_chunker import (
     TextChunker,
 )
 
-from backend.app.modules.provider_preidr.services.document_intelligence.embedding_service import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.embedding_service import (
     EmbeddingService,
 )
 
-from backend.app.modules.provider_preidr.services.document_intelligence.vector_store import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.vector_store import (
     VectorStore,
 )
 
-from backend.app.modules.provider_preidr.services.document_intelligence.document_classifier import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.document_classifier import (
     DocumentClassifier,
 )
 
-from backend.app.modules.provider_preidr.services.document_intelligence.metadata_extractor import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.metadata_extractor import (
     MetadataExtractor,
 )
 
-from backend.app.modules.provider_preidr.services.document_intelligence.financial_validator import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.financial_validator import (
     FinancialValidator,
 )
 

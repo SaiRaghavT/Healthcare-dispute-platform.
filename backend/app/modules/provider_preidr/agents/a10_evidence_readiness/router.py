@@ -18,7 +18,7 @@ from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas i
     EvidenceReadinessResponse,
     EvidenceStage,
 )
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_retrieval import (
+from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_retrieval import (
     EvidenceRetrievalError,
 )
 from backend.app.modules.provider_preidr.services.provider_context import (
@@ -26,11 +26,11 @@ from backend.app.modules.provider_preidr.services.provider_context import (
     get_provider_context,
     require_active_dispute_party,
 )
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_service import (
+from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_service import (
     EvidenceReadinessService,
 )
 from backend.app.core.database import get_db
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_review_repository import (
+from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_review_repository import (
     EvidenceReviewRepository,
 )
 

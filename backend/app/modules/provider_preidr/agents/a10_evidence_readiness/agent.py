@@ -17,13 +17,13 @@ from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas i
     EvidenceReadinessStatus,
     EvidenceStage,
 )
-from backend.app.modules.provider_preidr.services.document_processing.document_service import (
+from backend.app.modules.provider_preidr.services.A08_document_processing.document_service import (
     DocumentService,
 )
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_checklist import (
+from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_checklist import (
     CHECKLIST_VERSION,
 )
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_service import (
+from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_service import (
     EvidenceReadinessService,
 )
 

@@ -3,16 +3,16 @@ from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 
-from backend.app.modules.provider_preidr.services.document_processing.validator import (
+from backend.app.modules.provider_preidr.services.A08_document_processing.validator import (
     DocumentValidator,
 )
-from backend.app.modules.provider_preidr.services.document_processing.checksum import (
+from backend.app.modules.provider_preidr.services.A08_document_processing.checksum import (
     calculate_sha256,
 )
-from backend.app.modules.provider_preidr.services.document_processing.storage import (
+from backend.app.modules.provider_preidr.services.A08_document_processing.storage import (
     LocalDocumentStorage,
 )
-from backend.app.modules.provider_preidr.services.document_processing.repository import (
+from backend.app.modules.provider_preidr.services.A08_document_processing.repository import (
     DocumentRepository,
 )
 

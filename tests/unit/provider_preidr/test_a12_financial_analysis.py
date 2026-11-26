@@ -13,7 +13,7 @@ from backend.app.modules.provider_preidr.agents.a12_financial_analysis.schemas i
     SavedFinancialConsolidation,
 )
 from backend.app.modules.provider_preidr.schemas.snapshot_integrity import canonicalize_snapshot
-from backend.app.modules.provider_preidr.services.financial_analysis import service
+from backend.app.modules.provider_preidr.services.A12_financial_analysis import service
 
 
 @pytest.fixture

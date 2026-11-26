@@ -25,7 +25,7 @@ class ProviderContext:
 
 def require_active_dispute_party(*, dispute_id: UUID, organization_id: UUID) -> None:
     """Enforce existing dispute existence and active-party access rules."""
-    from backend.app.modules.provider_preidr.services.document_processing.repository import (
+    from backend.app.modules.provider_preidr.services.A08_document_processing.repository import (
         DocumentRepository,
     )
 

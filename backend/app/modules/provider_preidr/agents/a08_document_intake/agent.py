@@ -15,7 +15,7 @@ from backend.app.modules.provider_preidr.agents.a08_document_intake.schemas impo
     A08IntakeOutput,
     DocumentCategory,
 )
-from backend.app.modules.provider_preidr.services.document_processing.document_service import (
+from backend.app.modules.provider_preidr.services.A08_document_processing.document_service import (
     DocumentService,
 )
 

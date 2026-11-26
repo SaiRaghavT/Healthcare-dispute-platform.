@@ -16,7 +16,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from backend.app.core import database, human_auth
-from backend.app.modules.provider_preidr.services.document_processing import repository
+from backend.app.modules.provider_preidr.services.A08_document_processing import repository
 from tests.support.a06_db_bootstrap import HEAD, assert_catalog
 from tests.support.postgres_isolation import create_verified_test_engine
 

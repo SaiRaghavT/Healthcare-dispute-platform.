@@ -8,7 +8,7 @@ from backend.app.modules.provider_preidr.services.provider_context import (
     get_provider_context,
     require_active_dispute_party,
 )
-import backend.app.modules.provider_preidr.services.document_processing.repository as repository_module
+import backend.app.modules.provider_preidr.services.A08_document_processing.repository as repository_module
 
 
 class FakeScalars:

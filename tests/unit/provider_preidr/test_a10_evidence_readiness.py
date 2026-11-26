@@ -40,25 +40,25 @@ from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas i
     EvidenceReviewDecisionStatus,
     EvidenceStage,
 )
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_checklist import (
+from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_checklist import (
     CMS_SOURCES,
     get_evidence_checklist,
 )
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_evaluator import (
+from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_evaluator import (
     EvidenceMatch,
     evaluate_requirement,
 )
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_service import (
+from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_service import (
     EvidenceReadinessService,
 )
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_review_repository import (
+from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_review_repository import (
     EvidenceReviewRepository,
 )
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_matcher import (
+from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_matcher import (
     RetrievedEvidenceChunk,
     match_evidence,
 )
-from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_retrieval import (
+from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_retrieval import (
     EvidenceRetrievalService,
 )
 from backend.app.modules.provider_preidr.services.provider_context import (

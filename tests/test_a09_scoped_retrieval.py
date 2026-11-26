@@ -12,10 +12,10 @@ from pydantic import ValidationError
 from backend.app.modules.provider_preidr.schemas.document_intelligence import (
     RAGQuestionRequest,
 )
-from backend.app.modules.provider_preidr.services.document_intelligence.retrieval_scope import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.retrieval_scope import (
     validate_retrieval_scope,
 )
-from backend.app.modules.provider_preidr.services.document_intelligence.vector_store import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.vector_store import (
     VectorStore,
 )
 
@@ -389,12 +389,12 @@ def test_retrieval_service_returns_database_dispute_id(monkeypatch):
     retrieval_module = _load_module_with_stubs(
         monkeypatch,
         "_test_a09_retrieval_service",
-        "backend/app/modules/provider_preidr/services/document_intelligence/retrieval_service.py",
+        "backend/app/modules/provider_preidr/services/A09_document_intelligence/retrieval_service.py",
         {
-            "backend.app.modules.provider_preidr.services.document_processing.repository": _module(
+            "backend.app.modules.provider_preidr.services.A08_document_processing.repository": _module(
                 "repository_stub", DocumentRepository=Repository
             ),
-            "backend.app.modules.provider_preidr.services.document_processing.storage": _module(
+            "backend.app.modules.provider_preidr.services.A08_document_processing.storage": _module(
                 "storage_stub", LocalDocumentStorage=Storage
             ),
         },
@@ -474,30 +474,30 @@ def test_document_processing_passes_database_dispute_to_indexing(monkeypatch):
     service_module = _load_module_with_stubs(
         monkeypatch,
         "_test_a09_document_intelligence_service",
-        "backend/app/modules/provider_preidr/services/document_intelligence/document_intelligence_service.py",
+        "backend/app/modules/provider_preidr/services/A09_document_intelligence/document_intelligence_service.py",
         {
-            "backend.app.modules.provider_preidr.services.document_intelligence.retrieval_service": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.retrieval_service": _module(
                 "retrieval_stub", DocumentRetrievalService=Retrieval
             ),
-            "backend.app.modules.provider_preidr.services.document_intelligence.pdf_extractor": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.pdf_extractor": _module(
                 "pdf_stub", PDFExtractor=PDFExtractor
             ),
-            "backend.app.modules.provider_preidr.services.document_intelligence.text_chunker": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.text_chunker": _module(
                 "chunker_stub", TextChunker=Chunker
             ),
-            "backend.app.modules.provider_preidr.services.document_intelligence.embedding_service": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.embedding_service": _module(
                 "embedding_stub", EmbeddingService=Embedding
             ),
-            "backend.app.modules.provider_preidr.services.document_intelligence.vector_store": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.vector_store": _module(
                 "vector_stub", VectorStore=Vector
             ),
-            "backend.app.modules.provider_preidr.services.document_intelligence.document_classifier": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.document_classifier": _module(
                 "classifier_stub", DocumentClassifier=Classifier
             ),
-            "backend.app.modules.provider_preidr.services.document_intelligence.metadata_extractor": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.metadata_extractor": _module(
                 "metadata_stub", MetadataExtractor=type("Metadata", (), {})
             ),
-            "backend.app.modules.provider_preidr.services.document_intelligence.financial_validator": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.financial_validator": _module(
                 "financial_stub", FinancialValidator=type("Financial", (), {})
             ),
         },
@@ -566,30 +566,30 @@ def test_unassociated_document_is_indexed_with_null_dispute(monkeypatch):
     service_module = _load_module_with_stubs(
         monkeypatch,
         "_test_a09_unassociated_document_intelligence_service",
-        "backend/app/modules/provider_preidr/services/document_intelligence/document_intelligence_service.py",
+        "backend/app/modules/provider_preidr/services/A09_document_intelligence/document_intelligence_service.py",
         {
-            "backend.app.modules.provider_preidr.services.document_intelligence.retrieval_service": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.retrieval_service": _module(
                 "retrieval_stub_unassociated", DocumentRetrievalService=Retrieval
             ),
-            "backend.app.modules.provider_preidr.services.document_intelligence.pdf_extractor": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.pdf_extractor": _module(
                 "pdf_stub_unassociated", PDFExtractor=PDFExtractor
             ),
-            "backend.app.modules.provider_preidr.services.document_intelligence.text_chunker": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.text_chunker": _module(
                 "chunker_stub_unassociated", TextChunker=Chunker
             ),
-            "backend.app.modules.provider_preidr.services.document_intelligence.embedding_service": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.embedding_service": _module(
                 "embedding_stub_unassociated", EmbeddingService=Embedding
             ),
-            "backend.app.modules.provider_preidr.services.document_intelligence.vector_store": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.vector_store": _module(
                 "vector_stub_unassociated", VectorStore=Vector
             ),
-            "backend.app.modules.provider_preidr.services.document_intelligence.document_classifier": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.document_classifier": _module(
                 "classifier_stub_unassociated", DocumentClassifier=Classifier
             ),
-            "backend.app.modules.provider_preidr.services.document_intelligence.metadata_extractor": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.metadata_extractor": _module(
                 "metadata_stub_unassociated", MetadataExtractor=type("Metadata", (), {})
             ),
-            "backend.app.modules.provider_preidr.services.document_intelligence.financial_validator": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.financial_validator": _module(
                 "financial_stub_unassociated", FinancialValidator=type("Financial", (), {})
             ),
         },
@@ -613,10 +613,10 @@ def test_rag_requires_scope_and_preserves_source_attribution(monkeypatch):
     rag_module = _load_module_with_stubs(
         monkeypatch,
         "_test_a09_rag_service",
-        "backend/app/modules/provider_preidr/services/document_intelligence/rag_service.py",
+        "backend/app/modules/provider_preidr/services/A09_document_intelligence/rag_service.py",
         {
             "langchain_ollama": _module("ollama_stub", ChatOllama=ChatOllama),
-            "backend.app.modules.provider_preidr.services.document_intelligence.embedding_service": _module(
+            "backend.app.modules.provider_preidr.services.A09_document_intelligence.embedding_service": _module(
                 "embedding_stub_rag", EmbeddingService=EmbeddingService
             ),
         },

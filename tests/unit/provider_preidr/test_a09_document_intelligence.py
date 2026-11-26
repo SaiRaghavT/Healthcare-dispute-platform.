@@ -302,7 +302,7 @@ def test_a09_router_endpoints(monkeypatch):
 
 def test_a09_with_llm_semantic_extraction():
     """Verify that Agent A09 invokes LLM for medical necessity, acuity, and clinical semantics."""
-    from backend.app.modules.provider_preidr.services.document_intelligence.llm_extractor import (
+    from backend.app.modules.provider_preidr.services.A09_document_intelligence.llm_extractor import (
         LLMDocumentIntelligenceService,
     )
 

@@ -8,11 +8,11 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
 from backend.app.core.human_auth import require_permission
-from backend.app.modules.provider_preidr.services.negotiation_strategy.repository import (
+from backend.app.modules.provider_preidr.services.A13_negotiation_strategy.repository import (
     append_strategy, get_confidential_terms, get_strategy,
 )
-from backend.app.modules.provider_preidr.services.negotiation_strategy.service import NegotiationStrategyBlocked
-from backend.app.modules.provider_preidr.services.negotiation_strategy.strategy import build_strategy
+from backend.app.modules.provider_preidr.services.A13_negotiation_strategy.service import NegotiationStrategyBlocked
+from backend.app.modules.provider_preidr.services.A13_negotiation_strategy.strategy import build_strategy
 from backend.app.modules.provider_preidr.services.provider_context import (
     ProviderContext, get_provider_context, require_active_dispute_party,
 )

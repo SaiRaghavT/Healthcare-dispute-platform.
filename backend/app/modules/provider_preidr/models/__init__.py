@@ -28,6 +28,7 @@ from .evidence_readiness import EvidenceReadinessReview
 from .contract_pricing import ContractPricingCandidateRecord
 from .financial_analysis import FinancialConsolidationRecord
 from .negotiation_strategy import NegotiationStrategyRecord
+from .payer_intelligence import PayerIntelligenceProfileRecord
 
 from .analysis import (
     ClaimAnalysis,
@@ -101,4 +102,5 @@ __all__ = [
     "ContractPricingCandidateRecord",
     "FinancialConsolidationRecord",
     "NegotiationStrategyRecord",
+    "PayerIntelligenceProfileRecord",
 ]

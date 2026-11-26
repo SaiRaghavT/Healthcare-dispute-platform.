@@ -47,6 +47,9 @@ from backend.app.modules.provider_preidr.agents.a12_financial_analysis.router im
 from backend.app.modules.provider_preidr.agents.a13_negotiation_strategy.router import (
     router as negotiation_strategy_router,
 )
+from backend.app.modules.provider_preidr.agents.a14_payer_intelligence.router import (
+    router as payer_intelligence_router,
+)
 
 app = FastAPI(
     title="Provider Pre-IDR Engine API",
@@ -103,6 +106,7 @@ app.include_router(
 
 app.include_router(financial_analysis_router, prefix="/api/v1/provider-preidr")
 app.include_router(negotiation_strategy_router, prefix="/api/v1/provider-preidr")
+app.include_router(payer_intelligence_router, prefix="/api/v1/provider-preidr")
 
 
 @app.get("/health", tags=["System"], summary="Health check")

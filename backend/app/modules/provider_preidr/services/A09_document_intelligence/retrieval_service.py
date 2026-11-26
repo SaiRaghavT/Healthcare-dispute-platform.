@@ -1,8 +1,8 @@
-from backend.app.modules.provider_preidr.services.document_processing.repository import (
+from backend.app.modules.provider_preidr.services.A08_document_processing.repository import (
     DocumentRepository,
 )
 
-from backend.app.modules.provider_preidr.services.document_processing.storage import (
+from backend.app.modules.provider_preidr.services.A08_document_processing.storage import (
     LocalDocumentStorage,
 )
 

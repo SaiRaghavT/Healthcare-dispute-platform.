@@ -2,7 +2,7 @@ import httpx
 
 from uuid import uuid5, NAMESPACE_URL
 
-from backend.app.modules.provider_preidr.services.document_intelligence.retrieval_scope import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.retrieval_scope import (
     validate_organization_id,
     validate_retrieval_scope,
 )
