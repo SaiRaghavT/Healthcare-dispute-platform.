@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas import (
     EvidenceReadinessRequest,
     EvidenceReadinessResponse,
     EvidenceReadinessStatus,
@@ -19,6 +19,9 @@ from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas impor
 )
 from backend.app.modules.provider_preidr.services.document_processing.document_service import (
     DocumentService,
+)
+from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_checklist import (
+    CHECKLIST_VERSION,
 )
 from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_service import (
     EvidenceReadinessService,
@@ -64,7 +67,7 @@ class EvidenceReadinessAgent:
             findings=[],
             document_processing_findings=[],
             evaluated_document_ids=[],
-            checklist_version="1.0",
+            checklist_version=CHECKLIST_VERSION,
             assessed_at=datetime.now(timezone.utc),
             limitations=[
                 "Claim-scoped evidence retrieval is unavailable. "

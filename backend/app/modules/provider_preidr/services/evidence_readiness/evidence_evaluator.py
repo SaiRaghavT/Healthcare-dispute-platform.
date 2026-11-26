@@ -5,7 +5,7 @@ from typing import Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas import (
     DocumentProcessingFinding,
     DocumentProcessingStatus,
     EvidenceChecklistRequirement,

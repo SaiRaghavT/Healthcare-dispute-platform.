@@ -4,8 +4,9 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision = "20261120_0020"
-down_revision = "20261119_0019"
+
+revision = "20261124_0026"
+down_revision = "20261124_0025"
 branch_labels = None
 depends_on = None
 
@@ -27,7 +28,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_constraint("uq_a06_event_scope", "a06_deadline_event", schema="public")
     op.create_unique_constraint(
-        "uq_a06_event_scope", "a06_deadline_event", ["canonical_claim_id", "scope_key", "event_type"], schema="public",
+        "uq_a06_event_scope", "a06_deadline_event",
+        ["canonical_claim_id", "scope_key", "event_type"], schema="public",
     )
     op.drop_column("a06_deadline_event", "prior_dispute_key", schema="public")
     op.drop_column("a06_deadline_event", "prior_dispute_facts", schema="public")

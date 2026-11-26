@@ -1,19 +1,33 @@
 from __future__ import annotations
 
 import re
-from uuid import UUID
+from datetime import datetime, timezone
+from decimal import Decimal
+from uuid import UUID, uuid4
 
 from langchain_core.documents import Document
 from sqlalchemy.orm import Session
 
-from backend.app.modules.provider_preidr.agents.contract_pricing.schemas import (
+from backend.app.modules.provider_preidr.agents.a11_contract_pricing.schemas import (
     ClaimLinePricingMatchStatus,
+    BenchmarkVerificationRequest,
+    BenchmarkVerificationResponse,
     ClaimLinePricingReview,
     ContractDocumentAssessment,
     ContractPricingRequest,
     ContractPricingResponse,
     ContractPricingResultStatus,
     PricingTermCandidate,
+    PricingCandidateQueueResponse,
+    PricingCandidateReviewResponse,
+    PricingCandidateReviewStatus,
+    PricingExtractionSummary,
+)
+from backend.app.modules.provider_preidr.agents.a11_contract_pricing.candidate_repository import (
+    ContractPricingCandidateRepository,
+)
+from backend.app.modules.provider_preidr.agents.a11_contract_pricing.pricing_candidate_extractor import (
+    PricingCandidateExtractor,
 )
 from backend.app.modules.provider_preidr.services.document_intelligence.document_classifier import (
     DocumentClassifier,
@@ -23,6 +37,16 @@ from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_re
 )
 from backend.app.modules.provider_preidr.services.contract_pricing.claim_line_repository import (
     DisputeClaimLineRepository,
+)
+from backend.app.modules.provider_preidr.agents.a03_underpayment_detection.contractual_benchmark_db_repository import (
+    DatabaseContractualBenchmarkRepository,
+)
+from backend.app.modules.provider_preidr.schemas.underpayment import (
+    BenchmarkVerificationStatus,
+    VerifiedContractBenchmark,
+)
+from backend.app.modules.provider_preidr.services.document_processing.repository import (
+    DocumentRepository,
 )
 
 
@@ -53,9 +77,14 @@ class ContractPricingAgent:
         r"\d+(?:\.\d+)?\s?%)"
     )
 
-    def __init__(self, retrieval_service: EvidenceRetrievalService | None = None):
+    def __init__(
+        self,
+        retrieval_service: EvidenceRetrievalService | None = None,
+        candidate_extractor: PricingCandidateExtractor | None = None,
+    ):
         self.retrieval_service = retrieval_service
         self.classifier = DocumentClassifier()
+        self.candidate_extractor = candidate_extractor or PricingCandidateExtractor()
 
     def analyze_dispute(
         self,
@@ -151,10 +180,17 @@ class ContractPricingAgent:
                     contract_ids.add(document_id)
 
             candidates: list[PricingTermCandidate] = []
+            extraction_runs: list[dict[str, object]] = []
             for document_id in sorted(contract_ids):
                 source_doc = document_by_id[document_id]
                 for chunk in chunks_by_document.get(document_id, []):
-                    candidates.extend(self._extract_candidates(source_doc, chunk))
+                    extracted, extraction_metadata = self.candidate_extractor.extract(
+                        source_doc=source_doc,
+                        chunk=chunk,
+                        deterministic_fallback=self._extract_candidates,
+                    )
+                    candidates.extend(extracted)
+                    extraction_runs.append(extraction_metadata)
 
             claim_line_rows = DisputeClaimLineRepository(db).find_for_dispute(
                 request.dispute_id
@@ -194,10 +230,330 @@ class ContractPricingAgent:
                 claim_line_reviews=claim_line_reviews,
                 evaluated_document_ids=[doc.document_id for doc in documents],
                 limitations=limitations,
+                extraction=PricingExtractionSummary(
+                    ai_used=any(bool(run.get("used_ai")) for run in extraction_runs),
+                    provider=(
+                        "OLLAMA"
+                        if any(bool(run.get("used_ai")) for run in extraction_runs)
+                        else None
+                    ),
+                    model=(
+                        self.candidate_extractor.model
+                        if any(bool(run.get("used_ai")) for run in extraction_runs)
+                        else None
+                    ),
+                    prompt_version=(
+                        extraction_runs[0].get("prompt_version")
+                        if extraction_runs
+                        and any(bool(run.get("used_ai")) for run in extraction_runs)
+                        else None
+                    ),
+                    fallback_used=any(
+                        bool(run.get("fallback_used")) for run in extraction_runs
+                    ),
+                    fallback_reasons=sorted(
+                        {
+                            str(run["fallback_reason"])
+                            for run in extraction_runs
+                            if run.get("fallback_reason")
+                        }
+                    ),
+                ),
             )
         finally:
             if self.retrieval_service is None:
                 retrieval.close()
+
+    @staticmethod
+    def persist_analysis_candidates(
+        *,
+        response: ContractPricingResponse,
+        organization_id: UUID,
+        db: Session,
+    ) -> ContractPricingResponse:
+        """Persist candidates generated by a successful API analysis."""
+        source_hashes: dict[UUID, str] = {}
+        document_repository = DocumentRepository()
+        for document_id in set(response.evaluated_document_ids):
+            record = document_repository.find_by_id(
+                document_id=str(document_id),
+                organization_id=str(organization_id),
+            )
+            if (
+                record is None
+                or str(record.get("dispute_id")) != str(response.dispute_id)
+            ):
+                raise ValueError(
+                    "A candidate source document is outside the authorized dispute."
+                )
+            source_hash = record.get("content_sha256")
+            if not isinstance(source_hash, str) or not re.fullmatch(
+                r"[a-fA-F0-9]{64}", source_hash
+            ):
+                raise ValueError(
+                    f"Source document {document_id} has no valid SHA-256 checksum."
+                )
+            source_hashes[document_id] = source_hash
+
+        candidate_repository = ContractPricingCandidateRepository(db, organization_id)
+        candidate_repository.mark_stale_candidates(
+            dispute_id=response.dispute_id,
+            current_source_hashes=source_hashes,
+        )
+        candidates = candidate_repository.persist_candidates(
+            dispute_id=response.dispute_id,
+            candidates=response.candidates,
+            source_hashes=source_hashes,
+        ) if response.candidates else []
+        persisted_by_identity = {
+            ContractPricingAgent._candidate_identity(candidate): candidate
+            for candidate in candidates
+        }
+        claim_line_reviews = [
+            review.model_copy(
+                update={
+                    "matched_terms": [
+                        persisted_by_identity.get(
+                            ContractPricingAgent._candidate_identity(candidate),
+                            candidate,
+                        )
+                        for candidate in review.matched_terms
+                    ]
+                }
+            )
+            for review in response.claim_line_reviews
+        ]
+        return response.model_copy(
+            update={
+                "candidates": candidates,
+                "claim_line_reviews": claim_line_reviews,
+            }
+        )
+
+    @staticmethod
+    def _candidate_identity(candidate: PricingTermCandidate) -> tuple:
+        return (
+            candidate.document_id,
+            candidate.page_number,
+            candidate.chunk_id,
+            candidate.chunk_index,
+            candidate.term_kind,
+            candidate.candidate_value,
+            candidate.source_text,
+        )
+
+    @staticmethod
+    def _require_source_amount(candidate: PricingTermCandidate, amount: Decimal) -> None:
+        dollar_amount = r"\$\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?"
+        source_amounts = {
+            match.group() for match in re.finditer(
+                rf"(?<![\w$−-]){dollar_amount}(?![\w%]|[.,]\d)",
+                candidate.source_text,
+            )
+        }
+        for value in (candidate.candidate_value or "").split(";"):
+            value = value.strip()
+            if value in source_amounts and Decimal(value[1:].strip().replace(",", "")) == amount:
+                return
+        raise ValueError("The approved amount must match an explicit dollar amount in the candidate source passage.")
+
+    def verify_candidate(
+        self,
+        *,
+        request: BenchmarkVerificationRequest,
+        organization_id: UUID,
+        reviewer_id: UUID,
+        db: Session,
+    ) -> BenchmarkVerificationResponse:
+        """Persist a human-confirmed pricing benchmark for A03 consumption."""
+        candidate_repository = ContractPricingCandidateRepository(
+            db, organization_id
+        )
+        stored_record = candidate_repository.get_candidate_for_update(
+            dispute_id=request.dispute_id,
+            candidate_id=request.candidate_id,
+        )
+        if stored_record is None:
+            raise ValueError("The pricing candidate was not found in this dispute.")
+        if stored_record.review_status != "PENDING_REVIEW":
+            raise ValueError("Only pending pricing candidates can be verified.")
+        stored_candidate = PricingTermCandidate.model_validate(
+            stored_record.candidate_data
+        )
+
+        analysis = self.analyze_dispute(
+            request=ContractPricingRequest(dispute_id=request.dispute_id),
+            organization_id=organization_id,
+            db=db,
+        )
+
+        candidate = next(
+            (
+                item
+                for item in analysis.candidates
+                if item.document_id == stored_candidate.document_id
+                and item.page_number == stored_candidate.page_number
+                and item.chunk_id == stored_candidate.chunk_id
+                and item.chunk_index == stored_candidate.chunk_index
+                and item.term_kind == stored_candidate.term_kind
+                and item.candidate_value == stored_candidate.candidate_value
+                and item.source_text == stored_candidate.source_text
+            ),
+            None,
+        )
+        if candidate is None:
+            raise ValueError(
+                "The submitted pricing candidate is not present in the current "
+                "A09 results for this dispute. Re-run analysis and review the "
+                "current source passage."
+            )
+
+        self._require_source_amount(candidate, request.expected_allowed_amount)
+
+        if request.provider_identifier is not None:
+            raise ValueError(
+                "A03's current A02 snapshot does not contain provider identity. "
+                "Provider-specific terms cannot yet be handed off safely."
+            )
+
+        if not request.payer_wide_applicability_confirmed:
+            raise ValueError(
+                "Confirm that this rate is payer-wide before registering it "
+                "for A03. Provider-specific applicability is not available "
+                "in the current A02 snapshot."
+            )
+
+        matched_claim_line = any(
+            line.service_code == request.service_code
+            and candidate in line.matched_terms
+            for line in analysis.claim_line_reviews
+        )
+        if not matched_claim_line:
+            raise ValueError(
+                "The selected service code must match a canonical dispute "
+                "claim line in this source passage."
+            )
+
+        source_document = DocumentRepository().find_by_id(
+            document_id=str(candidate.document_id),
+            organization_id=str(organization_id),
+        )
+        if (
+            source_document is None
+            or str(source_document.get("dispute_id")) != str(request.dispute_id)
+            or source_document.get("content_sha256") != stored_record.source_document_hash
+        ):
+            raise ValueError(
+                "The candidate source document is outside the authorized dispute."
+            )
+
+        source_hash = source_document.get("content_sha256")
+        if not isinstance(source_hash, str) or not re.fullmatch(
+            r"[a-fA-F0-9]{64}", source_hash
+        ):
+            raise ValueError(
+                "The source document has no valid SHA-256 checksum."
+            )
+
+        verified_at = datetime.now(timezone.utc)
+        benchmark = VerifiedContractBenchmark(
+            benchmark_id=uuid4(),
+            benchmark_version=1,
+            organization_id=organization_id,
+            verified_by=reviewer_id,
+            verified_at=verified_at,
+            source_page=candidate.page_number,
+            source_chunk_id=candidate.chunk_id,
+            source_text=candidate.source_text,
+            source_type=request.source_type,
+            verification_status=BenchmarkVerificationStatus.VERIFIED,
+            source_document_id=candidate.document_id,
+            source_document_hash=source_hash,
+            payer_identifier=request.payer_identifier,
+            provider_identifier=request.provider_identifier,
+            service_code=request.service_code,
+            modifiers=request.modifiers,
+            effective_from=request.effective_from,
+            effective_to=request.effective_to,
+            currency=request.currency,
+            expected_allowed_amount=request.expected_allowed_amount,
+            expected_amount_basis=request.expected_amount_basis,
+        )
+        DatabaseContractualBenchmarkRepository(
+            db,
+            organization_id=organization_id,
+        ).add_benchmark(benchmark)
+        candidate_repository.mark_verified(
+            stored_record,
+            reviewer_id=reviewer_id,
+            benchmark_id=benchmark.benchmark_id,
+            benchmark_version=benchmark.benchmark_version,
+        )
+
+        return BenchmarkVerificationResponse(
+            dispute_id=request.dispute_id,
+            benchmark=benchmark,
+            candidate=candidate.model_copy(
+                update={
+                    "candidate_id": stored_record.candidate_id,
+                    "review_status": PricingCandidateReviewStatus.VERIFIED,
+                }
+            ),
+        )
+
+    @staticmethod
+    def list_candidates(
+        *,
+        dispute_id: UUID,
+        organization_id: UUID,
+        db: Session,
+        review_status: PricingCandidateReviewStatus | None = None,
+    ) -> PricingCandidateQueueResponse:
+        records = ContractPricingCandidateRepository(db, organization_id).list_candidates(
+            dispute_id=dispute_id,
+            review_status=review_status.value if review_status else None,
+        )
+        candidates = [
+            PricingTermCandidate.model_validate(record.candidate_data).model_copy(
+                update={
+                    "candidate_id": record.candidate_id,
+                    "review_status": PricingCandidateReviewStatus(record.review_status),
+                }
+            )
+            for record in records
+        ]
+        return PricingCandidateQueueResponse(
+            dispute_id=dispute_id,
+            candidates=candidates,
+        )
+
+    @staticmethod
+    def reject_candidate(
+        *,
+        dispute_id: UUID,
+        candidate_id: UUID,
+        organization_id: UUID,
+        reviewer_id: UUID,
+        db: Session,
+    ) -> PricingCandidateReviewResponse:
+        repository = ContractPricingCandidateRepository(db, organization_id)
+        record = repository.get_candidate_for_update(
+            dispute_id=dispute_id,
+            candidate_id=candidate_id,
+        )
+        if record is None:
+            raise ValueError("The pricing candidate was not found in this dispute.")
+        repository.mark_rejected(record, reviewer_id=reviewer_id)
+        candidate = PricingTermCandidate.model_validate(record.candidate_data).model_copy(
+            update={
+                "candidate_id": record.candidate_id,
+                "review_status": PricingCandidateReviewStatus.REJECTED,
+            }
+        )
+        return PricingCandidateReviewResponse(
+            dispute_id=dispute_id,
+            candidate=candidate,
+        )
 
     @classmethod
     def _extract_candidates(cls, source_doc, chunk) -> list[PricingTermCandidate]:

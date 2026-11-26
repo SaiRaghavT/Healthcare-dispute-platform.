@@ -1,16 +1,19 @@
 from datetime import date
+from decimal import Decimal
 from uuid import UUID
 
-from backend.app.modules.provider_preidr.agents.contract_pricing import agent as agent_module
-from backend.app.modules.provider_preidr.agents.contract_pricing.agent import (
+import pytest
+
+from backend.app.modules.provider_preidr.agents.a11_contract_pricing import agent as agent_module
+from backend.app.modules.provider_preidr.agents.a11_contract_pricing.agent import (
     ContractPricingAgent,
 )
-from backend.app.modules.provider_preidr.agents.contract_pricing.schemas import (
+from backend.app.modules.provider_preidr.agents.a11_contract_pricing.schemas import (
     ClaimLinePricingMatchStatus,
     ContractPricingRequest,
     PricingTermCandidate,
 )
-from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas import (
     EvidenceDocumentInput,
 )
 from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_matcher import (
@@ -70,6 +73,29 @@ def make_claim_line(service_code="99213"):
         "units": 1,
         "currency": "USD",
     }
+
+
+@pytest.mark.parametrize(
+    ("source_value", "candidate_value", "approved_amount", "matches"),
+    [
+        ("$1,250.50", "$1,250.50; 90%", "1250.50", True),
+        ("$150.00", "$150.00", "200.00", False),
+        ("$150.00", "$200.00", "200.00", False),
+        ("$150.005", "$150.00", "150.00", False),
+        ("90%", "90%", "90", False),
+    ],
+)
+def test_benchmark_approval_requires_an_explicit_source_amount(
+    source_value, candidate_value, approved_amount, matches
+):
+    candidate = make_candidate(
+        source_text=f"CPT 99213 reimbursement rate: {source_value}."
+    ).model_copy(update={"candidate_value": candidate_value})
+    if matches:
+        ContractPricingAgent._require_source_amount(candidate, Decimal(approved_amount))
+    else:
+        with pytest.raises(ValueError, match="explicit dollar amount"):
+            ContractPricingAgent._require_source_amount(candidate, Decimal(approved_amount))
 
 
 def test_candidate_keeps_table_heading_row_and_source_reference_together():

@@ -25,6 +25,9 @@ from .batch_assessment import BatchAssessmentRecord
 from .carc_rarc_assessment import CarcRarcAssessmentRecord
 from .idr_eligibility_determination import IdrEligibilityDeterminationRecord
 from .evidence_readiness import EvidenceReadinessReview
+from .contract_pricing import ContractPricingCandidateRecord
+from .financial_analysis import FinancialConsolidationRecord
+from .negotiation_strategy import NegotiationStrategyRecord
 
 from .analysis import (
     ClaimAnalysis,
@@ -94,6 +97,8 @@ __all__ = [
     # A05 Federal IDR Eligibility
     "IdrEligibilityDeterminationRecord",
 
-    # A10 Evidence Readiness
-    "EvidenceReadinessReview",
+    # A11 pricing candidates, A12 consolidations, and A13 strategies
+    "ContractPricingCandidateRecord",
+    "FinancialConsolidationRecord",
+    "NegotiationStrategyRecord",
 ]

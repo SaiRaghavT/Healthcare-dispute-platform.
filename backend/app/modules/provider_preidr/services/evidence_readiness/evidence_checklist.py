@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Iterable
 
-from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas import (
     EvidenceCategory,
     EvidenceChecklistRequirement,
     EvidenceStage,

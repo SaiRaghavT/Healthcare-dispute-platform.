@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from backend.app.modules.provider_preidr.agents.document_intelligence.agent import (
+from backend.app.modules.provider_preidr.agents.a09_document_intelligence.agent import (
     DocumentIntelligenceAgent,
 )
 from backend.app.modules.provider_preidr.schemas.document_intelligence import (

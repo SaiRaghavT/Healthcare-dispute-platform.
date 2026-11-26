@@ -6,9 +6,9 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import column, func, select, table
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from backend.app.modules.provider_preidr.agents.a03_underpayment_detection.benchmark_resolver import (
     BenchmarkResolutionResult,
@@ -53,11 +53,16 @@ class DatabaseContractualBenchmarkRepository(
     transaction.
     """
 
-    def __init__(self, db: Session) -> None:
+    def __init__(
+        self,
+        db: Session,
+        organization_id: UUID | None = None,
+    ) -> None:
         if db is None:
             raise ValueError("A database session is required")
 
         self.db = db
+        self.organization_id = organization_id
 
     # ------------------------------------------------------------------
     # Normalization and validation
@@ -131,6 +136,12 @@ class DatabaseContractualBenchmarkRepository(
             {
                 "benchmark_id": record.benchmark_id,
                 "benchmark_version": record.benchmark_version,
+                "organization_id": record.organization_id,
+                "verified_by": record.verified_by,
+                "verified_at": record.verified_at,
+                "source_page": record.source_page,
+                "source_chunk_id": record.source_chunk_id,
+                "source_text": record.source_text,
                 "source_type": record.source_type,
                 "verification_status": record.verification_status,
                 "source_document_id": record.source_document_id,
@@ -155,6 +166,12 @@ class DatabaseContractualBenchmarkRepository(
         return {
             "benchmark_id": benchmark.benchmark_id,
             "benchmark_version": benchmark.benchmark_version,
+            "organization_id": benchmark.organization_id,
+            "verified_by": benchmark.verified_by,
+            "verified_at": benchmark.verified_at,
+            "source_page": benchmark.source_page,
+            "source_chunk_id": benchmark.source_chunk_id,
+            "source_text": benchmark.source_text,
             "source_type": cls._enum_value(benchmark.source_type),
             "verification_status": cls._enum_value(
                 benchmark.verification_status
@@ -184,6 +201,12 @@ class DatabaseContractualBenchmarkRepository(
         stmt = select(ContractualBenchmarkRecord).where(
             ContractualBenchmarkRecord.benchmark_id == benchmark_id
         )
+
+        if self.organization_id is not None:
+            stmt = stmt.where(
+                ContractualBenchmarkRecord.organization_id
+                == self.organization_id
+            )
 
         if version is not None:
             stmt = stmt.where(
@@ -219,6 +242,18 @@ class DatabaseContractualBenchmarkRepository(
         """
 
         model = self._validate_benchmark(benchmark)
+        if self.organization_id is not None:
+            if model.organization_id != self.organization_id:
+                raise ValueError(
+                    "Benchmark organization does not match repository scope."
+                )
+            if (
+                model.verification_status == BenchmarkVerificationStatus.VERIFIED
+                and (model.verified_by is None or model.verified_at is None)
+            ):
+                raise ValueError(
+                    "A verified benchmark requires reviewer and verification time."
+                )
         values = self._record_values(model)
 
         existing = self._get_record(
@@ -314,6 +349,15 @@ class DatabaseContractualBenchmarkRepository(
         norm_payer = self._normalize_identifier(payer_identifier)
         norm_code = self._normalize_identifier(service_code)
         norm_currency = self._normalize_identifier(currency)
+        version_record = aliased(ContractualBenchmarkRecord)
+        latest_version = (
+            select(func.max(version_record.benchmark_version))
+            .where(
+                version_record.benchmark_id
+                == ContractualBenchmarkRecord.benchmark_id
+            )
+            .scalar_subquery()
+        )
 
         stmt = select(ContractualBenchmarkRecord).where(
             func.upper(
@@ -323,6 +367,7 @@ class DatabaseContractualBenchmarkRepository(
                 func.trim(ContractualBenchmarkRecord.service_code)
             ) == norm_code,
             ContractualBenchmarkRecord.currency == norm_currency,
+            ContractualBenchmarkRecord.benchmark_version == latest_version,
             ContractualBenchmarkRecord.effective_from <= service_date,
             (
                 ContractualBenchmarkRecord.effective_to.is_(None)
@@ -333,10 +378,41 @@ class DatabaseContractualBenchmarkRepository(
             ),
         )
 
+        if self.organization_id is not None:
+            stmt = stmt.where(
+                ContractualBenchmarkRecord.organization_id
+                == self.organization_id
+            )
+
         if verified_only:
             stmt = stmt.where(
                 ContractualBenchmarkRecord.verification_status
                 == BenchmarkVerificationStatus.VERIFIED.value
+            )
+            if self.organization_id is not None:
+                stmt = stmt.where(
+                    ContractualBenchmarkRecord.verified_by.is_not(None),
+                    ContractualBenchmarkRecord.verified_at.is_not(None),
+                )
+            document = table(
+                "document",
+                column("document_id"),
+                column("organization_id"),
+                column("content_sha256"),
+                schema="public",
+            )
+            current_source = (
+                select(document.c.document_id)
+                .where(
+                    document.c.document_id == ContractualBenchmarkRecord.source_document_id,
+                    document.c.organization_id == ContractualBenchmarkRecord.organization_id,
+                    func.lower(document.c.content_sha256)
+                    == func.lower(ContractualBenchmarkRecord.source_document_hash),
+                )
+                .exists()
+            )
+            stmt = stmt.where(
+                ContractualBenchmarkRecord.organization_id.is_(None) | current_source
             )
 
         records = self.db.execute(stmt).scalars().all()

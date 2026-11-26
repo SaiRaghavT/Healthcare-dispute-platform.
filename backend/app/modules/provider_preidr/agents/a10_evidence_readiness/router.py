@@ -7,10 +7,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from backend.app.modules.provider_preidr.agents.evidence_readiness.agent import (
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.agent import (
     EvidenceReadinessAgent,
 )
-from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas import (
     EvidenceReadinessRequest,
     EvidenceReadinessReviewRequest,
     EvidenceReadinessReviewHistory,

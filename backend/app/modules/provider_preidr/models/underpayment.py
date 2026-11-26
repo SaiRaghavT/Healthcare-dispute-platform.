@@ -22,6 +22,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -114,6 +115,14 @@ class ContractualBenchmarkRecord(Base):
             "verification_status",
         ),
         Index(
+            "idx_contractual_benchmark_org_status_lookup",
+            "organization_id",
+            "verification_status",
+            "payer_identifier",
+            "service_code",
+            "currency",
+        ),
+        Index(
             "idx_contractual_benchmark_provider",
             "provider_identifier",
         ),
@@ -154,6 +163,23 @@ class ContractualBenchmarkRecord(Base):
         server_default=text("'PENDING_REVIEW'"),
     )
 
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("public.organization.organization_id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+
+    verified_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("public.app_user.user_id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+
+    verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
     source_document_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         nullable=False,
@@ -163,6 +189,12 @@ class ContractualBenchmarkRecord(Base):
         String(64),
         nullable=False,
     )
+
+    source_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    source_chunk_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+
+    source_text: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     payer_identifier: Mapped[str] = mapped_column(
         String(255),

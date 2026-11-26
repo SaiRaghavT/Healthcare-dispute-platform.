@@ -5,7 +5,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.app.modules.provider_preidr.agents.evidence_readiness.schemas import (
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas import (
     DocumentProcessingStatus,
     EvidenceCategory,
     EvidenceChecklistRequirement,
@@ -33,7 +33,7 @@ from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_se
 from backend.app.modules.provider_preidr.services.evidence_readiness.evidence_checklist import (
     get_evidence_checklist,
 )
-from backend.app.modules.provider_preidr.agents.evidence_readiness import router as evidence_router
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness import router as evidence_router
 from backend.app.modules.provider_preidr.services.provider_context import (
     ProviderContext,
     get_provider_context,

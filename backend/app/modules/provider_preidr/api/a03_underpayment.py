@@ -201,7 +201,10 @@ def _execute_a03_for_analysis(
 
     try:
         # 1. Resolve benchmarks from the live database repository
-        benchmark_repo = DatabaseContractualBenchmarkRepository(db)
+        benchmark_repo = DatabaseContractualBenchmarkRepository(
+            db,
+            organization_id=provider_org_id,
+        )
         service = UnderpaymentService(benchmark_repository=benchmark_repo)
 
         # 2. Execute assessment against authoritative A02 snapshot
