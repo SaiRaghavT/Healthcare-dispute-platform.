@@ -38,6 +38,9 @@ MIGRATIONS = [
     ROOT_DIR / "backend" / "migrations" / "004_add_authentication_and_tenants.sql",
     ROOT_DIR / "backend" / "migrations" / "005_create_claim_lifecycle.sql",
     ROOT_DIR / "backend" / "migrations" / "006_add_crm_handoff_and_negotiation.sql",
+    ROOT_DIR / "backend" / "migrations" / "007_add_dispute_embeddings.sql",
+    ROOT_DIR / "backend" / "migrations" / "008_add_rule_configurations.sql",
+    ROOT_DIR / "backend" / "migrations" / "009_expand_rule_onboarding_and_demo.sql",
 ]
 
 DEV_ISSUER = os.getenv("OIDC_ISSUER", "http://127.0.0.1:8081")
@@ -101,13 +104,25 @@ def verify_active_database(cur):
 
 
 def apply_migrations(conn):
-    """Apply migrations 001 - 006 safely to healthcare_dispute_dev_db only."""
+    """Apply migrations 001 - 009 safely to healthcare_dispute_dev_db only."""
     with conn.cursor() as cur:
         verify_active_database(cur)
         cur.execute(
-            "SELECT to_regclass('organizations'), to_regclass('claims'), to_regclass('crm_dispute_cases')"
+            """
+            SELECT
+                to_regclass('organizations'),
+                to_regclass('claims'),
+                to_regclass('crm_dispute_cases'),
+                to_regclass('dispute_embeddings'),
+                to_regclass('tenant_rule_configurations'),
+                EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_name = 'tenant_rule_configurations'
+                      AND column_name = 'rule_origin'
+                )
+            """
         )
-        orgs, claims_tbl, crm_cases_tbl = cur.fetchone()
+        orgs, claims_tbl, crm_cases_tbl, emb_tbl, rules_tbl, has_rule_origin = cur.fetchone()
         pending = []
         if orgs is None:
             pending = list(MIGRATIONS)
@@ -116,8 +131,14 @@ def apply_migrations(conn):
                 pending.append(ROOT_DIR / "backend" / "migrations" / "005_create_claim_lifecycle.sql")
             if crm_cases_tbl is None:
                 pending.append(ROOT_DIR / "backend" / "migrations" / "006_add_crm_handoff_and_negotiation.sql")
+            if emb_tbl is None:
+                pending.append(ROOT_DIR / "backend" / "migrations" / "007_add_dispute_embeddings.sql")
+            if rules_tbl is None:
+                pending.append(ROOT_DIR / "backend" / "migrations" / "008_add_rule_configurations.sql")
+            if not has_rule_origin:
+                pending.append(ROOT_DIR / "backend" / "migrations" / "009_expand_rule_onboarding_and_demo.sql")
         if not pending:
-            print(f"[*] Migrations already applied to {TARGET_DEV_DB}.")
+            print(f"[*] All migrations (001-009) already applied to {TARGET_DEV_DB}.")
             return
 
         print(f"[*] Applying migrations to {TARGET_DEV_DB}...")
@@ -129,6 +150,43 @@ def apply_migrations(conn):
             cur.execute(sql)
     conn.commit()
     print("[+] Migrations successfully applied.")
+
+
+def reset_synthetic_demo_data(conn):
+    """Safely clear synthetic demo transaction rows in healthcare_dispute_dev_db only."""
+    print(f"[*] Resetting synthetic demo records in {TARGET_DEV_DB}...")
+    tenant_ids = [TENANT_A_ID, TENANT_B_ID]
+    with conn.cursor() as cur:
+        verify_active_database(cur)
+        for table in (
+            "rule_configuration_audit_events",
+            "tenant_rule_configurations",
+            "crm_negotiation_events",
+            "crm_dispute_cases",
+            "dispute_embeddings",
+        ):
+            cur.execute(f"DELETE FROM {table} WHERE organization_id = ANY(%s)", (tenant_ids,))
+        cur.execute(
+            "DELETE FROM workflow_execution_events WHERE workflow_id IN (SELECT id FROM workflow_executions WHERE organization_id = ANY(%s))",
+            (tenant_ids,),
+        )
+        cur.execute("DELETE FROM workflow_executions WHERE organization_id = ANY(%s)", (tenant_ids,))
+        cur.execute(
+            "DELETE FROM dispute_audit_history WHERE dispute_id IN (SELECT id FROM disputes WHERE organization_id = ANY(%s))",
+            (tenant_ids,),
+        )
+        cur.execute("DELETE FROM disputes WHERE organization_id = ANY(%s)", (tenant_ids,))
+        for table in (
+            "claim_remittances",
+            "simulated_claim_payments",
+            "claim_adjudications",
+            "claim_lifecycle_events",
+            "claim_workflow_executions",
+            "claims",
+        ):
+            cur.execute(f"DELETE FROM {table} WHERE organization_id = ANY(%s)", (tenant_ids,))
+    conn.commit()
+    print("[+] Synthetic demo transaction records cleared; organizations and memberships preserved.")
 
 
 def seed_synthetic_dev_data(conn, issuer: str):
@@ -181,6 +239,11 @@ def main():
         default=DEV_ISSUER,
         help="OIDC issuer URL (default: http://127.0.0.1:8081)",
     )
+    parser.add_argument(
+        "--reset-demo-data",
+        action="store_true",
+        help="Safely delete synthetic demo transaction rows in healthcare_dispute_dev_db and re-seed memberships.",
+    )
     args = parser.parse_args()
 
     if args.target_db != TARGET_DEV_DB:
@@ -202,7 +265,11 @@ def main():
         # 3. Apply migrations with safety checks
         apply_migrations(conn)
 
-        # 4. Seed synthetic test data with safety checks
+        # 4. Optional synthetic demo transaction reset
+        if args.reset_demo_data:
+            reset_synthetic_demo_data(conn)
+
+        # 5. Seed synthetic test data with safety checks
         seed_synthetic_dev_data(conn, args.issuer)
 
         print("\n[SUCCESS] Development database is fully configured and ready for local testing.")

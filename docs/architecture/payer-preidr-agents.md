@@ -1,5 +1,7 @@
 # Additional payer Pre-IDR agents
 
+> **Note:** For the complete updated 16-agent catalog (`PY-01`–`PY-16` plus `CL-01`–`CL-03`), Groq + local Sentence Transformers AI integration, and system architecture, see [Agent Catalog](../agents/agent-catalog.md) and [System Architecture](system-architecture.md).
+
 The workflow runs PY-09, PY-10, and PY-14 after PY-06 and before finalization.
 Their results are part of the encrypted workflow checkpoint; no agent-specific
 table or migration is required.

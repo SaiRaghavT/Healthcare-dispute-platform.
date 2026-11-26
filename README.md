@@ -1,62 +1,85 @@
 # Healthcare Dispute Platform
 
-Payer claims and Pre-IDR dispute workflow platform. The backend persists
-tenant-scoped claims, simulated payments, remittances, disputes, workflow
-checkpoints, and reviewer actions in PostgreSQL. The CRM connects to protected
-backend APIs for both claim and dispute lifecycles.
+Payer Claims Lifecycle (`CL-01`–`CL-03`), Payer Pre-IDR 16-Agent Engine (`PY-01`–`PY-16`), and Payer CRM Negotiation / IDR Workspace.
 
-## Repository layout
+The platform executes separated claim-intake/adjudication/remittance workflows and Pre-IDR dispute workflows via LangGraph, persists encrypted checkpoints and audit trails in PostgreSQL, runs Groq LLM inference (`openai/gpt-oss-120b` configurable) + local Sentence Transformers embeddings (`sentence-transformers/all-MiniLM-L6-v2`) under a `SYNTHETIC_ONLY` data policy, and exposes a 9-screen React CRM (`apps/payer-portal`).
 
-- `backend/app/api/` contains authenticated FastAPI endpoints for dispute intake,
-  document analysis, claim reconciliation, data validation, workflow execution,
-  result retrieval, and reviewer lifecycle actions.
-- `backend/app/modules/payer_preidr/agents/` contains PY-01, PY-02, PY-03,
-  PY-04, PY-06, PY-09, PY-10, and PY-14. PY-05, PY-07, PY-08, PY-11, PY-12,
-  PY-13, PY-15, and PY-16 are not implemented.
-- `backend/app/modules/payer_preidr/graph/preidr_workflow_graph.py` coordinates
-  the eight implemented agents, checkpoints their outputs, and finalizes a
-  completed, partial, or failed workflow.
-- `backend/app/modules/claim_lifecycle/` implements CL-01 claim intake and
-  validation, CL-02 adjudication and payment calculation, and CL-03 simulated
-  payment and remittance generation. Claim decisions are explicit inputs; no
-  payer coverage policy is inferred by the agents.
-- `backend/app/api/claims.py` exposes authenticated, tenant-scoped claims,
-  adjudication, simulated payment, remittance, and formal dispute initiation
-  APIs. A claim is linked to Pre-IDR only after provider initiation is recorded.
-- `backend/app/core/llm/` provides shared optional OpenAI-compatible enrichment,
-  environment configuration, structured output validation, and PHI redaction.
-- `apps/payer-portal/` contains the API-connected CRM for Dashboard, Claims,
-  Payments, Remittance, Disputes, Agent Monitoring, and Reports. It supports
-  OIDC Authorization Code + PKCE and keeps access/refresh tokens in memory.
-- `backend/migrations/` contains ordered database migrations. Do not apply them
-  to an existing database without checking which migrations have already run.
-  Migration `005_create_claim_lifecycle.sql` adds claim lifecycle tables and an
-  optional claim reference on disputes without replacing existing tables or rows.
+---
 
-For detailed workflow, authentication, tenant, and data-handling notes, see
-[`docs/architecture/production-hardening.md`](docs/architecture/production-hardening.md)
-and [`docs/architecture/payer-preidr-agents.md`](docs/architecture/payer-preidr-agents.md).
+## Documentation Index
 
-## Run locally
+| Document | Contents |
+|---|---|
+| [System Architecture](docs/architecture/system-architecture.md) | Frontend, FastAPI backend, LangGraph graphs, PostgreSQL schema (`001`–`009`), OIDC/RBAC, tenant isolation, Groq + local embeddings, CRM Handoff & Negotiation Workspace |
+| [Workflow Diagrams](docs/workflows/workflow-diagrams.md) | Mermaid diagrams & routing specs for A. Claim Lifecycle (`CL-01`–`CL-03`), B. Formal Dispute Initiation, C. Pre-IDR (`PY-01`–`PY-16`), D. CRM Review, Negotiation, Settlement & IDR |
+| [Agent Catalog](docs/agents/agent-catalog.md) | Detailed input, processing logic, output, downstream target, technology, AI involvement, and human-review triggers for `PY-01`–`PY-16` and `CL-01`–`CL-03` |
+| [Demo Runbook & 10 Scenarios](docs/demo/demo-scenarios.md) | Repeatable local startup, DB setup/reset, synthetic rule onboarding, and 10 end-to-end test scenarios |
+| [Security & Limitations](docs/security/security-and-limitations.md) | Local OIDC vs production IdP, RBAC roles, tenant isolation, human IDR gates, Groq free-tier limits, unapproved rule list, and prototype-only warnings |
+| [Production Hardening Notes](docs/architecture/production-hardening.md) | Deployment, idempotency, worker isolation, Fernet key management, and readiness checks |
 
-### Backend
+---
 
-From the repository root, install dependencies and run the API:
+## Repository Layout
+
+- `backend/app/main.py` — FastAPI entrypoint registering agent, workflow, claim lifecycle, CRM, rule configuration, tenant admin, and auth config routers plus `/health` and `/ready`.
+- `backend/app/api/` — Authenticated FastAPI routers (`claims.py`, `preidr_workflow.py`, `crm.py`, `rule_configurations.py`, `tenant_admin.py`, `auth_config.py`, plus standalone agent routers).
+- `backend/app/core/` — OIDC JWT verification + Postgres-backed RBAC (`authorization.py`), Postgres connection pooling (`database.py`), upload limits, Fernet encryption, and shared AI/embedding framework (`core/llm/`).
+- `backend/app/modules/claim_lifecycle/` — `CL-01` (Claim Intake), `CL-02` (Adjudication), `CL-03` (Simulated Payment & Remittance), LangGraph state machine, and repository.
+- `backend/app/modules/payer_preidr/` — All 16 agents (`PY-01` through `PY-16`), [agent_registry.py](backend/app/modules/payer_preidr/agent_registry.py), [preidr_workflow_graph.py](backend/app/modules/payer_preidr/graph/preidr_workflow_graph.py), rule governance service (`rule_configuration_service.py`), and encrypted workflow checkpointing.
+- `backend/app/modules/payer_crm/` — Handoff builder (`handoff_service.py`), negotiation/settlement/IDR state machine (`negotiation_service.py`), and CRM repository.
+- `backend/migrations/` — Ordered SQL migrations `001` through `009`.
+- `backend/config/rules/` — Validated rule templates (`PY-05`–`PY-16`) and labeled `synthetic_demo_bundle.json` (`PREIDR-SYNTHETIC-DEMO-V1`).
+- `apps/payer-portal/` — React + Vite Payer CRM supporting Dashboard, Claims, Payments, Remittance, Disputes, Negotiation Workspace, Agent Monitoring, Rule Configs, and Reports.
+- `scripts/` — Isolated dev DB bootstrap/reset (`setup_dev_database.py`) and local OIDC/JWKS mock server (`dev_oidc_server.py`).
+
+---
+
+## Quick Start (Local Development Demo)
+
+> **Important:** Store real secrets only in an uncommitted root `.env` (never copy keys into docs or frontend env). Use `.env.example` as a structural reference without overwriting your `.env`.
+
+### 1. Python Environment & Isolated Development Database
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python -m uvicorn backend.app.main:app --reload
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-The backend reads database settings from the root `.env`. Protected `/api/`
-routes require a valid bearer token and active tenant membership. Configure the
-OIDC settings and provision a tenant before expecting API calls to succeed.
-`/health` is a liveness check; `/ready` also checks authentication and required
-database migrations.
+Bootstrap or upgrade the isolated development database (`healthcare_dispute_dev_db` — script refuses production DB names):
 
-### Frontend
+```powershell
+.\.venv\Scripts\python.exe scripts/setup_dev_database.py
+```
+
+Reset synthetic demo records cleanly between demo runs:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/setup_dev_database.py --reset-demo-data
+```
+
+### 2. Start Local OIDC / JWKS Server (Terminal 1)
+
+```powershell
+.\.venv\Scripts\python.exe scripts/dev_oidc_server.py serve
+```
+
+Mint a short-lived synthetic bearer token for any role (`admin`, `analyst`, `reviewer`, `auditor`, `tenant_b`):
+
+```powershell
+.\.venv\Scripts\python.exe scripts/dev_oidc_server.py token --role admin
+```
+
+### 3. Start Backend API (Terminal 2)
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+Verify liveness and readiness:
+- `GET http://127.0.0.1:8000/health` -> `{"status": "healthy", ...}`
+- `GET http://127.0.0.1:8000/ready` -> `{"status": "ready", "database": "available"}`
+
+### 4. Start Frontend CRM Portal (Terminal 3)
 
 ```powershell
 Set-Location apps/payer-portal
@@ -64,87 +87,33 @@ npm install
 npm run dev
 ```
 
-The portal is available at `http://127.0.0.1:5180/`. Set
-`VITE_API_BASE_URL` when the backend is not at `http://127.0.0.1:8000`. The CRM
-requires a bearer access token with active tenant membership and appropriate
-role permissions. Payments are simulation-only and never transfer money.
+Open `http://127.0.0.1:5180/` and paste the minted bearer token (or use OIDC Authorization Code + PKCE when an external/test authorize endpoint + `OIDC_CLIENT_ID` are configured). For the zero-setup full browser walkthrough including PKCE login, see `npm run test:e2e`.
 
-## Optional LLM configuration
+---
 
-LLM use is disabled by default. Configure the backend environment (for local
-development, the uncommitted root `.env`) with:
+## QA & Verification Commands
 
-```dotenv
-LLM_ENABLED=true
-LLM_PROVIDER=openai
-LLM_API_KEY=<secret>
-LLM_MODEL=<supported-model>
-LLM_BASE_URL=
-LLM_TIMEOUT_SECONDS=10.0
-LLM_MAX_RETRIES=2
-LLM_TEMPERATURE=0.0
-LLM_DATA_POLICY=SYNTHETIC_ONLY
-LLM_BAA_APPROVED=false
-```
-
-Keep the key on the backend; do not place it in frontend configuration or
-browser storage. The shared service uses LLMs only for optional narrative
-enrichment in PY-02, PY-03, PY-09, PY-10, and PY-14. PY-01, PY-04, and PY-06
-remain deterministic. Missing, invalid, or unavailable LLM configuration
-preserves deterministic workflow behavior and reports whether enrichment was
-disabled or unavailable. Do not send real patient data to an external provider
-without the required healthcare data-processing arrangement. `.env.example`
-contains placeholders and can be copied as a starting point; never replace an
-existing `.env` with it.
-
-## QA commands
-
-Run unit tests without invoking the live PostgreSQL integration suite:
+**Unit tests (no PostgreSQL writes):**
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests\unit -q
+.\.venv\Scripts\python.exe -m pytest tests/unit -q
 ```
 
-Run all tests only when the configured development database and credentials are
-approved for test writes:
+**Full backend suite (Unit + PostgreSQL Integration):**
 
 ```powershell
+$env:RUN_PAYER_PREIDR_POSTGRES_TESTS='1'
+$env:RUN_CLAIM_LIFECYCLE_POSTGRES_TESTS='1'
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Frontend checks:
+**Frontend lint, build, and Playwright Chrome E2E:**
 
 ```powershell
 Set-Location apps/payer-portal
 npm run lint
 npm run build
+Set-Location ../..
+$env:RUN_CRM_BROWSER_E2E='1'
+node apps/payer-portal/e2e/run-crm-browser-e2e.mjs
 ```
-
-The browser E2E suite uses a local test issuer and an isolated temporary tenant.
-Run only against an approved development database; cleanup targets only rows
-created for that tenant:
-
-```powershell
-Set-Location apps/payer-portal
-$env:RUN_CRM_BROWSER_E2E = '1'
-npm run test:e2e
-```
-
-## Current integration limits
-
-- The CRM supports the two separately tracked claim and dispute lifecycles and
-  reads/writes their persisted records via the backend API. The original local
-  demo portal remains available only as legacy source code and is not the
-  default CRM experience.
-- Interactive OIDC requires `OIDC_CLIENT_ID` in the backend environment and an
-  IdP registration for the CRM origin using Authorization Code + PKCE and
-  refresh-token support. The API exposes only the public issuer and SPA client
-  ID. It falls back to in-memory token entry only when browser OIDC settings
-  are incomplete. Production CORS origins must be set explicitly.
-- LLM configuration is environment-only. The CRM exposes safe configuration
-  status, but no runtime settings endpoint or UI for entering an LLM key; model
-  and provider changes must be made in the backend environment.
-- PY-02 uses an isolated child process. Windows environments that deny named
-  pipe creation must grant the worker the required process permission; the
-  application fails closed rather than retrying document parsing in the API
-  process.
