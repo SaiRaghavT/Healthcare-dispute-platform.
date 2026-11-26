@@ -12,9 +12,16 @@ async function request(path, accessToken, options = {}) {
   })
   const body = await response.json().catch(() => ({}))
   if (!response.ok) {
-    throw new Error(body.detail || `CRM API request failed (${response.status}).`)
+    const detail = typeof body.detail === 'string'
+      ? body.detail
+      : body.detail?.message || (body.detail ? JSON.stringify(body.detail) : '')
+    throw new Error(detail || `CRM API request failed (${response.status}).`)
   }
   return body
+}
+
+export async function getCurrentActorContext(accessToken) {
+  return request('/api/payer-crm/me', accessToken)
 }
 
 export async function getCrmDisputes(accessToken, offset = 0) {

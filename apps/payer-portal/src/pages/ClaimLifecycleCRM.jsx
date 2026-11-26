@@ -15,6 +15,7 @@ import {
   getCrmCaseDetail,
   getCrmCases,
   getCrmDisputes,
+  getCurrentActorContext,
   getLlmConfigurationStatus,
   getRuleConfigurationOverview,
   getWorkflowResult,
@@ -65,9 +66,29 @@ function Status({ value }) {
   return <span className={`lc-status ${tone}`}>{value || 'UNKNOWN'}</span>
 }
 
-function DataTable({ headers, rows, empty = 'No records found.' }) {
+function DataTable({ headers, rows, empty = 'No records found.', pageSize = 10 }) {
+  const [page, setPage] = useState(1)
+  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize))
+  const safePage = Math.min(page, totalPages)
+  const start = (safePage - 1) * pageSize
+  const pageRows = rows.slice(start, start + pageSize)
+  useEffect(() => {
+    if (page > totalPages) setPage(1)
+  }, [page, totalPages])
+
   return rows.length ? (
-    <div className="lc-table-wrap"><table className="data-table"><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>{rows}</tbody></table></div>
+    <>
+      <div className="lc-table-wrap"><table className="data-table"><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>{pageRows}</tbody></table></div>
+      {rows.length > pageSize ? (
+        <div className="lc-pagination">
+          <span className="lc-muted">Showing {start + 1}–{Math.min(start + pageSize, rows.length)} of {rows.length} (Page {safePage} of {totalPages})</span>
+          <div className="lc-actions">
+            <button type="button" className="lc-button secondary" disabled={safePage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
+            <button type="button" className="lc-button secondary" disabled={safePage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>Next</button>
+          </div>
+        </div>
+      ) : null}
+    </>
   ) : <p className="empty-message">{empty}</p>
 }
 
@@ -76,6 +97,7 @@ export default function ClaimLifecycleCRM() {
   const [token, setToken] = useState('')
   const [oidcReady, setOidcReady] = useState(false)
   const [activePage, setActivePage] = useState('Dashboard')
+  const [actorProfile, setActorProfile] = useState(null)
   const [claims, setClaims] = useState([])
   const [payments, setPayments] = useState([])
   const [remittances, setRemittances] = useState([])
@@ -90,7 +112,7 @@ export default function ClaimLifecycleCRM() {
   const [selectedDispute, setSelectedDispute] = useState(null)
   const [workflowResult, setWorkflowResult] = useState(null)
   const [review, setReview] = useState(null)
-  const [query, setQuery] = useState('')
+  const [screenQueries, setScreenQueries] = useState({})
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -109,20 +131,40 @@ export default function ClaimLifecycleCRM() {
   const [rulePayloadDraft, setRulePayloadDraft] = useState('')
   const [ruleValidationResult, setRuleValidationResult] = useState(null)
 
-  const filteredClaims = useMemo(() => claims.filter((claim) => {
-    const matchesQuery = `${claim.claim_number} ${claim.provider_name} ${claim.member_id}`.toLowerCase().includes(query.toLowerCase())
-    return matchesQuery && (statusFilter === 'ALL' || claim.status === statusFilter)
-  }), [claims, query, statusFilter])
-  const filteredDisputes = useMemo(() => disputes.filter((dispute) => (
-    `${dispute.id} ${dispute.claimId} ${dispute.provider} ${dispute.member}`.toLowerCase().includes(query.toLowerCase())
-  )), [disputes, query])
+  const query = screenQueries[activePage] || ''
+  const setQuery = (value) => setScreenQueries((prev) => ({ ...prev, [activePage]: value }))
+  const hasPermission = (perm) => !actorProfile || (actorProfile.permissions || []).includes(perm)
+
+  const filteredClaims = useMemo(() => {
+    const q = (screenQueries.Claims || '').toLowerCase()
+    return claims.filter((claim) => {
+      const matchesQuery = `${claim.claim_number} ${claim.provider_name} ${claim.member_id}`.toLowerCase().includes(q)
+      return matchesQuery && (statusFilter === 'ALL' || claim.status === statusFilter)
+    })
+  }, [claims, screenQueries.Claims, statusFilter])
+  const filteredDisputes = useMemo(() => {
+    const q = (screenQueries.Disputes || '').toLowerCase()
+    return disputes.filter((dispute) => (
+      `${dispute.id} ${dispute.claimId} ${dispute.provider} ${dispute.member}`.toLowerCase().includes(q)
+    ))
+  }, [disputes, screenQueries.Disputes])
+  const filteredPayments = useMemo(() => {
+    const q = (screenQueries.Payments || '').toLowerCase()
+    return payments.filter((p) => `${p.reference} ${p.claim_id} ${p.claim_number} ${p.status}`.toLowerCase().includes(q))
+  }, [payments, screenQueries.Payments])
+  const filteredRemittances = useMemo(() => {
+    const q = (screenQueries.Remittance || '').toLowerCase()
+    return remittances.filter((r) => `${r.claim_id} ${r.claim_number} ${r.payment_id}`.toLowerCase().includes(q))
+  }, [remittances, screenQueries.Remittance])
 
   const refreshAll = async (accessToken) => {
-    const [claimPage, paymentPage, remitPage, disputePage, casePage, summary, llm, ruleCfg] = await Promise.all([
+    const [me, claimPage, paymentPage, remitPage, disputePage, casePage, summary, llm, ruleCfg] = await Promise.all([
+      getCurrentActorContext(accessToken).catch(() => null),
       getClaims(accessToken), getClaimPayments(accessToken), getClaimRemittances(accessToken),
       getCrmDisputes(accessToken), getCrmCases(accessToken), getClaimDashboard(accessToken), getLlmConfigurationStatus(accessToken),
       getRuleConfigurationOverview(accessToken).catch(() => null),
     ])
+    setActorProfile(me)
     setClaims(claimPage.claims)
     setPayments(paymentPage.payments)
     setRemittances(remitPage.remittances)
@@ -131,6 +173,12 @@ export default function ClaimLifecycleCRM() {
     setDashboard(summary)
     setLlmStatus(llm)
     setRuleConfigOverview(ruleCfg)
+    if (!rulePayloadDraft && ruleCfg?.templates?.length) {
+      const defaultTpl = ruleCfg.templates.find((item) => item.agent_id === ruleAgentId) || ruleCfg.templates[0]
+      if (defaultTpl?.template_payload) {
+        setRulePayloadDraft(JSON.stringify(defaultTpl.template_payload, null, 2))
+      }
+    }
     setSelectedId((current) => claimPage.claims.some((item) => item.id === current) ? current : (claimPage.claims[0]?.id ?? ''))
   }
 
@@ -198,8 +246,8 @@ export default function ClaimLifecycleCRM() {
       manager?.stopSilentRenew()
       return manager?.removeUser()
     }).catch(() => {})
-    setToken(''); setTokenDraft(''); setClaims([]); setPayments([]); setRemittances([]); setDisputes([]); setCases([]); setCaseDetail(null)
-    setDashboard(null); setLlmStatus(null); setSelectedId(''); setSelectedClaim(null); setSelectedDispute(null)
+    setToken(''); setTokenDraft(''); setActorProfile(null); setClaims([]); setPayments([]); setRemittances([]); setDisputes([]); setCases([]); setCaseDetail(null)
+    setDashboard(null); setLlmStatus(null); setRuleConfigOverview(null); setSelectedId(''); setSelectedClaim(null); setSelectedDispute(null)
     setWorkflowResult(null); setReview(null); setNotice(''); setError('')
   }
 
@@ -296,20 +344,32 @@ export default function ClaimLifecycleCRM() {
     setBusy(true); setError('')
     try {
       const intakePayload = selectedClaim.claim
+      const linkedDispute = disputes.find((item) => item.id === selectedClaim.dispute_id)
+      const billedTotal = selectedClaim.claim_intake_result?.total_billed
+        ?? selectedClaim.claim.lines.reduce((total, line) => total + Number(line.billed_amount), 0).toFixed(2)
+      const allowedTotal = selectedClaim.adjudication_result?.total_allowed ?? '0.00'
+      const paidTotal = selectedClaim.payment_result?.payment_amount ?? '0.00'
+      const receivedDate = disputeForm.received_date || linkedDispute?.receivedDate || new Date().toISOString().slice(0, 10)
+      const deadline = disputeForm.deadline || linkedDispute?.deadline || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)
+      const assignedReviewer = disputeForm.assigned_reviewer || linkedDispute?.assignedUser || actorProfile?.subject || 'Assigned Reviewer'
+      const amountInDispute = disputeForm.amount_in_dispute || linkedDispute?.amount || Math.max(0.01, Number(billedTotal) - Number(paidTotal)).toFixed(2)
+      const reasonText = disputeForm.reason || linkedDispute?.reason || 'Provider dispute submitted for Pre-IDR review.'
+
       const response = await runPreIdrWorkflow(token, {
         claimId: intakePayload.claim_number, provider: intakePayload.provider_name, member: intakePayload.member_id,
-        serviceDate: intakePayload.service_date, receivedDate: disputeForm.received_date,
-        deadline: disputeForm.deadline, assignedUser: disputeForm.assigned_reviewer,
-        amount: disputeForm.amount_in_dispute,
-        billedAmount: selectedClaim.claim_intake_result?.total_billed
-          ?? selectedClaim.claim.lines.reduce((total, line) => total + Number(line.billed_amount), 0).toFixed(2),
-        allowedAmount: selectedClaim.adjudication_result.total_allowed,
-        paidAmount: selectedClaim.payment_result.payment_amount,
-        adjustments: Math.max(0, Number(selectedClaim.claim_intake_result.total_billed) - Number(selectedClaim.adjudication_result.total_allowed)).toFixed(2),
-        memberResponsibility: selectedClaim.adjudication_result.member_responsibility,
-        reason: disputeForm.reason, claimType: intakePayload.claim_type,
+        serviceDate: intakePayload.service_date, receivedDate,
+        deadline, assignedUser: assignedReviewer,
+        amount: amountInDispute,
+        billedAmount: billedTotal,
+        allowedAmount: allowedTotal,
+        paidAmount: paidTotal,
+        adjustments: Math.max(0, Number(billedTotal) - Number(allowedTotal)).toFixed(2),
+        memberResponsibility: selectedClaim.adjudication_result?.member_responsibility ?? '0.00',
+        reason: reasonText, claimType: intakePayload.claim_type,
       }, selectedClaim.claim_id, documentFile)
-      await refreshAll(token); setNotice(`Pre-IDR workflow ${response.workflow_id} finished with status ${response.workflow_status}.`)
+      await refreshAll(token)
+      await selectClaim(selectedClaim.claim_id)
+      setNotice(`Pre-IDR workflow ${response.workflow_id} finished with status ${response.workflow_status}.`)
       setDocumentFile(null)
     } catch (requestError) { setError(errorMessage(requestError)) }
     finally { setBusy(false) }
@@ -320,7 +380,12 @@ export default function ClaimLifecycleCRM() {
     setBusy(true); setError('')
     try {
       const result = await submitWorkflowReview(token, selectedDispute.workflowId, action, reviewReason)
-      setReview(result); setNotice(`Reviewer action ${action} recorded.`)
+      setReview(result)
+      await refreshAll(token)
+      if (caseDetail?.case?.disputeId === selectedDispute.id) {
+        setCaseDetail(await getCrmCaseDetail(token, selectedDispute.id))
+      }
+      setNotice(`Reviewer action ${action} recorded.`)
     } catch (requestError) { setError(errorMessage(requestError)) }
     finally { setBusy(false) }
   }
@@ -343,8 +408,11 @@ export default function ClaimLifecycleCRM() {
       setCaseDetail(updated)
       await refreshAll(token)
       if (successMessage) setNotice(successMessage)
-    } catch (requestError) { setError(errorMessage(requestError)) }
-    finally { setBusy(false) }
+      return true
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+      return false
+    } finally { setBusy(false) }
   }
 
   const handleWorkspaceReview = async (workflowId, action, reason) => {
@@ -425,6 +493,7 @@ export default function ClaimLifecycleCRM() {
 
   const activateDemoSimulationBundle = async () => {
     if (!token) return
+    if (!window.confirm('Activate all 10 SYNTHETIC_DEMO rules (PY-05 → PY-16) for this tenant? These rules are explicitly marked non-production.')) return
     setBusy(true); setError('')
     try {
       const res = await onboardSyntheticDemoBundle(token, { activate: true })
@@ -432,6 +501,12 @@ export default function ClaimLifecycleCRM() {
       setNotice(`Activated ${res.activated_count} SYNTHETIC_DEMO rules (${res.bundle_id}) for end-to-end simulation.`)
     } catch (requestError) { setError(errorMessage(requestError)) }
     finally { setBusy(false) }
+  }
+
+  const switchPage = (item) => {
+    setActivePage(item)
+    setError('')
+    setNotice('')
   }
 
   const claimActiveStage = (claim) => claim.status === 'REMITTANCE_GENERATED' ? 'REMITTANCE_GENERATED'
@@ -451,11 +526,11 @@ export default function ClaimLifecycleCRM() {
     <div className="lc-shell">
       <aside className="lc-sidebar">
         <div className="lc-brand"><span className="lc-mark">H</span><div><strong>Healthcare Disputes</strong><small>Claims &amp; payer operations</small></div></div>
-        <nav aria-label="CRM navigation">{nav.map((item) => <button key={item} className={activePage === item ? 'active' : ''} onClick={() => setActivePage(item)}>{item}</button>)}</nav>
+        <nav aria-label="CRM navigation">{nav.map((item) => <button key={item} className={activePage === item ? 'active' : ''} onClick={() => switchPage(item)}>{item}</button>)}</nav>
         <div className="lc-sidebar-foot">Two linked, separate lifecycles<br /><strong>Claims → Remittance</strong><br /><strong>Disputes → Pre-IDR review</strong></div>
       </aside>
       <main className="lc-main">
-        <header className="lc-topbar"><div><p className="lc-eyebrow">PAYER CRM</p><h1>{activePage}</h1></div><div className="lc-top-actions">{token ? <><Status value={llmStatus?.status || 'unknown'} /><button className="lc-button secondary" onClick={refresh} disabled={busy}>Refresh</button><button className="lc-button secondary" onClick={disconnect}>Disconnect</button></> : null}</div></header>
+        <header className="lc-topbar"><div><p className="lc-eyebrow">PAYER CRM</p><h1>{activePage}</h1></div><div className="lc-top-actions">{token ? <>{actorProfile ? <Status value={actorProfile.role} /> : null}<Status value={llmStatus?.status || 'unknown'} /><button className="lc-button secondary" onClick={refresh} disabled={busy}>Refresh</button><button className="lc-button secondary" onClick={disconnect}>Disconnect</button></> : null}</div></header>
         <section className="lc-content">
           {!token ? <article className="lc-panel lc-connect"><h2>Connect to your authorized workspace</h2>{oidcReady ? <><p>Sign in through your organization. Authorization Code with PKCE is used; access and refresh tokens remain in memory.</p><button className="lc-button primary" type="button" onClick={signIn} disabled={busy}>{busy ? 'Redirecting…' : 'Sign in with your organization'}</button></> : <><p>OIDC sign-in is not configured for this deployment. For a controlled local session, enter an already issued bearer access token. It stays in memory and clears on reload.</p><form onSubmit={connect}><label>Bearer access token<input type="password" autoComplete="off" value={tokenDraft} onChange={(event) => setTokenDraft(event.target.value)} /></label><button className="lc-button primary" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</button></form></>}</article> : null}
           {error ? <div className="lc-alert error" role="alert">{error}</div> : null}
@@ -468,34 +543,36 @@ export default function ClaimLifecycleCRM() {
           </> : null}
 
           {token && activePage === 'Claims' ? <>
-            <article className="lc-panel"><h2>Submit a claim</h2><form className="lc-form-grid" onSubmit={submitNewClaim}>
-              <label>Claim number<input required maxLength="64" value={intake.claim_number} onChange={(e) => setIntake({ ...intake, claim_number: e.target.value })} /></label>
-              <label>Provider<input required value={intake.provider_name} onChange={(e) => setIntake({ ...intake, provider_name: e.target.value })} /></label>
-              <label>Provider NPI<input required pattern="\d{10}" maxLength="10" value={intake.provider_npi} onChange={(e) => setIntake({ ...intake, provider_npi: e.target.value })} /></label>
-              <label>Member ID<input required value={intake.member_id} onChange={(e) => setIntake({ ...intake, member_id: e.target.value })} /></label>
-              <label>Service date<input required type="date" value={intake.service_date} onChange={(e) => setIntake({ ...intake, service_date: e.target.value })} /></label>
-              <label>Claim type<select value={intake.claim_type} onChange={(e) => setIntake({ ...intake, claim_type: e.target.value })}><option>PROFESSIONAL</option><option>INSTITUTIONAL</option><option>OTHER</option></select></label>
-              <label>Procedure code<input required value={intake.procedure_code} onChange={(e) => setIntake({ ...intake, procedure_code: e.target.value })} /></label>
-              <label>Diagnosis code<input value={intake.diagnosis_code} onChange={(e) => setIntake({ ...intake, diagnosis_code: e.target.value })} /></label>
-              <label>Billed amount<input required type="number" min="0" step="0.01" value={intake.billed_amount} onChange={(e) => setIntake({ ...intake, billed_amount: e.target.value })} /></label>
-              <button className="lc-button primary" disabled={busy}>Submit and validate</button>
-            </form></article>
+            {hasPermission('claim:submit') ? (
+              <article className="lc-panel"><h2>Submit a claim</h2><form className="lc-form-grid" onSubmit={submitNewClaim}>
+                <label>Claim number<input required maxLength="64" value={intake.claim_number} onChange={(e) => setIntake({ ...intake, claim_number: e.target.value })} /></label>
+                <label>Provider<input required value={intake.provider_name} onChange={(e) => setIntake({ ...intake, provider_name: e.target.value })} /></label>
+                <label>Provider NPI<input required pattern="\d{10}" maxLength="10" value={intake.provider_npi} onChange={(e) => setIntake({ ...intake, provider_npi: e.target.value })} /></label>
+                <label>Member ID<input required value={intake.member_id} onChange={(e) => setIntake({ ...intake, member_id: e.target.value })} /></label>
+                <label>Service date<input required type="date" value={intake.service_date} onChange={(e) => setIntake({ ...intake, service_date: e.target.value })} /></label>
+                <label>Claim type<select value={intake.claim_type} onChange={(e) => setIntake({ ...intake, claim_type: e.target.value })}><option>PROFESSIONAL</option><option>INSTITUTIONAL</option><option>OTHER</option></select></label>
+                <label>Procedure code<input required value={intake.procedure_code} onChange={(e) => setIntake({ ...intake, procedure_code: e.target.value })} /></label>
+                <label>Diagnosis code<input value={intake.diagnosis_code} onChange={(e) => setIntake({ ...intake, diagnosis_code: e.target.value })} /></label>
+                <label>Billed amount<input required type="number" min="0" step="0.01" value={intake.billed_amount} onChange={(e) => setIntake({ ...intake, billed_amount: e.target.value })} /></label>
+                <button className="lc-button primary" disabled={busy}>Submit and validate</button>
+              </form></article>
+            ) : <p className="lc-muted">Role <code>{actorProfile?.role}</code> has read-only claim access.</p>}
             <article className="lc-panel"><div className="lc-panel-head"><h2>Claims</h2><div className="lc-filters"><input placeholder="Search claim, provider or member" value={query} onChange={(e) => setQuery(e.target.value)} /><select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}><option value="ALL">All statuses</option>{claimStages.map((status) => <option key={status}>{status}</option>)}</select></div></div><DataTable headers={['Claim', 'Provider', 'Member', 'Service date', 'Billed', 'Lifecycle']} rows={filteredClaims.map((claim) => <tr key={claim.id} className={selectedId === claim.id ? 'selected' : ''} onClick={() => selectClaim(claim.id)}><td>{claim.claim_number}</td><td>{claim.provider_name}</td><td>{claim.member_id}</td><td>{claim.service_date}</td><td>${claim.total_billed}</td><td><Status value={claim.status} /></td></tr>)} /></article>
             {selectedClaim ? <article className="lc-panel"><h2>Claim detail · {selectedClaim.claim.claim_number}</h2><Lifecycle title="Claim lifecycle" stages={claimStages} active={claimActiveStage(selectedClaim)} /><p>Provider {selectedClaim.claim.provider_name} · Member {selectedClaim.claim.member_id} · Billed ${selectedClaim.claim_intake_result?.total_billed ?? selectedClaim.claim.lines.reduce((total, line) => total + Number(line.billed_amount), 0).toFixed(2)}</p><p>CL-01 · <Status value={selectedClaim.agent_status?.['CL-01']} />　CL-02 · <Status value={selectedClaim.agent_status?.['CL-02']} />　CL-03 · <Status value={selectedClaim.agent_status?.['CL-03']} /></p>
-              {selectedClaim.claim_status === 'VALIDATED' ? <form className="lc-form-grid compact" onSubmit={runAdjudication}><h3>CL-02 adjudication</h3><label>Allowed amount<input required type="number" min="0" step="0.01" value={adjudication.allowed_amount} onChange={(e) => setAdjudication({ ...adjudication, allowed_amount: e.target.value })} /></label><label>Member responsibility<input required type="number" min="0" step="0.01" value={adjudication.member_responsibility} onChange={(e) => setAdjudication({ ...adjudication, member_responsibility: e.target.value })} /></label><label>Coverage<select value={String(adjudication.covered)} onChange={(e) => setAdjudication({ ...adjudication, covered: e.target.value === 'true' })}><option value="true">Covered</option><option value="false">Not covered</option></select></label>{!adjudication.covered ? <label>Denial code<input required value={adjudication.denial_code} onChange={(e) => setAdjudication({ ...adjudication, denial_code: e.target.value })} /></label> : null}<label>Reviewer note<input value={adjudication.reviewer_note} onChange={(e) => setAdjudication({ ...adjudication, reviewer_note: e.target.value })} /></label><button className="lc-button primary" disabled={busy}>Adjudicate and calculate</button></form> : null}
+              {selectedClaim.claim_status === 'VALIDATED' && hasPermission('claim:adjudicate') ? <form className="lc-form-grid compact" onSubmit={runAdjudication}><h3>CL-02 adjudication</h3><label>Allowed amount<input required type="number" min="0" step="0.01" value={adjudication.allowed_amount} onChange={(e) => setAdjudication({ ...adjudication, allowed_amount: e.target.value })} /></label><label>Member responsibility<input required type="number" min="0" step="0.01" value={adjudication.member_responsibility} onChange={(e) => setAdjudication({ ...adjudication, member_responsibility: e.target.value })} /></label><label>Coverage<select value={String(adjudication.covered)} onChange={(e) => setAdjudication({ ...adjudication, covered: e.target.value === 'true' })}><option value="true">Covered</option><option value="false">Not covered</option></select></label>{!adjudication.covered ? <label>Denial code<input required value={adjudication.denial_code} onChange={(e) => setAdjudication({ ...adjudication, denial_code: e.target.value })} /></label> : null}<label>Reviewer note<input value={adjudication.reviewer_note} onChange={(e) => setAdjudication({ ...adjudication, reviewer_note: e.target.value })} /></label><button className="lc-button primary" disabled={busy}>Adjudicate and calculate</button></form> : null}
               {selectedClaim.adjudication_result ? <p>Allowed ${selectedClaim.adjudication_result.total_allowed} · Member ${selectedClaim.adjudication_result.member_responsibility} · Simulated payer amount ${selectedClaim.adjudication_result.payer_amount}</p> : null}
-              {selectedClaim.claim_status === 'ADJUDICATED' ? <button className="lc-button primary" onClick={simulatePayment} disabled={busy}>Process simulated payment &amp; generate remittance</button> : null}
-              {selectedClaim.claim_status === 'REMITTANCE_GENERATED' && !selectedClaim.dispute_id ? <form className="lc-form-grid compact" onSubmit={initiateDispute}><h3>Provider dispute initiation</h3><label className="lc-check"><input type="checkbox" required checked={disputeForm.provider_formally_initiates} onChange={(e) => setDisputeForm({ ...disputeForm, provider_formally_initiates: e.target.checked })} /> Provider formally initiates this dispute</label><label>Reason<textarea required minLength="3" value={disputeForm.reason} onChange={(e) => setDisputeForm({ ...disputeForm, reason: e.target.value })} /></label><label>Amount in dispute<input required type="number" min="0.01" step="0.01" value={disputeForm.amount_in_dispute} onChange={(e) => setDisputeForm({ ...disputeForm, amount_in_dispute: e.target.value })} /></label><label>Received date<input required type="date" value={disputeForm.received_date} onChange={(e) => setDisputeForm({ ...disputeForm, received_date: e.target.value })} /></label><label>Negotiation deadline<input required type="date" value={disputeForm.deadline} onChange={(e) => setDisputeForm({ ...disputeForm, deadline: e.target.value })} /></label><label>Assigned reviewer<input required value={disputeForm.assigned_reviewer} onChange={(e) => setDisputeForm({ ...disputeForm, assigned_reviewer: e.target.value })} /></label><button className="lc-button primary" disabled={busy}>Formally initiate dispute</button></form> : null}
-              {selectedClaim.dispute_id ? <form className="lc-form-grid compact" onSubmit={startPreIdr}><h3>Dispute registered · {selectedClaim.dispute_id}</h3><p>Upload supporting evidence to continue through the existing PY workflow.</p><label>Supporting document<input required type="file" onChange={(e) => setDocumentFile(e.target.files?.[0] ?? null)} /></label><button className="lc-button primary" disabled={busy || !documentFile}>Run PY-01 → PY-14 workflow</button></form> : null}
+              {selectedClaim.claim_status === 'ADJUDICATED' && hasPermission('claim:payment_simulate') ? <button className="lc-button primary" onClick={simulatePayment} disabled={busy}>Process simulated payment &amp; generate remittance</button> : null}
+              {selectedClaim.claim_status === 'REMITTANCE_GENERATED' && !selectedClaim.dispute_id && hasPermission('claim:dispute_initiate') ? <form className="lc-form-grid compact" onSubmit={initiateDispute}><h3>Provider dispute initiation</h3><label className="lc-check"><input type="checkbox" required checked={disputeForm.provider_formally_initiates} onChange={(e) => setDisputeForm({ ...disputeForm, provider_formally_initiates: e.target.checked })} /> Provider formally initiates this dispute</label><label>Reason<textarea required minLength="3" value={disputeForm.reason} onChange={(e) => setDisputeForm({ ...disputeForm, reason: e.target.value })} /></label><label>Amount in dispute<input required type="number" min="0.01" step="0.01" value={disputeForm.amount_in_dispute} onChange={(e) => setDisputeForm({ ...disputeForm, amount_in_dispute: e.target.value })} /></label><label>Received date<input required type="date" value={disputeForm.received_date} onChange={(e) => setDisputeForm({ ...disputeForm, received_date: e.target.value })} /></label><label>Negotiation deadline<input required type="date" value={disputeForm.deadline} onChange={(e) => setDisputeForm({ ...disputeForm, deadline: e.target.value })} /></label><label>Assigned reviewer<input required value={disputeForm.assigned_reviewer} onChange={(e) => setDisputeForm({ ...disputeForm, assigned_reviewer: e.target.value })} /></label><button className="lc-button primary" disabled={busy}>Formally initiate dispute</button></form> : null}
+              {selectedClaim.dispute_id && hasPermission('workflow:execute') ? <form className="lc-form-grid compact" onSubmit={startPreIdr}><h3>Dispute registered · {selectedClaim.dispute_id}</h3><p>Upload supporting evidence to continue through the existing PY workflow.</p><label>Supporting document<input required type="file" onChange={(e) => setDocumentFile(e.target.files?.[0] ?? null)} /></label><button className="lc-button primary" disabled={busy || !documentFile}>Run PY-01 → PY-16 workflow</button></form> : null}
               <details><summary>Lifecycle audit events</summary><pre className="lc-json">{JSON.stringify(selectedClaim.audit_events || [], null, 2)}</pre></details>
             </article> : null}
           </> : null}
 
-          {token && activePage === 'Payments' ? <article className="lc-panel"><h2>Payments · simulated only</h2><p>No real money movement is available in this prototype.</p><DataTable headers={['Reference', 'Claim', 'Provider claim number', 'Amount', 'Status', 'Created']} rows={payments.map((payment) => <tr key={payment.id}><td>{payment.reference}</td><td>{payment.claim_id}</td><td>{payment.claim_number}</td><td>${payment.amount}</td><td><Status value={payment.status} /></td><td>{payment.created_at}</td></tr>)} /></article> : null}
+          {token && activePage === 'Payments' ? <article className="lc-panel"><div className="lc-panel-head"><div><h2>Payments · simulated only</h2><p className="lc-muted" style={{ margin: 0 }}>No real money movement is available in this prototype.</p></div><input placeholder="Search payment reference or claim" value={query} onChange={(e) => setQuery(e.target.value)} style={{ maxWidth: '280px' }} /></div><DataTable headers={['Reference', 'Claim', 'Provider claim number', 'Amount', 'Status', 'Created']} rows={filteredPayments.map((payment) => <tr key={payment.id}><td>{payment.reference}</td><td>{payment.claim_id}</td><td>{payment.claim_number}</td><td>${payment.amount}</td><td><Status value={payment.status} /></td><td>{payment.created_at}</td></tr>)} /></article> : null}
 
-          {token && activePage === 'Remittance' ? <article className="lc-panel"><h2>Remittance records</h2><p>Generated records are labeled simulated 835 summaries and are not sent to a clearinghouse.</p><DataTable headers={['Claim', 'Claim number', 'Payment', 'Format', 'Created', 'Details']} rows={remittances.map((item) => <tr key={item.id}><td>{item.claim_id}</td><td>{item.claim_number}</td><td>{item.payment_id}</td><td>SIMULATED_835_SUMMARY</td><td>{item.created_at}</td><td><details><summary>View</summary><pre className="lc-json">{JSON.stringify(item.remittance, null, 2)}</pre></details></td></tr>)} /></article> : null}
+          {token && activePage === 'Remittance' ? <article className="lc-panel"><div className="lc-panel-head"><div><h2>Remittance records</h2><p className="lc-muted" style={{ margin: 0 }}>Generated records are labeled simulated 835 summaries and are not sent to a clearinghouse.</p></div><input placeholder="Search remittance claim or payment" value={query} onChange={(e) => setQuery(e.target.value)} style={{ maxWidth: '280px' }} /></div><DataTable headers={['Claim', 'Claim number', 'Payment', 'Format', 'Created', 'Details']} rows={filteredRemittances.map((item) => <tr key={item.id}><td>{item.claim_id}</td><td>{item.claim_number}</td><td>{item.payment_id}</td><td>SIMULATED_835_SUMMARY</td><td>{item.created_at}</td><td><details><summary>View</summary><pre className="lc-json">{JSON.stringify(item.remittance, null, 2)}</pre></details></td></tr>)} /></article> : null}
 
-          {token && activePage === 'Disputes' ? <div className="lc-two-col"><article className="lc-panel"><div className="lc-panel-head"><h2>Disputes</h2><input placeholder="Search disputes" value={query} onChange={(e) => setQuery(e.target.value)} /></div><DataTable headers={['Dispute', 'Claim', 'Provider', 'Stage', 'Status']} rows={filteredDisputes.map((dispute) => <tr key={dispute.id} className={selectedDispute?.id === dispute.id ? 'selected' : ''} onClick={() => selectDispute(dispute)}><td>{dispute.id}</td><td>{dispute.claimId}</td><td>{dispute.provider}</td><td>{dispute.currentStage}</td><td><Status value={dispute.workflowStatus || dispute.status} /></td></tr>)} /></article><article className="lc-panel"><h2>Dispute lifecycle</h2>{selectedDispute ? <><Lifecycle title="Dispute lifecycle" stages={disputeStages} active={disputeActiveStage(selectedDispute)} /><p>Related claim: {selectedDispute.claimRecordId || 'No linked claim record'}</p><p>Workflow: {selectedDispute.workflowStatus || 'Not started'}</p><div className="lc-actions" style={{ marginBottom: '0.75rem' }}><button type="button" className="lc-button primary" disabled={busy} onClick={() => selectCase(selectedDispute.id, true)}>Open Negotiation Workspace</button></div>{workflowResult ? <details><summary>Persisted PY agent results</summary><pre className="lc-json">{JSON.stringify(workflowResult, null, 2)}</pre></details> : null}{review ? <><h3>Human review · {review.status}</h3><label>Reason<input value={reviewReason} onChange={(e) => setReviewReason(e.target.value)} /></label><div className="lc-actions">{review.allowed_actions.map((action) => <button className="lc-button secondary" key={action} disabled={busy} onClick={() => reviewAction(action)}>{action.replaceAll('_', ' ')}</button>)}</div></> : null}</> : <p>Select a dispute to inspect linked workflow and review history.</p>}</article></div> : null}
+          {token && activePage === 'Disputes' ? <div className="lc-two-col"><article className="lc-panel"><div className="lc-panel-head"><h2>Disputes</h2><input placeholder="Search disputes" value={query} onChange={(e) => setQuery(e.target.value)} /></div><DataTable headers={['Dispute', 'Claim', 'Provider', 'Stage', 'Status']} rows={filteredDisputes.map((dispute) => <tr key={dispute.id} className={selectedDispute?.id === dispute.id ? 'selected' : ''} onClick={() => selectDispute(dispute)}><td>{dispute.id}</td><td>{dispute.claimId}</td><td>{dispute.provider}</td><td>{dispute.currentStage}</td><td><Status value={dispute.workflowStatus || dispute.status} /></td></tr>)} /></article><article className="lc-panel"><h2>Dispute lifecycle</h2>{selectedDispute ? <><Lifecycle title="Dispute lifecycle" stages={disputeStages} active={disputeActiveStage(selectedDispute)} /><p>Related claim: {selectedDispute.claimRecordId || 'No linked claim record'}</p><p>Workflow: {selectedDispute.workflowStatus || 'Not started'}</p><div className="lc-actions" style={{ marginBottom: '0.75rem' }}><button type="button" className="lc-button primary" disabled={busy} onClick={() => selectCase(selectedDispute.id, true)}>Open Negotiation Workspace</button></div>{workflowResult ? <details><summary>Persisted PY agent results</summary><pre className="lc-json">{JSON.stringify(workflowResult, null, 2)}</pre></details> : null}{review && hasPermission('workflow:review') ? <><h3>Human review · {review.status}</h3><label>Reason<input value={reviewReason} onChange={(e) => setReviewReason(e.target.value)} /></label><div className="lc-actions">{review.allowed_actions.map((action) => <button className="lc-button secondary" key={action} disabled={busy} onClick={() => reviewAction(action)}>{action.replaceAll('_', ' ')}</button>)}</div></> : (review ? <p className="lc-muted">Human review status: <strong>{review.status}</strong> (reviewer role required for transitions).</p> : null)}</> : <p>Select a dispute to inspect linked workflow and review history.</p>}</article></div> : null}
 
           {token && activePage === 'Negotiation' ? <>
             <article className="lc-panel">
@@ -542,7 +619,7 @@ export default function ClaimLifecycleCRM() {
             />
           </> : null}
 
-          {token && activePage === 'Agent Monitoring' ? <article className="lc-panel"><h2>Claim and dispute agent execution</h2><DataTable headers={['Record', 'CL-01 Intake', 'CL-02 Adjudication', 'CL-03 Payment/remittance', 'PY workflow']} rows={claims.map((claim) => <tr key={claim.id}><td>{claim.claim_number}</td><td><Status value={claim.agent_status?.['CL-01']} /></td><td><Status value={claim.agent_status?.['CL-02']} /></td><td><Status value={claim.agent_status?.['CL-03']} /></td><td>{disputes.find((item) => item.claimRecordId === claim.id)?.workflowStatus || 'Not initiated'}</td></tr>)} /></article> : null}
+          {token && activePage === 'Agent Monitoring' ? <article className="lc-panel"><div className="lc-panel-head"><h2>Claim and dispute agent execution</h2><input placeholder="Search claim number or workflow status" value={query} onChange={(e) => setQuery(e.target.value)} style={{ maxWidth: '280px' }} /></div><DataTable headers={['Record', 'CL-01 Intake', 'CL-02 Adjudication', 'CL-03 Payment/remittance', 'PY workflow']} rows={claims.filter((claim) => `${claim.claim_number} ${disputes.find((item) => item.claimRecordId === claim.id)?.workflowStatus || ''}`.toLowerCase().includes(query.toLowerCase())).map((claim) => <tr key={claim.id}><td>{claim.claim_number}</td><td><Status value={claim.agent_status?.['CL-01']} /></td><td><Status value={claim.agent_status?.['CL-02']} /></td><td><Status value={claim.agent_status?.['CL-03']} /></td><td>{disputes.find((item) => item.claimRecordId === claim.id)?.workflowStatus || 'Not initiated'}</td></tr>)} /></article> : null}
 
           {token && activePage === 'Rule Configs' ? <article className="lc-panel">
             <h2>Rule Configuration Governance &amp; Tenant Onboarding</h2>
@@ -553,52 +630,60 @@ export default function ClaimLifecycleCRM() {
                   <p className="lc-muted" style={{ margin: 0 }}>
                     Tenant: <code>{ruleConfigOverview.inventory.organization_id || '—'}</code> · Configured: <strong>{ruleConfigOverview.inventory.summary?.configured ?? 0}</strong> (Prod: {ruleConfigOverview.inventory.summary?.production_active ?? 0}, Demo: {ruleConfigOverview.inventory.summary?.demo_active ?? 0}) · Pending: <strong>{ruleConfigOverview.inventory.summary?.pending_approval ?? 0}</strong> · Unconfigured: <strong>{ruleConfigOverview.inventory.summary?.unconfigured ?? 0}</strong> · Expired: <strong>{ruleConfigOverview.inventory.summary?.expired ?? 0}</strong> · Env: {ruleConfigOverview.inventory.environment}
                   </p>
-                  <button type="button" className="lc-button secondary" disabled={busy} onClick={activateDemoSimulationBundle}>
-                    Activate Synthetic Demo Rules (PY-05 → PY-16)
-                  </button>
+                  {hasPermission('tenant:admin') ? (
+                    <button type="button" className="lc-button secondary" disabled={busy} onClick={activateDemoSimulationBundle}>
+                      Activate Synthetic Demo Rules (PY-05 → PY-16)
+                    </button>
+                  ) : null}
                 </div>
 
-                <h3>Tenant Rule Onboarding Workbench (Stage · Validate · Approve · Activate)</h3>
-                <form className="lc-form" onSubmit={saveRuleDraft} style={{ marginBottom: '1rem', padding: '0.75rem', border: '1px solid #d7d2c6', borderRadius: '0.5rem' }}>
-                  <div className="lc-actions" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
-                    <label>Agent{' '}
-                      <select value={ruleAgentId} onChange={(e) => setRuleAgentId(e.target.value)}>
-                        {(ruleConfigOverview.inventory.configurable_agents || []).map((item) => (
-                          <option key={item.agent_id} value={item.agent_id}>{item.agent_id} · {item.agent_name} ({item.required_reviewer_role})</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>Origin{' '}
-                      <select value={ruleOrigin} onChange={(e) => setRuleOrigin(e.target.value)}>
-                        <option value="PRODUCTION">PRODUCTION</option>
-                        <option value="SYNTHETIC_DEMO">SYNTHETIC_DEMO</option>
-                      </select>
-                    </label>
-                    <label>Approval Status{' '}
-                      <select value={ruleApprovalStatus} onChange={(e) => setRuleApprovalStatus(e.target.value)}>
-                        <option value="PENDING_APPROVAL">PENDING_APPROVAL</option>
-                        <option value="DRAFT">DRAFT</option>
-                        <option value="APPROVED">APPROVED</option>
-                        <option value="REVOKED">REVOKED</option>
-                      </select>
-                    </label>
-                    <label>Approving Authority{' '}
-                      <input type="text" placeholder="e.g. Chief Compliance Officer" value={ruleAuthority} onChange={(e) => setRuleAuthority(e.target.value)} />
-                    </label>
-                    <label>
-                      <input type="checkbox" checked={ruleActivate} onChange={(e) => setRuleActivate(e.target.checked)} /> Activate immediately (requires APPROVED + active effective window)
-                    </label>
-                    <button type="button" className="lc-button secondary" disabled={busy} onClick={() => loadRuleTemplateDraft(ruleAgentId)}>Load Template</button>
-                    <button type="button" className="lc-button secondary" disabled={busy} onClick={validateRuleDraft}>Validate JSON</button>
-                    <button type="submit" className="lc-button" disabled={busy}>Save / Stage Rule</button>
-                  </div>
-                  <textarea rows={8} value={rulePayloadDraft} onChange={(e) => setRulePayloadDraft(e.target.value)} placeholder="Click Load Template or paste validated agent rule JSON..." style={{ width: '100%', fontFamily: 'monospace', marginTop: '0.5rem' }} />
-                  {ruleValidationResult ? (
-                    <p className="lc-muted" style={{ marginTop: '0.35rem' }}>
-                      Validation: <Status value={ruleValidationResult.valid ? 'VALIDATED' : 'INVALID'} /> · Version <code>{ruleValidationResult.rule_version}</code> · Required Reviewer Role: <strong>{ruleValidationResult.required_reviewer_role}</strong> · Effective Window Active: {String(Boolean(ruleValidationResult.effective_window_active))}
-                    </p>
-                  ) : null}
-                </form>
+                {hasPermission('tenant:admin') ? (
+                  <>
+                    <h3>Tenant Rule Onboarding Workbench (Stage · Validate · Approve · Activate)</h3>
+                    <form className="lc-form" onSubmit={saveRuleDraft} style={{ marginBottom: '1rem', padding: '0.75rem', border: '1px solid #d7d2c6', borderRadius: '0.5rem' }}>
+                      <div className="lc-actions" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+                        <label>Agent{' '}
+                          <select value={ruleAgentId} onChange={(e) => loadRuleTemplateDraft(e.target.value)}>
+                            {(ruleConfigOverview.inventory.configurable_agents || []).map((item) => (
+                              <option key={item.agent_id} value={item.agent_id}>{item.agent_id} · {item.agent_name} ({item.required_reviewer_role})</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>Origin{' '}
+                          <select value={ruleOrigin} onChange={(e) => setRuleOrigin(e.target.value)}>
+                            <option value="PRODUCTION">PRODUCTION</option>
+                            <option value="SYNTHETIC_DEMO">SYNTHETIC_DEMO</option>
+                          </select>
+                        </label>
+                        <label>Approval Status{' '}
+                          <select value={ruleApprovalStatus} onChange={(e) => setRuleApprovalStatus(e.target.value)}>
+                            <option value="PENDING_APPROVAL">PENDING_APPROVAL</option>
+                            <option value="DRAFT">DRAFT</option>
+                            <option value="APPROVED">APPROVED</option>
+                            <option value="REVOKED">REVOKED</option>
+                          </select>
+                        </label>
+                        <label>Approving Authority{' '}
+                          <input type="text" placeholder="e.g. Chief Compliance Officer" value={ruleAuthority} onChange={(e) => setRuleAuthority(e.target.value)} />
+                        </label>
+                        <label>
+                          <input type="checkbox" checked={ruleActivate} onChange={(e) => setRuleActivate(e.target.checked)} /> Activate immediately (requires APPROVED + active effective window)
+                        </label>
+                        <button type="button" className="lc-button secondary" disabled={busy} onClick={() => loadRuleTemplateDraft(ruleAgentId)}>Load Template</button>
+                        <button type="button" className="lc-button secondary" disabled={busy} onClick={validateRuleDraft}>Validate JSON</button>
+                        <button type="submit" className="lc-button" disabled={busy}>Save / Stage Rule</button>
+                      </div>
+                      <textarea rows={8} value={rulePayloadDraft} onChange={(e) => setRulePayloadDraft(e.target.value)} placeholder="Click Load Template or paste validated agent rule JSON..." style={{ width: '100%', fontFamily: 'monospace', marginTop: '0.5rem' }} />
+                      {ruleValidationResult ? (
+                        <p className="lc-muted" style={{ marginTop: '0.35rem' }}>
+                          Validation: <Status value={ruleValidationResult.valid ? 'VALIDATED' : 'INVALID'} /> · Version <code>{ruleValidationResult.rule_version}</code> · Required Reviewer Role: <strong>{ruleValidationResult.required_reviewer_role}</strong> · Effective Window Active: {String(Boolean(ruleValidationResult.effective_window_active))}
+                        </p>
+                      ) : null}
+                    </form>
+                  </>
+                ) : (
+                  <p className="lc-muted">Role <code>{actorProfile?.role}</code> has read-only rule governance visibility.</p>
+                )}
 
                 <h3>Already Configured Project Policies</h3>
                 <DataTable
@@ -613,7 +698,7 @@ export default function ClaimLifecycleCRM() {
                 <DataTable
                   headers={['Agent', 'Configuration', 'Status', 'Approval', 'Origin', 'Reviewer Role', 'Version', 'Effective / Expiry', 'Approving Authority / By', 'Pending Items / Action']}
                   rows={(ruleConfigOverview.inventory.configurable_agents || []).map((item) => {
-                    const stagedVersion = (item.tenant_versions || []).find((v) => v.approval_status === 'PENDING_APPROVAL')
+                    const stagedVersion = (item.tenant_versions || []).find((v) => ['PENDING_APPROVAL', 'DRAFT'].includes(v.approval_status))
                     return (
                       <tr key={item.agent_id}>
                         <td><strong>{item.agent_id}</strong> · {item.agent_name}</td>
@@ -627,7 +712,7 @@ export default function ClaimLifecycleCRM() {
                         <td>{item.approving_authority || '—'}{item.approved_by ? <><br /><small className="lc-muted">By: {item.approved_by}</small></> : null}</td>
                         <td>
                           {(item.pending_approval_items || []).join('; ') || 'None'}
-                          {stagedVersion ? (
+                          {stagedVersion && hasPermission('tenant:admin') ? (
                             <div style={{ marginTop: '0.35rem' }}>
                               <button type="button" className="lc-button secondary" disabled={busy} onClick={() => approveAndActivateVersion(item.agent_id, stagedVersion.rule_version, item.approving_authority)}>
                                 Approve &amp; Activate {stagedVersion.rule_version}
@@ -681,7 +766,37 @@ export default function ClaimLifecycleCRM() {
             ) : <p className="lc-muted">Rule configuration inventory is loading or unavailable.</p>}
           </article> : null}
 
-          {token && activePage === 'Reports' ? <div className="lc-metrics">{[['Claims submitted', dashboard?.claims], ['Validated claims', dashboard?.validated], ['Adjudicated claims', dashboard?.adjudicated], ['Simulated payments', dashboard?.simulated_payments], ['Remittances generated', dashboard?.remittances], ['Provider initiated disputes', dashboard?.disputes]].map(([label, value]) => <article className="lc-metric" key={label}><span>{label}</span><strong>{value ?? '—'}</strong></article>)}</div> : null}
+          {token && activePage === 'Reports' ? <>
+            <div className="lc-metrics">{[['Claims submitted', dashboard?.claims], ['Validated claims', dashboard?.validated], ['Adjudicated claims', dashboard?.adjudicated], ['Simulated payments', dashboard?.simulated_payments], ['Remittances generated', dashboard?.remittances], ['Provider initiated disputes', dashboard?.disputes]].map(([label, value]) => <article className="lc-metric" key={label}><span>{label}</span><strong>{value ?? '—'}</strong></article>)}</div>
+            <div className="lc-two-col">
+              <article className="lc-panel">
+                <h2>Negotiation &amp; IDR Outcome Summary</h2>
+                <DataTable
+                  headers={['Pipeline Metric', 'Count']}
+                  rows={[
+                    ['Total CRM Dispute Cases', cases.length],
+                    ['Open / Counteroffer Negotiations', cases.filter((c) => ['OPEN', 'COUNTEROFFER_PENDING'].includes(c.negotiationStatus)).length],
+                    ['Agreed Settlements (Incl. Fulfilled)', cases.filter((c) => c.negotiationStatus === 'AGREEMENT_REACHED').length],
+                    ['IDR Escalated Cases', cases.filter((c) => ['AUTHORIZED', 'SUBMITTED', 'DETERMINATION_RECORDED', 'CLOSED'].includes(c.idrStatus)).length],
+                    ['Closed Cases', cases.filter((c) => c.negotiationStatus === 'CLOSED').length],
+                  ].map(([metric, count]) => <tr key={metric}><td>{metric}</td><td><strong>{count}</strong></td></tr>)}
+                />
+              </article>
+              <article className="lc-panel">
+                <h2>Rule Governance &amp; Pre-IDR Coverage</h2>
+                <DataTable
+                  headers={['Governance Metric', 'Value']}
+                  rows={[
+                    ['Configurable Rule Agents (PY-05..PY-16)', ruleConfigOverview?.inventory?.summary?.total_agents ?? 10],
+                    ['Active Configured Rules (Production)', ruleConfigOverview?.inventory?.summary?.production_active ?? 0],
+                    ['Active Configured Rules (Synthetic Demo)', ruleConfigOverview?.inventory?.summary?.demo_active ?? 0],
+                    ['Pending Approval Rules', ruleConfigOverview?.inventory?.summary?.pending_approval ?? 0],
+                    ['Total PY Agents Configured (of 16)', `${ruleConfigOverview?.inventory?.summary?.all_16_agents?.CONFIGURED ?? 0} / ${ruleConfigOverview?.inventory?.summary?.all_16_agents?.total ?? 16}`],
+                  ].map(([metric, val]) => <tr key={metric}><td>{metric}</td><td><strong>{val}</strong></td></tr>)}
+                />
+              </article>
+            </div>
+          </> : null}
         </section>
       </main>
     </div>

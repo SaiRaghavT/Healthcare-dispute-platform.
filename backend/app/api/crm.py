@@ -79,6 +79,19 @@ def _execute_workspace_action(actor: AuthenticatedActor, fn):
         raise HTTPException(status_code=503, detail="CRM workspace action is temporarily unavailable.") from None
 
 
+@router.get("/me")
+def get_crm_actor_context(
+    actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_READ)),
+) -> dict[str, Any]:
+    """Return the authenticated caller's subject, tenant ID, role, and granted permissions."""
+    return {
+        "subject": actor.subject,
+        "organization_id": str(actor.organization_id),
+        "role": actor.role.value,
+        "permissions": sorted(perm.value for perm in ROLE_PERMISSIONS[actor.role]),
+    }
+
+
 @router.get("/disputes")
 def list_crm_disputes(
     limit: int = Query(default=100, ge=1, le=200),

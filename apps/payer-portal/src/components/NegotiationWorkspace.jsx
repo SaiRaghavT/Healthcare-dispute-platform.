@@ -124,6 +124,15 @@ export default function NegotiationWorkspace({
   )
   const commEvents = negotiationEvents.filter((ev) => ev.event_type === 'COMMUNICATION')
   const can = (action) => allowedActions.includes(action)
+  const allowedOfferActions = [
+    ...(can('SUBMIT_PAYER_OFFER') ? ['PAYER_OFFER', 'PAYER_COUNTEROFFER'] : []),
+    ...(can('RECORD_PROVIDER_OFFER') ? ['PROVIDER_OFFER', 'PROVIDER_COUNTEROFFER'] : []),
+    ...(can('ACCEPT_OFFER') ? ['ACCEPT'] : []),
+    ...(can('REJECT_OFFER') ? ['REJECT'] : []),
+  ]
+  const effectiveOfferAction = allowedOfferActions.includes(offerForm.action_type)
+    ? offerForm.action_type
+    : (allowedOfferActions[0] || 'PROVIDER_OFFER')
 
   return (
     <div className="lc-content" style={{ padding: 0 }}>
@@ -683,20 +692,20 @@ export default function NegotiationWorkspace({
           {(can('SUBMIT_PAYER_OFFER') || can('RECORD_PROVIDER_OFFER')) ? (
             <form
               className="lc-form-grid compact"
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault()
-                onSubmitOffer(c.disputeId, {
-                  action_type: offerForm.action_type,
+                const ok = await onSubmitOffer(c.disputeId, {
+                  action_type: effectiveOfferAction,
                   amount: offerForm.amount ? offerForm.amount : null,
                   notes: offerForm.notes,
                 })
-                setOfferForm({ ...offerForm, amount: '', notes: '' })
+                if (ok) setOfferForm({ ...offerForm, amount: '', notes: '' })
               }}
             >
               <h3>2. Record Offer / Counteroffer / Response</h3>
               <label>
                 Action
-                <select value={offerForm.action_type} onChange={(e) => setOfferForm({ ...offerForm, action_type: e.target.value })}>
+                <select value={effectiveOfferAction} onChange={(e) => setOfferForm({ ...offerForm, action_type: e.target.value })}>
                   {can('SUBMIT_PAYER_OFFER') ? <option value="PAYER_OFFER">Payer Offer</option> : null}
                   {can('SUBMIT_PAYER_OFFER') ? <option value="PAYER_COUNTEROFFER">Payer Counteroffer</option> : null}
                   <option value="PROVIDER_OFFER">Provider Offer</option>
@@ -711,7 +720,7 @@ export default function NegotiationWorkspace({
                   type="number"
                   step="0.01"
                   min="0.01"
-                  required={!['ACCEPT', 'REJECT'].includes(offerForm.action_type)}
+                  required={!['ACCEPT', 'REJECT'].includes(effectiveOfferAction)}
                   value={offerForm.amount}
                   onChange={(e) => setOfferForm({ ...offerForm, amount: e.target.value })}
                 />
@@ -729,6 +738,7 @@ export default function NegotiationWorkspace({
               className="lc-form-grid compact"
               onSubmit={(e) => {
                 e.preventDefault()
+                if (!window.confirm(`Approve and record mutual settlement of $${settlementForm.settlement_amount} for ${c.disputeId}?`)) return
                 onRecordSettlement(c.disputeId, settlementForm)
               }}
             >
@@ -804,6 +814,7 @@ export default function NegotiationWorkspace({
               className="lc-form-grid compact"
               onSubmit={(e) => {
                 e.preventDefault()
+                if (!window.confirm(`Mark negotiation failed for ${c.disputeId} and escalate to IDR Management?`)) return
                 onFailNegotiation(c.disputeId, failReason)
               }}
             >
@@ -840,6 +851,7 @@ export default function NegotiationWorkspace({
                   className="lc-form-grid compact"
                   onSubmit={(e) => {
                     e.preventDefault()
+                    if (!window.confirm(`Authorize Federal/Alternative IDR escalation for ${c.disputeId}?`)) return
                     onAuthorizeIdr(c.disputeId, idrAuthForm)
                   }}
                 >
@@ -865,6 +877,7 @@ export default function NegotiationWorkspace({
                   className="lc-form-grid compact"
                   onSubmit={(e) => {
                     e.preventDefault()
+                    if (!window.confirm(`Submit IDR filing (${idrSubmitForm.idr_reference}) for ${c.disputeId}?`)) return
                     onSubmitIdr(c.disputeId, idrSubmitForm)
                   }}
                 >
@@ -933,6 +946,7 @@ export default function NegotiationWorkspace({
               className="lc-form-grid compact"
               onSubmit={(e) => {
                 e.preventDefault()
+                if (!window.confirm(`Permanently close dispute case ${c.disputeId}?`)) return
                 onCloseCase(c.disputeId, closureNotes)
               }}
             >
@@ -953,10 +967,10 @@ export default function NegotiationWorkspace({
             <form
               className="lc-form-grid compact"
               style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault()
-                onRecordCommunication(c.disputeId, commForm)
-                setCommForm({ ...commForm, message: '' })
+                const ok = await onRecordCommunication(c.disputeId, commForm)
+                if (ok) setCommForm({ ...commForm, message: '' })
               }}
             >
               <label>

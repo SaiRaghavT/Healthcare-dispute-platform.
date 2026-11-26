@@ -109,15 +109,24 @@ async function main() {
   await waitFor(webBase, 'CRM web application')
 
   browser = await chromium.launch({ executablePath: chromePath, headless: true, args: ['--no-sandbox'] })
-  const page = await browser.newPage()
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   const apiFailures = []
   const apiResponses = []
   const apiRequests = []
   const browserErrors = []
+  const consoleErrors = []
+  const dialogMessages = []
   const failedRequests = []
   const oidcResponses = []
   let accessToken
-  page.on('pageerror', (error) => browserErrors.push(error.name))
+  page.on('pageerror', (error) => browserErrors.push(error.message || error.name))
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text())
+  })
+  page.on('dialog', async (dialog) => {
+    dialogMessages.push(dialog.message())
+    await dialog.accept()
+  })
   page.on('requestfailed', (request) => {
     const url = new URL(request.url())
     failedRequests.push(`${url.host}${url.pathname}:${request.failure()?.errorText}`)
@@ -162,7 +171,8 @@ async function main() {
   assert.equal(crossTenantResponse.status, 403, 'A tenant member cannot read claims from an unjoined tenant.')
   console.log('E2E: cross-tenant access denied.')
   await page.getByText('Claim lifecycle', { exact: true }).waitFor()
-  console.log('E2E: PKCE sign-in and dashboard API passed.')
+  await page.getByText('PAYER_ADMINISTRATOR', { exact: true }).first().waitFor()
+  console.log('E2E: PKCE sign-in, actor role badge, and dashboard API passed.')
 
   await page.getByRole('button', { name: 'Claims', exact: true }).click()
   const claimNumber = `CRM-E2E-${tenantId.slice(0, 8)}`
@@ -210,6 +220,10 @@ async function main() {
   await page.getByRole('button', { name: 'Process simulated payment & generate remittance' }).click()
   await waitForNotice(page, 'CL-03 recorded a simulated payment and generated remittance. No funds were transferred.', apiFailures, apiResponses, apiRequests)
   console.log('E2E: CL-03 payment and remittance passed.')
+  // Verify CL-03 remittance does NOT automatically create a dispute
+  const preDisputeSummary = pythonJson(['summary', tenantId])
+  assert.equal(preDisputeSummary.disputes, 0, 'CL-03 must not auto-create a dispute before formal initiation.')
+
   await page.getByRole('heading', { name: new RegExp(`Claim detail.*${claimNumber}`) }).waitFor()
   await page.getByRole('checkbox', { name: 'Provider formally initiates this dispute' }).check()
   await page.getByLabel('Reason').fill('Provider requests review of the allowed amount.')
@@ -229,7 +243,7 @@ async function main() {
     name: 'e2e-eob.txt', mimeType: 'text/plain', buffer: Buffer.from(eob),
   })
   const pyWorkflowResponse = page.waitForResponse((response) => response.url().endsWith('/api/payer-preidr/workflows/run'))
-  await page.getByRole('button', { name: 'Run PY-01 → PY-14 workflow' }).click()
+  await page.getByRole('button', { name: 'Run PY-01 → PY-16 workflow' }).click()
   const pyWorkflow = await (await pyWorkflowResponse).json()
   const workflowNotice = await waitForWorkflow(page, apiFailures)
   console.log(`E2E: PY workflow response: ${workflowNotice}`)
@@ -244,6 +258,7 @@ async function main() {
     await page.getByRole('heading', { level: 1, name: nav, exact: true }).waitFor()
     if (nav === 'Payments' || nav === 'Remittance') await page.getByText(claimNumber, { exact: true }).waitFor()
     if (nav === 'Rule Configs') await page.getByText('Rule Configuration Governance & Tenant Onboarding', { exact: true }).waitFor()
+    if (nav === 'Reports') await page.getByText('Negotiation & IDR Outcome Summary', { exact: true }).waitFor()
   }
 
   await page.getByRole('button', { name: 'Disputes', exact: true }).click()
@@ -296,13 +311,85 @@ async function main() {
 
   await page.getByRole('button', { name: 'Close Case', exact: true }).click()
   await waitForNotice(page, 'Dispute case closed.', apiFailures, apiResponses, apiRequests)
-  console.log('E2E: CRM Negotiation Workspace full lifecycle passed.')
+  console.log('E2E: CRM Negotiation Workspace Settlement lifecycle passed.')
 
+  // Stage & Validate rule, then Activate Synthetic Demo bundle on Rule Configs
   await page.getByRole('button', { name: 'Rule Configs', exact: true }).click()
+  await page.getByRole('button', { name: 'Load Template', exact: true }).click()
+  await page.getByRole('button', { name: 'Validate JSON', exact: true }).click()
+  await waitForNotice(page, 'Validated PY-07 payload cleanly (window active: true).', apiFailures, apiResponses, apiRequests)
   await page.getByRole('button', { name: 'Activate Synthetic Demo Rules (PY-05 → PY-16)', exact: true }).click()
   await waitForNotice(page, 'Activated 10 SYNTHETIC_DEMO rules (PREIDR-SYNTHETIC-DEMO-V1) for end-to-end simulation.', apiFailures, apiResponses, apiRequests)
   await page.getByText('SYNTHETIC_DEMO', { exact: true }).first().waitFor()
-  console.log('E2E: Rule Configs 10-agent SYNTHETIC_DEMO onboarding UI passed.')
+  console.log('E2E: Rule Configs validate + 10-agent SYNTHETIC_DEMO onboarding UI passed.')
+
+  // Second end-to-end claim -> IDR escalation, authorization, submission, outcome, and closure branch
+  await page.getByRole('button', { name: 'Claims', exact: true }).click()
+  const idrClaimNumber = `CRM-IDR-${tenantId.slice(0, 8)}`
+  for (const [label, value] of Object.entries({ ...claimFields, 'Claim number': idrClaimNumber, 'Billed amount': '2000.00' })) {
+    await page.getByLabel(label, { exact: true }).fill(value)
+  }
+  await page.getByRole('button', { name: 'Submit and validate' }).click()
+  await waitForNotice(page, `Claim ${idrClaimNumber} submitted and validated by CL-01.`, apiFailures, apiResponses, apiRequests)
+  await page.getByRole('row').filter({ hasText: idrClaimNumber }).last().click()
+  await page.getByRole('heading', { name: new RegExp(`Claim detail.*${idrClaimNumber}`) }).waitFor()
+  await page.getByLabel('Allowed amount').fill('1400.00')
+  await page.getByLabel('Member responsibility').fill('0.00')
+  await page.getByRole('button', { name: 'Adjudicate and calculate' }).click()
+  await waitForNotice(page, 'CL-02 adjudication and payer payment calculation saved.', apiFailures, apiResponses, apiRequests)
+  await page.getByRole('button', { name: 'Process simulated payment & generate remittance' }).click()
+  await waitForNotice(page, 'CL-03 recorded a simulated payment and generated remittance. No funds were transferred.', apiFailures, apiResponses, apiRequests)
+
+  await page.getByRole('checkbox', { name: 'Provider formally initiates this dispute' }).check()
+  await page.getByLabel('Reason').fill('Provider escalates OON underpayment to IDR.')
+  await page.getByLabel('Amount in dispute').fill('600.00')
+  await page.getByLabel('Negotiation deadline').fill('2027-02-01')
+  await page.getByLabel('Assigned reviewer').fill('Browser QA Reviewer')
+  await page.getByRole('button', { name: 'Formally initiate dispute' }).click()
+  await waitForNotice(page, 'Provider dispute initiation registered through PY-01. The claim remains in its own lifecycle.', apiFailures, apiResponses, apiRequests)
+
+  const idrEob = [
+    'EXPLANATION OF BENEFITS (EOB)', `Claim Number: ${idrClaimNumber}`, 'Member ID: MEM-1001',
+    'Provider NPI: 1234567893', 'Date of Service: 2026-10-15', 'Billed Amount: 2000.00',
+    'Allowed Amount: 1400.00', 'Paid Amount: 1400.00', 'Diagnosis Code: J18.9', 'CPT Code: 99213',
+  ].join('\n')
+  await page.getByLabel('Supporting document').setInputFiles({
+    name: 'e2e-idr-eob.txt', mimeType: 'text/plain', buffer: Buffer.from(idrEob),
+  })
+  await page.getByRole('button', { name: 'Run PY-01 → PY-16 workflow' }).click()
+  const idrWfNotice = await waitForWorkflow(page, apiFailures)
+  assert.match(idrWfNotice, /finished with status COMPLETED\./)
+
+  await page.getByRole('button', { name: 'Negotiation', exact: true }).click()
+  await page.getByPlaceholder('Search cases').fill(idrClaimNumber)
+  await page.getByRole('row').filter({ hasText: idrClaimNumber }).last().click()
+  await page.getByRole('heading', { name: /Dispute Case/ }).waitFor()
+  await page.getByRole('button', { name: 'Open Negotiation', exact: true }).click()
+  await waitForNotice(page, 'Open negotiation initiated.', apiFailures, apiResponses, apiRequests)
+  await page.getByRole('button', { name: 'Mark Negotiation Failed (Proceed to IDR)', exact: true }).click()
+  await waitForNotice(page, 'Negotiation marked failed; moved to IDR Management.', apiFailures, apiResponses, apiRequests)
+  await page.getByRole('checkbox', { name: /Human reviewer explicitly authorizes IDR submission/ }).check()
+  await page.getByRole('button', { name: 'Authorize IDR', exact: true }).click()
+  await waitForNotice(page, 'Human IDR authorization recorded.', apiFailures, apiResponses, apiRequests)
+  await page.getByRole('checkbox', { name: /Confirm human IDR filing submission/ }).check()
+  await page.getByLabel('IDR filing reference', { exact: true }).fill('FED-IDR-E2E-001')
+  await page.getByRole('button', { name: 'Submit IDR', exact: true }).click()
+  await waitForNotice(page, 'IDR submission recorded.', apiFailures, apiResponses, apiRequests)
+  await page.getByLabel('Determination amount ($)', { exact: true }).fill('450.00')
+  await page.getByLabel('Determination notes', { exact: true }).fill('IDRE issued split decision.')
+  await page.getByRole('button', { name: 'Record IDR Outcome', exact: true }).click()
+  await waitForNotice(page, 'IDR determination outcome recorded.', apiFailures, apiResponses, apiRequests)
+  await page.getByRole('button', { name: 'Close Case', exact: true }).click()
+  await waitForNotice(page, 'Dispute case closed.', apiFailures, apiResponses, apiRequests)
+  console.log('E2E: CRM Negotiation -> IDR escalation, authorize, submit, outcome & closure passed.')
+
+  // Responsive check (390px mobile viewport without horizontal overflow)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: 'Reports', exact: true }).click()
+  await page.getByText('Negotiation & IDR Outcome Summary', { exact: true }).waitFor()
+  const overflowCheck = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)
+  assert.equal(overflowCheck, true, 'Mobile 390px viewport must not introduce horizontal page overflow.')
+  await page.setViewportSize({ width: 1280, height: 800 })
 
   await page.getByRole('button', { name: 'Claims', exact: true }).click()
   await page.getByPlaceholder('Search claim, provider or member').fill('not-a-real-record')
@@ -321,14 +408,17 @@ async function main() {
     await delay(250)
   }
   assert.ok(refreshCount > 0, 'OIDC refresh-token grant should keep the browser session active.')
+  assert.ok(dialogMessages.length >= 4, `Expected confirmation dialogs for sensitive actions; got ${dialogMessages.length}`)
+  assert.deepEqual(browserErrors, [], `No uncaught page errors expected; got ${browserErrors.join(', ')}`)
+  assert.deepEqual(consoleErrors, [], `No browser console errors expected; got ${consoleErrors.join(', ')}`)
   assert.deepEqual(apiFailures, [], `No CRM API errors expected; got ${apiFailures.join(', ')}`)
 
   const summary = pythonJson(['summary', tenantId])
   assert.deepEqual(summary, {
-    claims: 1, adjudications: 1, payments: 1, remittances: 1, disputes: 1,
-    claim_events: 6, py_workflows: 1, linked_disputes: 1,
+    claims: 2, adjudications: 2, payments: 2, remittances: 2, disputes: 2,
+    claim_events: 12, py_workflows: 2, linked_disputes: 2,
   })
-  console.log('Browser E2E passed: PKCE login, token refresh, all CRM pages, CL-01/02/03, simulated payment, remittance, formal dispute, PY workflow, reviewer action, filters, and isolated PostgreSQL persistence.')
+  console.log('Browser E2E passed: PKCE login, token refresh, all 9 CRM screens, responsive layout, confirmation dialogs, zero console errors, CL-01..03, both Settlement and IDR branches, Rule Configs onboarding, and isolated PostgreSQL persistence.')
 }
 
 try {
