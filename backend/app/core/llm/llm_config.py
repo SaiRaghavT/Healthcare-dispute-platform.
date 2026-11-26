@@ -13,21 +13,31 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
+from dotenv import load_dotenv
 
-LLMProviderType = Literal["mock", "openai", "grok", "anthropic", "gemini", "generic_http"]
-EmbeddingProviderType = Literal["mock", "openai"]
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
+ENV_FILE = PROJECT_ROOT / ".env"
+load_dotenv(ENV_FILE, override=False)
+
+
+LLMProviderType = Literal["mock", "groq", "grok", "openai", "anthropic", "gemini", "generic_http"]
+EmbeddingProviderType = Literal["mock", "sentence_transformers", "openai"]
 LLMDataPolicy = Literal["SYNTHETIC_ONLY", "DEIDENTIFIED_ONLY", "PHI_WITH_VERIFIED_BAA"]
 
+DEFAULT_GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
 DEFAULT_OPENAI_CHAT_COMPLETIONS_URL = "https://api.openai.com/v1/chat/completions"
 DEFAULT_GROK_CHAT_COMPLETIONS_URL = "https://api.x.ai/v1/chat/completions"
 DEFAULT_OPENAI_EMBEDDINGS_URL = "https://api.openai.com/v1/embeddings"
+DEFAULT_LOCAL_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
-_VALID_PROVIDERS = frozenset({"mock", "openai", "grok", "anthropic", "gemini", "generic_http"})
-_IMPLEMENTED_PROVIDERS = frozenset({"mock", "openai", "grok"})
-_VALID_EMBEDDING_PROVIDERS = frozenset({"mock", "openai"})
+_VALID_PROVIDERS = frozenset({"mock", "groq", "grok", "openai", "anthropic", "gemini", "generic_http"})
+_IMPLEMENTED_PROVIDERS = frozenset({"mock", "groq", "grok", "openai"})
+_VALID_EMBEDDING_PROVIDERS = frozenset({"mock", "sentence_transformers", "openai"})
 _VALID_DATA_POLICIES = frozenset(
     {"SYNTHETIC_ONLY", "DEIDENTIFIED_ONLY", "PHI_WITH_VERIFIED_BAA"}
 )
@@ -135,6 +145,13 @@ def _parse_bool_env(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
+def _normalize_embedding_provider_name(raw_value: str) -> str:
+    cleaned = raw_value.strip().lower()
+    if cleaned in ("sentence-transformers", "sentence_transformer", "local", "huggingface"):
+        return "sentence_transformers"
+    return cleaned
+
+
 def resolve_openai_endpoint(base_url: str | None) -> str:
     """Resolve and normalize the OpenAI chat completions endpoint URL."""
     return resolve_provider_chat_endpoint("openai", base_url)
@@ -142,11 +159,12 @@ def resolve_openai_endpoint(base_url: str | None) -> str:
 
 def resolve_provider_chat_endpoint(provider: str, base_url: str | None) -> str:
     """Resolve chat/completions endpoint URL for the specified provider."""
-    default_url = (
-        DEFAULT_GROK_CHAT_COMPLETIONS_URL
-        if provider == "grok"
-        else DEFAULT_OPENAI_CHAT_COMPLETIONS_URL
-    )
+    if provider == "groq":
+        default_url = DEFAULT_GROQ_CHAT_COMPLETIONS_URL
+    elif provider == "grok":
+        default_url = DEFAULT_GROK_CHAT_COMPLETIONS_URL
+    else:
+        default_url = DEFAULT_OPENAI_CHAT_COMPLETIONS_URL
     if not base_url or not base_url.strip():
         return default_url
     cleaned = base_url.strip().rstrip("/")
@@ -241,13 +259,13 @@ def validate_llm_config(
     if raw_provider not in _VALID_PROVIDERS:
         raise LLMConfigurationError(
             "Unsupported LLM_PROVIDER configuration. "
-            "Valid providers are 'openai', 'grok', and 'mock'."
+            "Valid providers are 'groq', 'openai', 'grok', and 'mock'."
         )
 
     if config.provider not in _IMPLEMENTED_PROVIDERS:
         raise LLMConfigurationError(
             "Selected LLM provider is not implemented in Phase 1. "
-            "Use 'openai' or 'grok' for real AI integration, or 'mock' for local testing."
+            "Use 'groq', 'openai', or 'grok' for real AI integration, or 'mock' for local testing."
         )
 
     if config.data_policy == "PHI_WITH_VERIFIED_BAA" and not config.baa_approved:
@@ -290,11 +308,11 @@ def validate_embedding_config(
     if not config.enabled:
         return
 
-    raw_provider = (config.raw_provider or config.provider or "").strip().lower()
+    raw_provider = _normalize_embedding_provider_name(config.raw_provider or config.provider or "")
     if raw_provider not in _VALID_EMBEDDING_PROVIDERS:
         raise LLMConfigurationError(
             "Unsupported embedding provider configuration. "
-            "Use 'openai' for real embeddings (Grok/xAI does not support OpenAI embeddings) or 'mock' for local testing."
+            "Use 'sentence_transformers' for local embeddings, 'openai' for remote embeddings, or 'mock' for local testing."
         )
 
     if config.data_policy == "PHI_WITH_VERIFIED_BAA" and not config.baa_approved:
@@ -309,8 +327,11 @@ def validate_embedding_config(
     model = (config.model or "").strip()
     if not model or model.lower().startswith("mock"):
         raise LLMConfigurationError(
-            "LLM_EMBEDDING_MODEL must specify a real embedding model name when embedding provider is 'openai'."
+            f"LLM_EMBEDDING_MODEL must specify a real embedding model name when embedding provider is '{config.provider}'."
         )
+
+    if config.provider == "sentence_transformers":
+        return
 
     resolved_url = resolve_openai_embeddings_endpoint(config.base_url)
     _validate_endpoint_and_security(
@@ -346,17 +367,46 @@ def _read_data_policy() -> tuple[LLMDataPolicy, bool]:
     return data_policy, _parse_bool_env("LLM_BAA_APPROVED", default=False)
 
 
+def _resolve_chat_provider_raw(enabled: bool) -> str:
+    explicit_provider = os.getenv("LLM_PROVIDER")
+    if explicit_provider is not None and explicit_provider.strip():
+        return explicit_provider.strip().lower()
+    if enabled and os.getenv("GROQ_API_KEY", "").strip():
+        return "groq"
+    if enabled and (os.getenv("XAI_API_KEY", "").strip() or os.getenv("GROK_API_KEY", "").strip()):
+        return "grok"
+    if enabled and os.getenv("OPENAI_API_KEY", "").strip():
+        return "openai"
+    return "mock"
+
+
 def get_llm_config() -> LLMConfig:
     """Read chat/completion LLM configuration strictly from environment variables."""
     enabled = _parse_bool_env("LLM_ENABLED", default=False)
 
-    provider_raw = os.getenv("LLM_PROVIDER", "mock").strip().lower()
+    provider_raw = _resolve_chat_provider_raw(enabled)
     normalized = _normalize_chat_provider_name(provider_raw)
     provider: LLMProviderType = (
         normalized if normalized in _VALID_PROVIDERS else "mock"  # type: ignore[assignment]
     )
 
-    if provider == "grok":
+    if provider == "groq":
+        model = (
+            os.getenv("LLM_MODEL", "").strip()
+            or os.getenv("GROQ_MODEL", "").strip()
+            or DEFAULT_GROQ_MODEL
+        )
+        api_key = (
+            os.getenv("LLM_API_KEY", "").strip()
+            or os.getenv("GROQ_API_KEY", "").strip()
+            or None
+        )
+        base_url = (
+            os.getenv("LLM_BASE_URL", "").strip()
+            or os.getenv("GROQ_BASE_URL", "").strip()
+            or None
+        )
+    elif provider == "grok":
         model = (
             os.getenv("LLM_MODEL", "").strip()
             or os.getenv("XAI_MODEL", "").strip()
@@ -427,22 +477,48 @@ def get_llm_config() -> LLMConfig:
 def get_embedding_config() -> EmbeddingConfig:
     """Read embedding provider settings independently of chat/completion provider.
 
-    Even if LLM_PROVIDER=grok, embeddings default to OpenAI unless explicitly
-    configured otherwise, avoiding assuming Grok provides embedding endpoints.
+    Defaults to free local Sentence Transformers embeddings when AI mode is active
+    without explicit OpenAI embedding credentials.
     """
     enabled = _parse_bool_env(
         "LLM_EMBEDDING_ENABLED",
         default=_parse_bool_env("LLM_ENABLED", default=False),
     )
-    chat_provider = _normalize_chat_provider_name(os.getenv("LLM_PROVIDER", "mock"))
-    default_emb_provider = "mock" if chat_provider == "mock" and not os.getenv("OPENAI_API_KEY") and not os.getenv("LLM_EMBEDDING_API_KEY") else "openai"
-    raw_provider = os.getenv("LLM_EMBEDDING_PROVIDER", default_emb_provider).strip().lower()
+    chat_provider = _normalize_chat_provider_name(
+        _resolve_chat_provider_raw(_parse_bool_env("LLM_ENABLED", default=False))
+    )
+    has_openai_emb = bool(
+        os.getenv("OPENAI_API_KEY", "").strip()
+        or os.getenv("LLM_EMBEDDING_API_KEY", "").strip()
+    )
+    has_local_emb = bool(os.getenv("LOCAL_EMBEDDING_MODEL", "").strip())
+    if has_openai_emb and not has_local_emb:
+        default_emb_provider = "openai"
+    elif chat_provider == "mock" and not enabled and not has_local_emb:
+        default_emb_provider = "mock"
+    elif chat_provider == "mock" and not has_local_emb:
+        default_emb_provider = "mock"
+    else:
+        default_emb_provider = "sentence_transformers"
+
+    explicit_emb_provider = os.getenv("LLM_EMBEDDING_PROVIDER")
+    raw_provider = _normalize_embedding_provider_name(
+        explicit_emb_provider if explicit_emb_provider is not None and explicit_emb_provider.strip() else default_emb_provider
+    )
     provider: EmbeddingProviderType = (
-        raw_provider if raw_provider in _VALID_EMBEDDING_PROVIDERS else "openai"  # type: ignore[assignment]
+        raw_provider if raw_provider in _VALID_EMBEDDING_PROVIDERS else "sentence_transformers"  # type: ignore[assignment]
     )
 
     if provider == "mock":
         model = os.getenv("LLM_EMBEDDING_MODEL", "mock-embedding-v1").strip() or "mock-embedding-v1"
+        api_key = None
+        base_url = None
+    elif provider == "sentence_transformers":
+        model = (
+            os.getenv("LOCAL_EMBEDDING_MODEL", "").strip()
+            or os.getenv("LLM_EMBEDDING_MODEL", "").strip()
+            or DEFAULT_LOCAL_EMBEDDING_MODEL
+        )
         api_key = None
         base_url = None
     else:
@@ -450,7 +526,7 @@ def get_embedding_config() -> EmbeddingConfig:
             os.getenv("LLM_EMBEDDING_MODEL", "").strip()
             or os.getenv("OPENAI_EMBEDDING_MODEL", "").strip()
         )
-        # Never reuse Grok/xAI keys for OpenAI embeddings.
+        # Never reuse Groq or Grok/xAI keys for OpenAI embeddings.
         chat_key = os.getenv("LLM_API_KEY", "").strip() if chat_provider == "openai" else ""
         api_key = (
             os.getenv("LLM_EMBEDDING_API_KEY", "").strip()

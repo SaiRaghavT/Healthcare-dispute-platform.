@@ -17,6 +17,8 @@ from sklearn.metrics.pairwise import cosine_similarity
 from backend.app.core.llm import (
     LLMConfigurationError,
     PHIRedactionSession,
+    get_embedding_config,
+    get_llm_config,
     get_shared_embedding_service,
     get_shared_llm_service,
 )
@@ -710,13 +712,14 @@ def _execute_vector_embeddings(
     emb_service, emb_err = _resolve_embedding_service_safe()
     if emb_err is not None or emb_service is None or not emb_service.is_enabled:
         err_code = emb_err or "LLM_DISABLED"
+        emb_cfg = getattr(emb_service, "config", None) or get_embedding_config()
         meta = {
             "mandatory": True,
             "executed": False,
             "status": "CREDENTIALS_MISSING",
-            "provider": getattr(getattr(emb_service, "config", None), "provider", None),
-            "model": getattr(getattr(emb_service, "config", None), "model", None),
-            "dimensions": getattr(getattr(emb_service, "config", None), "dimensions", None),
+            "provider": emb_cfg.provider,
+            "model": emb_cfg.model or None,
+            "dimensions": emb_cfg.dimensions,
             "vector_store": "POSTGRESQL_DISPUTE_EMBEDDINGS",
             "cached_vectors": 0,
             "generated_vectors": 0,
@@ -728,7 +731,23 @@ def _execute_vector_embeddings(
 
     provider_name = emb_service.config.provider
     model_name = emb_service.config.model
+    expected_dims = emb_service.config.dimensions
     cache = cached_embeddings or {}
+
+    def _valid_cached_vector(entry: Any, content_hash: str) -> list[float] | None:
+        if not isinstance(entry, Mapping):
+            return None
+        if entry.get("content_hash") != content_hash:
+            return None
+        raw_vec = entry.get("embedding")
+        if not isinstance(raw_vec, Sequence) or not raw_vec:
+            return None
+        entry_model = entry.get("embedding_model")
+        if isinstance(entry_model, str) and entry_model.strip() and entry_model.strip() != model_name:
+            return None
+        if expected_dims is not None and len(raw_vec) != expected_dims:
+            return None
+        return [float(v) for v in raw_vec]
 
     current_id = str(current.get("id") or "")
     current_text = _build_dispute_embedding_text(current)
@@ -740,21 +759,24 @@ def _execute_vector_embeddings(
     resolved_vectors: dict[str, list[float]] = {}
     cached_count = 0
 
-    if current_id and current_id in cache and cache[current_id].get("content_hash") == current_hash and cache[current_id].get("embedding"):
-        resolved_vectors[current_id] = [float(v) for v in cache[current_id]["embedding"]]
+    current_cached = _valid_cached_vector(cache.get(current_id), current_hash) if current_id else None
+    if current_cached is not None:
+        resolved_vectors[current_id] = current_cached
         cached_count += 1
     else:
         pending_ids.append(current_id or "__current__")
         pending_texts.append(current_text)
         pending_hashes[current_id or "__current__"] = current_hash
 
+    candidate_texts: dict[str, tuple[str, str]] = {}
     for cand in candidates:
         cid = str(cand["id"])
         ctext = _build_dispute_embedding_text(cand)
         chash = _compute_content_hash(ctext)
-        cached = cache.get(cid)
-        if cached and cached.get("content_hash") == chash and cached.get("embedding"):
-            resolved_vectors[cid] = [float(v) for v in cached["embedding"]]
+        candidate_texts[cid] = (ctext, chash)
+        cand_cached = _valid_cached_vector(cache.get(cid), chash)
+        if cand_cached is not None:
+            resolved_vectors[cid] = cand_cached
             cached_count += 1
         else:
             pending_ids.append(cid)
@@ -763,7 +785,7 @@ def _execute_vector_embeddings(
 
     new_records: list[dict[str, Any]] = []
     latency_ms: float | None = 0.0
-    dims = emb_service.config.dimensions or (len(next(iter(resolved_vectors.values()))) if resolved_vectors else 0)
+    dims = expected_dims or (len(next(iter(resolved_vectors.values()))) if resolved_vectors else 0)
     status = "MOCK" if provider_name == "mock" else "SUCCEEDED"
 
     if pending_texts:
@@ -801,6 +823,36 @@ def _execute_vector_embeddings(
                         "embedding": vec,
                     }
                 )
+
+    # Re-index any cached vectors whose dimensions do not match the active model dimensions.
+    if dims > 0:
+        stale_ids = [did for did, vec in resolved_vectors.items() if len(vec) != dims]
+        if stale_ids:
+            stale_texts = [
+                current_text if did == (current_id or "__current__") else candidate_texts[did][0]
+                for did in stale_ids
+            ]
+            stale_hashes = [
+                current_hash if did == (current_id or "__current__") else candidate_texts[did][1]
+                for did in stale_ids
+            ]
+            reindex_batch = emb_service.embed_texts_sync(stale_texts)
+            if reindex_batch.status in ("SUCCEEDED", "MOCK") and len(reindex_batch.embeddings) == len(stale_ids):
+                cached_count = max(0, cached_count - len(stale_ids))
+                latency_ms = round((latency_ms or 0.0) + (reindex_batch.latency_ms or 0.0), 2)
+                for did, rhash, vec in zip(stale_ids, stale_hashes, reindex_batch.embeddings, strict=True):
+                    resolved_vectors[did] = vec
+                    if did != "__current__" and organization_id:
+                        new_records.append(
+                            {
+                                "dispute_id": did,
+                                "embedding_provider": reindex_batch.provider,
+                                "embedding_model": reindex_batch.model,
+                                "dimensions": reindex_batch.dimensions,
+                                "content_hash": rhash,
+                                "embedding": vec,
+                            }
+                        )
 
     current_vec = resolved_vectors.get(current_id or "__current__")
     hist_vecs = {str(cand["id"]): resolved_vectors[str(cand["id"])] for cand in candidates if str(cand["id"]) in resolved_vectors}
@@ -1091,11 +1143,12 @@ def find_similar_disputes(
 
     if chat_err is not None or chat_service is None or not chat_service.is_enabled:
         err_code = chat_err or "LLM_DISABLED"
+        chat_cfg = getattr(chat_service, "config", None) or get_llm_config()
         chat_meta = {
             "executed": False,
             "status": "CREDENTIALS_MISSING",
-            "provider": getattr(getattr(chat_service, "config", None), "provider", None),
-            "model": getattr(getattr(chat_service, "config", None), "model", None),
+            "provider": chat_cfg.provider,
+            "model": chat_cfg.model or None,
             "latency_ms": None,
             "error_code": err_code,
         }

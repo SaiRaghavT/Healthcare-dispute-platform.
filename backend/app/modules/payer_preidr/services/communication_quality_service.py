@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from backend.app.core.llm import LLMConfigurationError, get_shared_llm_service
+from backend.app.core.llm import LLMConfigurationError, get_llm_config, get_shared_llm_service
 from backend.app.modules.payer_preidr.schemas.agent_results import (
     CommunicationQualityInput,
     CommunicationQualityResult,
@@ -1904,12 +1904,13 @@ def evaluate_communication_quality(
 
         if llm_service is None or not llm_service.is_enabled:
             err_code = "LLM_CONFIGURATION_ERROR" if llm_service is None else "LLM_DISABLED"
+            fallback_cfg = getattr(llm_service, "config", None) or get_llm_config()
             ai_execution = {
                 "mandatory": True,
                 "executed": False,
                 "status": "CREDENTIALS_MISSING",
-                "provider": getattr(getattr(llm_service, "config", None), "provider", None),
-                "model": getattr(getattr(llm_service, "config", None), "model", None),
+                "provider": fallback_cfg.provider,
+                "model": fallback_cfg.model or None,
                 "latency_ms": None,
                 "error_code": err_code,
                 "message": "AI communication quality credentials are missing or AI mode is disabled.",

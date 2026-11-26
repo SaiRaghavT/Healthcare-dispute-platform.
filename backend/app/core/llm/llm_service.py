@@ -64,6 +64,7 @@ _SAFE_PROVIDER_ERROR_MESSAGES: dict[str, str] = {
     "LLM_REDIRECT_BLOCKED": "AI provider redirect response was blocked.",
     "LLM_SIMULATED_ERROR": "AI provider reported a simulated failure.",
     "LLM_CONFIGURATION_ERROR": "AI provider configuration is invalid.",
+    "LLM_EMBEDDING_LOAD_ERROR": "Local embedding model could not be loaded or executed.",
     "LLM_ERROR": "AI enrichment is currently unavailable.",
 }
 
@@ -84,6 +85,20 @@ class SharedLLMService:
             code = exc.code if exc.code in _SAFE_PROVIDER_ERROR_MESSAGES else "LLM_ERROR"
             return code, _SAFE_PROVIDER_ERROR_MESSAGES[code]
         return "LLM_ERROR", _SAFE_PROVIDER_ERROR_MESSAGES["LLM_ERROR"]
+
+    def _error_details_with_meta(
+        self, exc: Exception
+    ) -> tuple[str, str, float | None, str, str]:
+        code, message = self._error_details(exc)
+        if isinstance(exc, LLMProviderError):
+            return (
+                code,
+                message,
+                exc.latency_ms,
+                exc.provider or self.config.provider,
+                exc.model or self.config.model,
+            )
+        return code, message, None, self.config.provider, self.config.model
 
     def _stamp_redaction(self, result: T, redaction_applied: bool) -> T:
         if hasattr(result, "model_copy"):
@@ -163,6 +178,9 @@ class SharedLLMService:
         error_code: str | None = None,
         error_message: str | None = None,
         redaction_applied: bool = False,
+        latency_ms: float | None = None,
+        provider: str | None = None,
+        model: str | None = None,
     ) -> AIDocumentClassificationResult:
         return AIDocumentClassificationResult(
             document_type="UNKNOWN",
@@ -171,8 +189,9 @@ class SharedLLMService:
             key_indicators=[],
             source="DETERMINISTIC_FALLBACK",
             llm_status=llm_status,
-            provider=self.config.provider,
-            model=self.config.model,
+            provider=provider or self.config.provider,
+            model=model or self.config.model,
+            latency_ms=latency_ms,
             ai_enrichment_available=False,
             error_code=error_code,
             error_message=error_message,
@@ -186,6 +205,9 @@ class SharedLLMService:
         error_code: str | None = None,
         error_message: str | None = None,
         redaction_applied: bool = False,
+        latency_ms: float | None = None,
+        provider: str | None = None,
+        model: str | None = None,
     ) -> AIDocumentExtractionResult:
         return AIDocumentExtractionResult(
             extracted_fields=[],
@@ -193,8 +215,9 @@ class SharedLLMService:
             overall_confidence=0.0,
             source="DETERMINISTIC_FALLBACK",
             llm_status=llm_status,
-            provider=self.config.provider,
-            model=self.config.model,
+            provider=provider or self.config.provider,
+            model=model or self.config.model,
+            latency_ms=latency_ms,
             ai_enrichment_available=False,
             error_code=error_code,
             error_message=error_message,
@@ -230,13 +253,16 @@ class SharedLLMService:
             )
             return self._stamp_redaction(parsed, redaction_applied=True)
         except Exception as exc:
-            error_code, error_message = self._error_details(exc)
+            error_code, error_message, latency_ms, provider_name, model_name = self._error_details_with_meta(exc)
             logger.warning("AI document classification failed code=%s error_type=%s", error_code, type(exc).__name__)
             return self._fallback_classification(
                 llm_status="UNAVAILABLE",
                 error_code=error_code,
                 error_message=error_message,
                 redaction_applied=True,
+                latency_ms=latency_ms,
+                provider=provider_name,
+                model=model_name,
             )
 
     def classify_document_ai_sync(
@@ -268,13 +294,16 @@ class SharedLLMService:
             )
             return self._stamp_redaction(parsed, redaction_applied=True)
         except Exception as exc:
-            error_code, error_message = self._error_details(exc)
+            error_code, error_message, latency_ms, provider_name, model_name = self._error_details_with_meta(exc)
             logger.warning("AI document classification failed code=%s error_type=%s", error_code, type(exc).__name__)
             return self._fallback_classification(
                 llm_status="UNAVAILABLE",
                 error_code=error_code,
                 error_message=error_message,
                 redaction_applied=True,
+                latency_ms=latency_ms,
+                provider=provider_name,
+                model=model_name,
             )
 
     async def extract_document_fields_ai(
@@ -308,13 +337,16 @@ class SharedLLMService:
             parsed = self._detokenize_extraction(parsed, redactor)
             return self._stamp_redaction(parsed, redaction_applied=True)
         except Exception as exc:
-            error_code, error_message = self._error_details(exc)
+            error_code, error_message, latency_ms, provider_name, model_name = self._error_details_with_meta(exc)
             logger.warning("AI document field extraction failed code=%s error_type=%s", error_code, type(exc).__name__)
             return self._fallback_extraction(
                 llm_status="UNAVAILABLE",
                 error_code=error_code,
                 error_message=error_message,
                 redaction_applied=True,
+                latency_ms=latency_ms,
+                provider=provider_name,
+                model=model_name,
             )
 
     def extract_document_fields_ai_sync(
@@ -348,13 +380,16 @@ class SharedLLMService:
             parsed = self._detokenize_extraction(parsed, redactor)
             return self._stamp_redaction(parsed, redaction_applied=True)
         except Exception as exc:
-            error_code, error_message = self._error_details(exc)
+            error_code, error_message, latency_ms, provider_name, model_name = self._error_details_with_meta(exc)
             logger.warning("AI document field extraction failed code=%s error_type=%s", error_code, type(exc).__name__)
             return self._fallback_extraction(
                 llm_status="UNAVAILABLE",
                 error_code=error_code,
                 error_message=error_message,
                 redaction_applied=True,
+                latency_ms=latency_ms,
+                provider=provider_name,
+                model=model_name,
             )
 
     # --- PY-02: Document Narrative Analysis ---
@@ -828,6 +863,9 @@ class SharedLLMService:
         error_code: str | None = None,
         error_message: str | None = None,
         redaction_applied: bool = False,
+        latency_ms: float | None = None,
+        provider: str | None = None,
+        model: str | None = None,
     ) -> AICommunicationEvaluationResult:
         return AICommunicationEvaluationResult(
             quality_score=0.0,
@@ -840,8 +878,9 @@ class SharedLLMService:
             refined_draft=None,
             source="DETERMINISTIC_FALLBACK",
             llm_status=llm_status,
-            provider=self.config.provider,
-            model=self.config.model,
+            provider=provider or self.config.provider,
+            model=model or self.config.model,
+            latency_ms=latency_ms,
             ai_enrichment_available=False,
             error_code=error_code,
             error_message=error_message,
@@ -877,13 +916,16 @@ class SharedLLMService:
             )
             return self._stamp_redaction(parsed, redaction_applied=True)
         except Exception as exc:
-            error_code, error_message = self._error_details(exc)
+            error_code, error_message, latency_ms, provider_name, model_name = self._error_details_with_meta(exc)
             logger.warning("AI communication evaluation failed code=%s error_type=%s", error_code, type(exc).__name__)
             return self._fallback_communication_evaluation(
                 llm_status="UNAVAILABLE",
                 error_code=error_code,
                 error_message=error_message,
                 redaction_applied=True,
+                latency_ms=latency_ms,
+                provider=provider_name,
+                model=model_name,
             )
 
     def evaluate_communication_quality_ai_sync(
@@ -915,13 +957,16 @@ class SharedLLMService:
             )
             return self._stamp_redaction(parsed, redaction_applied=True)
         except Exception as exc:
-            error_code, error_message = self._error_details(exc)
+            error_code, error_message, latency_ms, provider_name, model_name = self._error_details_with_meta(exc)
             logger.warning("AI communication evaluation failed code=%s error_type=%s", error_code, type(exc).__name__)
             return self._fallback_communication_evaluation(
                 llm_status="UNAVAILABLE",
                 error_code=error_code,
                 error_message=error_message,
                 redaction_applied=True,
+                latency_ms=latency_ms,
+                provider=provider_name,
+                model=model_name,
             )
 
     # --- PY-10: Communication Improvement ---
@@ -1134,7 +1179,7 @@ class SharedLLMService:
             )
             return self._stamp_redaction(parsed, redaction_applied=True)
         except Exception as exc:
-            error_code, error_message = self._error_details(exc)
+            error_code, error_message, latency_ms, provider_name, model_name = self._error_details_with_meta(exc)
             logger.warning(
                 "LLM similarity explanation unavailable code=%s error_type=%s",
                 error_code,
@@ -1146,6 +1191,9 @@ class SharedLLMService:
                 error_code=error_code,
                 error_message=error_message,
                 redaction_applied=True,
+                latency_ms=latency_ms,
+                provider=provider_name,
+                model=model_name,
             )
 
     def explain_dispute_similarity_sync(
@@ -1171,7 +1219,7 @@ class SharedLLMService:
             )
             return self._stamp_redaction(parsed, redaction_applied=True)
         except Exception as exc:
-            error_code, error_message = self._error_details(exc)
+            error_code, error_message, latency_ms, provider_name, model_name = self._error_details_with_meta(exc)
             logger.warning(
                 "LLM similarity explanation unavailable code=%s error_type=%s",
                 error_code,
@@ -1183,6 +1231,9 @@ class SharedLLMService:
                 error_code=error_code,
                 error_message=error_message,
                 redaction_applied=True,
+                latency_ms=latency_ms,
+                provider=provider_name,
+                model=model_name,
             )
 
     def _fallback_similarity_explanation(
@@ -1193,7 +1244,12 @@ class SharedLLMService:
         error_code: str | None = None,
         error_message: str | None = None,
         redaction_applied: bool = False,
+        latency_ms: float | None = None,
+        provider: str | None = None,
+        model: str | None = None,
     ) -> SimilarityExplanation:
+        resolved_provider = provider or self.config.provider
+        resolved_model = model or self.config.model
         if llm_status == "UNAVAILABLE":
             rationale = (
                 f"AI enrichment unavailable. Found {len(similar_matches)} similar historical disputes; "
@@ -1207,6 +1263,9 @@ class SharedLLMService:
                 historical_resolution_insights=[],
                 source="DETERMINISTIC_FALLBACK",
                 llm_status=llm_status,
+                provider=resolved_provider,
+                model=resolved_model,
+                latency_ms=latency_ms,
                 ai_enrichment_available=False,
                 error_code=error_code,
                 error_message=error_message,
@@ -1219,6 +1278,9 @@ class SharedLLMService:
                 historical_resolution_insights=[],
                 source="DETERMINISTIC_FALLBACK",
                 llm_status=llm_status,
+                provider=resolved_provider,
+                model=resolved_model,
+                latency_ms=latency_ms,
                 ai_enrichment_available=False,
                 error_code=error_code,
                 error_message=error_message,
@@ -1230,6 +1292,9 @@ class SharedLLMService:
             historical_resolution_insights=["Review past settlement patterns on matching claims."],
             source="DETERMINISTIC_FALLBACK",
             llm_status=llm_status,
+            provider=resolved_provider,
+            model=resolved_model,
+            latency_ms=latency_ms,
             ai_enrichment_available=False,
             error_code=error_code,
             error_message=error_message,

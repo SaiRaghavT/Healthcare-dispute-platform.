@@ -7,7 +7,7 @@ from backend.app.core.llm import set_shared_embedding_service, set_shared_llm_se
 from backend.app.main import app
 
 
-_AI_ENV_PREFIXES = ("LLM_", "OPENAI_", "XAI_", "GROK_")
+_AI_ENV_PREFIXES = ("LLM_", "OPENAI_", "XAI_", "GROK_", "GROQ_", "LOCAL_EMBEDDING_")
 
 
 @pytest.fixture(autouse=True)

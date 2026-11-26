@@ -9,6 +9,7 @@ import json
 import logging
 import math
 import re
+import threading
 import time
 from typing import Any, TypeVar
 
@@ -384,15 +385,43 @@ class MockEmbeddingProvider(BaseEmbeddingProvider):
         return self._generate_mock_batch(texts)
 
 
-def _retry_delay_seconds(attempt: int, retry_after_header: str | None = None) -> float:
+def _parse_rate_limit_duration_seconds(raw_value: str | None) -> float | None:
+    if not raw_value:
+        return None
+    cleaned = raw_value.strip().lower()
+    if not cleaned:
+        return None
+    try:
+        parsed = float(cleaned)
+        return parsed if parsed >= 0 else None
+    except ValueError:
+        pass
+    total = 0.0
+    matched = False
+    for amount, unit in re.findall(r"(\d+(?:\.\d+)?)(ms|s|m|h)", cleaned):
+        matched = True
+        val = float(amount)
+        if unit == "ms":
+            total += val / 1000.0
+        elif unit == "s":
+            total += val
+        elif unit == "m":
+            total += val * 60.0
+        elif unit == "h":
+            total += val * 3600.0
+    return total if matched and total >= 0 else None
+
+
+def _retry_delay_seconds(
+    attempt: int,
+    retry_after_header: str | None = None,
+    reset_header: str | None = None,
+) -> float:
     base_delay = min(5.0, 0.5 * (2**attempt))
-    if retry_after_header:
-        try:
-            parsed = float(retry_after_header.strip())
-            if parsed >= 0:
-                return min(5.0, parsed)
-        except ValueError:
-            pass
+    for candidate in (retry_after_header, reset_header):
+        parsed = _parse_rate_limit_duration_seconds(candidate)
+        if parsed is not None:
+            return min(10.0, parsed)
     return base_delay
 
 
@@ -501,7 +530,13 @@ class _HTTPResilienceMixin:
                 if not error.retryable:
                     raise error
                 if attempt < self._max_retries:
-                    await asyncio.sleep(_retry_delay_seconds(attempt, response.headers.get("Retry-After")))
+                    await asyncio.sleep(
+                        _retry_delay_seconds(
+                            attempt,
+                            response.headers.get("Retry-After"),
+                            response.headers.get("x-ratelimit-reset-tokens"),
+                        )
+                    )
             except LLMProviderError:
                 raise
             except httpx.TimeoutException as exc:
@@ -597,7 +632,13 @@ class _HTTPResilienceMixin:
                 if not error.retryable:
                     raise error
                 if attempt < self._max_retries:
-                    time.sleep(_retry_delay_seconds(attempt, response.headers.get("Retry-After")))
+                    time.sleep(
+                        _retry_delay_seconds(
+                            attempt,
+                            response.headers.get("Retry-After"),
+                            response.headers.get("x-ratelimit-reset-tokens"),
+                        )
+                    )
             except LLMProviderError:
                 raise
             except httpx.TimeoutException as exc:
@@ -817,6 +858,124 @@ class GrokHTTPProvider(OpenAIHTTPProvider):
     _include_openai_org_headers = False
 
 
+class GroqHTTPProvider(OpenAIHTTPProvider):
+    """Groq OpenAI-compatible chat/completions provider optimized for free-tier models."""
+
+    _include_openai_org_headers = False
+
+    def _build_payload(
+        self,
+        prompt: str,
+        system_prompt: str | None,
+        response_model: type[T] | None,
+    ) -> dict[str, Any]:
+        is_gpt_oss = self.config.model.strip().lower().startswith("openai/gpt-oss")
+        self._use_strict_json_schema = is_gpt_oss
+        payload = super()._build_payload(prompt, system_prompt, response_model)
+        if is_gpt_oss:
+            payload["reasoning_effort"] = "low"
+        return payload
+
+
+_LOCAL_EMBEDDING_MODELS: dict[str, Any] = {}
+_LOCAL_EMBEDDING_LOCK = threading.Lock()
+
+
+def _load_sentence_transformer_model(model_name: str):
+    with _LOCAL_EMBEDDING_LOCK:
+        cached = _LOCAL_EMBEDDING_MODELS.get(model_name)
+        if cached is not None:
+            return cached
+        try:
+            from sentence_transformers import SentenceTransformer  # type: ignore[import-untyped]
+        except ImportError as exc:
+            raise LLMProviderError(
+                "sentence-transformers package is not installed.",
+                code="LLM_EMBEDDING_LOAD_ERROR",
+                retryable=False,
+                provider="sentence_transformers",
+                model=model_name,
+            ) from exc
+        try:
+            model = SentenceTransformer(model_name, device="cpu")
+        except Exception as exc:
+            raise LLMProviderError(
+                "Failed to load local SentenceTransformer embedding model.",
+                code="LLM_EMBEDDING_LOAD_ERROR",
+                retryable=False,
+                provider="sentence_transformers",
+                model=model_name,
+            ) from exc
+        _LOCAL_EMBEDDING_MODELS[model_name] = model
+        return model
+
+
+class LocalSentenceTransformerEmbeddingProvider(BaseEmbeddingProvider):
+    """Local offline/free Sentence Transformers embedding provider."""
+
+    def __init__(self, config: EmbeddingConfig) -> None:
+        validate_embedding_config(config)
+        self.config = config
+        self._provider_label = "sentence_transformers"
+        self._model_name = config.model
+
+    def embed_texts_sync(self, texts: list[str]) -> EmbeddingBatchResult:
+        if not texts:
+            return EmbeddingBatchResult(
+                embeddings=[],
+                dimensions=self.config.dimensions or 0,
+                provider=self._provider_label,
+                model=self._model_name,
+                source="EMBEDDING_PROVIDER",
+                status="SUCCEEDED",
+            )
+        started = time.monotonic()
+        try:
+            st_model = _load_sentence_transformer_model(self._model_name)
+            raw_vectors = st_model.encode(
+                texts,
+                normalize_embeddings=True,
+                convert_to_numpy=True,
+                show_progress_bar=False,
+            )
+            vectors = [[float(v) for v in row] for row in raw_vectors]
+        except LLMProviderError:
+            raise
+        except Exception as exc:
+            latency_ms = round((time.monotonic() - started) * 1000, 2)
+            raise LLMProviderError(
+                "Local SentenceTransformer encoding failed.",
+                code="LLM_EMBEDDING_LOAD_ERROR",
+                retryable=False,
+                provider=self._provider_label,
+                model=self._model_name,
+                latency_ms=latency_ms,
+            ) from exc
+
+        latency_ms = round((time.monotonic() - started) * 1000, 2)
+        dims = len(vectors[0]) if vectors else (self.config.dimensions or 0)
+        logger.info(
+            "Local embedding call succeeded provider=%s model=%s count=%d dims=%d latency_ms=%.2f",
+            self._provider_label,
+            self._model_name,
+            len(vectors),
+            dims,
+            latency_ms,
+        )
+        return EmbeddingBatchResult(
+            embeddings=vectors,
+            dimensions=dims,
+            provider=self._provider_label,
+            model=self._model_name,
+            latency_ms=latency_ms,
+            source="EMBEDDING_PROVIDER",
+            status="SUCCEEDED",
+        )
+
+    async def embed_texts(self, texts: list[str]) -> EmbeddingBatchResult:
+        return await asyncio.to_thread(self.embed_texts_sync, texts)
+
+
 class OpenAIEmbeddingProvider(_HTTPResilienceMixin, BaseEmbeddingProvider):
     """Dedicated OpenAI Embeddings HTTP provider separated from chat/completion calls."""
 
@@ -947,6 +1106,8 @@ def create_llm_provider(config: LLMConfig | None = None) -> BaseLLMProvider:
     validate_llm_config(cfg)
     if cfg.provider == "mock":
         return MockLLMProvider(cfg)
+    if cfg.provider == "groq":
+        return GroqHTTPProvider(cfg)
     if cfg.provider == "grok":
         return GrokHTTPProvider(cfg)
     return OpenAIHTTPProvider(cfg)
@@ -960,4 +1121,6 @@ def create_embedding_provider(config: EmbeddingConfig | None = None) -> BaseEmbe
     validate_embedding_config(cfg)
     if cfg.provider == "mock":
         return MockEmbeddingProvider(cfg)
+    if cfg.provider == "sentence_transformers":
+        return LocalSentenceTransformerEmbeddingProvider(cfg)
     return OpenAIEmbeddingProvider(cfg)

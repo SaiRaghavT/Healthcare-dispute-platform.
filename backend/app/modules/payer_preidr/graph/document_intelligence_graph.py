@@ -7,6 +7,7 @@ from langgraph.graph import StateGraph, START, END
 
 from backend.app.core.llm import (
     LLMConfigurationError,
+    get_llm_config,
     get_shared_llm_service,
 )
 from backend.app.modules.payer_preidr.schemas.document_ocr import OCRResult
@@ -242,6 +243,7 @@ def classify_document_node(state: DocumentIntelligenceState):
     llm_service, config_err = _resolve_py02_llm_service()
     if config_err is not None or llm_service is None or not llm_service.is_enabled:
         err_code = config_err or "LLM_DISABLED"
+        fallback_cfg = getattr(llm_service, "config", None) or get_llm_config()
         return {
             "document_type": "UNKNOWN",
             "classification_confidence": 0.0,
@@ -254,8 +256,8 @@ def classify_document_node(state: DocumentIntelligenceState):
                 "executed": False,
                 "status": "CREDENTIALS_MISSING",
                 "error_code": err_code,
-                "provider": getattr(getattr(llm_service, "config", None), "provider", None),
-                "model": getattr(getattr(llm_service, "config", None), "model", None),
+                "provider": fallback_cfg.provider,
+                "model": fallback_cfg.model or None,
                 "message": "AI document classification credentials are missing or AI mode is disabled.",
             },
             "review_reasons": [
@@ -354,8 +356,9 @@ def extract_fields_node(state: DocumentIntelligenceState):
     llm_service, config_err = _resolve_py02_llm_service()
     if config_err is not None or llm_service is None or not llm_service.is_enabled:
         err_code = config_err or "LLM_DISABLED"
-        provider_name = getattr(getattr(llm_service, "config", None), "provider", None)
-        model_name = getattr(getattr(llm_service, "config", None), "model", None)
+        fallback_cfg = getattr(llm_service, "config", None) or get_llm_config()
+        provider_name = fallback_cfg.provider
+        model_name = fallback_cfg.model or None
         ai_exec = {
             "mandatory": True,
             "executed": False,
