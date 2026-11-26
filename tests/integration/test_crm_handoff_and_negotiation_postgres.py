@@ -54,6 +54,8 @@ def _cleanup_org(org_id):
             with conn.cursor() as cur:
                 cur.execute("DELETE FROM crm_negotiation_events WHERE organization_id=%s", (org_id,))
                 cur.execute("DELETE FROM crm_dispute_cases WHERE organization_id=%s", (org_id,))
+                cur.execute("DELETE FROM rule_configuration_audit_events WHERE organization_id=%s", (org_id,))
+                cur.execute("DELETE FROM tenant_rule_configurations WHERE organization_id=%s", (org_id,))
                 cur.execute("DELETE FROM dispute_embeddings WHERE organization_id=%s", (org_id,))
                 cur.execute("DELETE FROM workflow_execution_events WHERE workflow_id IN (SELECT id FROM workflow_executions WHERE organization_id=%s)", (org_id,))
                 cur.execute("DELETE FROM workflow_executions WHERE organization_id=%s", (org_id,))
@@ -909,5 +911,154 @@ def test_dispute_embeddings_postgres_persistence_and_tenant_isolation_postgres()
         assert sim.review_required is False
         assert isinstance(persisted_after, dict)
     finally:
+        _cleanup_org(org_a)
+        _cleanup_org(org_b)
+
+
+def test_tenant_rule_configuration_lifecycle_rbac_and_isolation_postgres():
+    from backend.app.modules.payer_preidr.services.rule_configuration_service import (
+        get_rule_template,
+    )
+
+    org_a = _create_org("RULE_PG_A")
+    org_b = _create_org("RULE_PG_B")
+    admin_a = AuthenticatedActor(
+        issuer="https://rule-it.invalid",
+        subject=f"admin-a-{uuid4().hex[:6]}",
+        organization_id=org_a,
+        role=Role.PAYER_ADMINISTRATOR,
+    )
+    analyst_a = AuthenticatedActor(
+        issuer="https://rule-it.invalid",
+        subject=f"analyst-a-{uuid4().hex[:6]}",
+        organization_id=org_a,
+        role=Role.DISPUTE_ANALYST,
+    )
+    admin_b = AuthenticatedActor(
+        issuer="https://rule-it.invalid",
+        subject=f"admin-b-{uuid4().hex[:6]}",
+        organization_id=org_b,
+        role=Role.PAYER_ADMINISTRATOR,
+    )
+    current = [analyst_a]
+    original = app.dependency_overrides.get(get_current_actor)
+    app.dependency_overrides[get_current_actor] = lambda: current[0]
+    try:
+        with TestClient(app) as client:
+            tpl_07 = dict(get_rule_template("PY-07")["template_payload"])
+            tpl_07["ruleset_id"] = "PY07-PG-TENANT-A"
+            tpl_07["ruleset_version"] = "2026.PG.1"
+
+            # Non-admin blocked from modifying rules
+            assert client.put(
+                "/api/payer-crm/rule-configurations/PY-07",
+                json={"approval_status": "PENDING_APPROVAL", "config_payload": tpl_07},
+            ).status_code == 403
+
+            # Admin stages PENDING_APPROVAL rule configuration in org_a
+            current[0] = admin_a
+            stage_resp = client.put(
+                "/api/payer-crm/rule-configurations/PY-07",
+                json={
+                    "configuration_name": "Tenant A Fed IDR Eligibility",
+                    "approval_status": "PENDING_APPROVAL",
+                    "activate": False,
+                    "config_payload": tpl_07,
+                },
+            )
+            assert stage_resp.status_code == 200, stage_resp.text
+            assert stage_resp.json()["configuration"]["approval_status"] == "PENDING_APPROVAL"
+            assert stage_resp.json()["configuration"]["is_active"] is False
+
+            # Analyst blocked from approving
+            current[0] = analyst_a
+            assert client.post(
+                "/api/payer-crm/rule-configurations/PY-07/approve",
+                json={"rule_version": "2026.PG.1", "approving_authority": "Bypass", "activate": True},
+            ).status_code == 403
+
+            # Admin approves & activates in PostgreSQL
+            current[0] = admin_a
+            app_resp = client.post(
+                "/api/payer-crm/rule-configurations/PY-07/approve",
+                json={
+                    "rule_version": "2026.PG.1",
+                    "approving_authority": "General Counsel & VP Compliance",
+                    "activate": True,
+                },
+            )
+            assert app_resp.status_code == 200, app_resp.text
+            assert app_resp.json()["configuration"]["approval_status"] == "APPROVED"
+            assert app_resp.json()["configuration"]["is_active"] is True
+
+            ov_a = client.get("/api/payer-crm/rule-configurations")
+            assert ov_a.status_code == 200
+            py07_a = next(i for i in ov_a.json()["inventory"]["configurable_agents"] if i["agent_id"] == "PY-07")
+            assert py07_a["configuration_status"] == "CONFIGURED"
+            assert py07_a["approval_status"] == "APPROVED"
+            assert py07_a["approving_authority"] == "General Counsel & VP Compliance"
+            assert len(ov_a.json()["auditEvents"]) >= 2
+
+            # Tenant isolation: org_b still sees PY-07 UNCONFIGURED and 0 org_a audit events
+            current[0] = admin_b
+            ov_b = client.get("/api/payer-crm/rule-configurations")
+            assert ov_b.status_code == 200
+            py07_b = next(i for i in ov_b.json()["inventory"]["configurable_agents"] if i["agent_id"] == "PY-07")
+            assert py07_b["configuration_status"] == "UNCONFIGURED"
+            assert ov_b.json()["auditEvents"] == []
+
+            # Run workflow in org_a -> automatically resolves active PostgreSQL PY-07 policy
+            current[0] = admin_a
+            claim_num = f"CLM-RL-{org_a.hex[:8]}"
+            eob = (
+                f"EXPLANATION OF BENEFITS (EOB)\nClaim Number: {claim_num}\nMember ID: MEM-R1\n"
+                "Provider NPI: 1234567893\nDate of Service: 2026-10-15\nBilled Amount: $1500.00\n"
+                "Allowed Amount: $1200.00\nPaid Amount: $900.00\nDiagnosis Code: J18.9\nProcedure Code: 99213\n"
+            ).encode("utf-8")
+            wf = client.post(
+                "/api/payer-preidr/workflows/run",
+                data={
+                    "dispute": json.dumps({
+                        "claimId": claim_num,
+                        "provider": "Tenant Rule Clinic",
+                        "member": "MEM-R1",
+                        "serviceDate": "2026-10-15",
+                        "receivedDate": "2026-11-01",
+                        "assignedUser": "Reviewer",
+                        "deadline": "2027-01-01",
+                        "amount": "300.00",
+                        "billedAmount": "1500.00",
+                        "allowedAmount": "1200.00",
+                        "paidAmount": "900.00",
+                        "reason": "Payment disagreement under QPA",
+                    }),
+                    "eligibility_input": json.dumps({
+                        "payer": "Tenant A Health",
+                        "plan_type": "ERISA_SELF_FUNDED",
+                        "dispute_type": "PAYMENT_DISAGREEMENT",
+                        "network_status": "OUT_OF_NETWORK",
+                    }),
+                },
+                files={"file": ("eob.txt", eob, "text/plain")},
+                headers={"Idempotency-Key": f"rule-pg-{org_a.hex}"},
+            )
+            assert wf.status_code == 201, wf.text
+            py07_out = wf.json()["data"]["eligibility_pathway_result"]
+            assert py07_out["status"] == "ELIGIBLE"
+            assert py07_out["configuration_governance"]["configuration_status"] == "CONFIGURED"
+            assert py07_out["configuration_governance"]["ruleset_version"] == "2026.PG.1"
+
+            dispute_id = wf.json()["data"]["dispute"]["id"]
+            case_detail = client.get(f"/api/payer-crm/cases/{dispute_id}")
+            assert case_detail.status_code == 200
+            gov_list = case_detail.json()["configurationGovernance"]
+            py07_gov = next(g for g in gov_list if g["agent_id"] == "PY-07")
+            assert py07_gov["configuration_status"] == "CONFIGURED"
+            assert py07_gov["approval_status"] == "APPROVED"
+    finally:
+        if original is None:
+            app.dependency_overrides.pop(get_current_actor, None)
+        else:
+            app.dependency_overrides[get_current_actor] = original
         _cleanup_org(org_a)
         _cleanup_org(org_b)

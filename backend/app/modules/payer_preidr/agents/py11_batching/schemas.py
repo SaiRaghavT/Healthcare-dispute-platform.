@@ -234,6 +234,13 @@ class BatchingConfig(StrictModel):
     rules: list[BatchingRule] = Field(default_factory=list)
     allow_test_fixtures: bool = False
     software_version: str = "py11-phase1"
+    configuration_name: str | None = None
+    effective_date: str | None = None
+    expiration_date: str | None = None
+    approval_status: str | None = None
+    approving_authority: str | None = None
+    tenant_id: str | None = None
+    environment_scope: str | None = None
 
 
 class CompatibilityResult(StrictModel):
@@ -325,6 +332,7 @@ class BatchAssessmentResponse(StrictModel):
     is_legal_determination: Literal[False] = False
     is_submission_authorization: Literal[False] = False
     validation_errors: list[str] = Field(default_factory=list)
+    configuration_governance: dict[str, Any] | None = None
 
     @field_validator("assessment_timestamp")
     @classmethod

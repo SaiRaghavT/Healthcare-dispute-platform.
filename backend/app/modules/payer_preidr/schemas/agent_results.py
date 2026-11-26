@@ -41,6 +41,7 @@ class QPAValidationResult(BaseModel):
     upstream_references: dict[str, Any] = Field(default_factory=dict)
     executed_at: str
     metadata: dict[str, Any] = Field(default_factory=dict)
+    configuration_governance: dict[str, Any] | None = None
 
 
 class EligibilityPathwayInput(AgentInput):
@@ -92,6 +93,7 @@ class EligibilityPathwayResult(BaseModel):
     upstream_references: dict[str, Any] = Field(default_factory=dict)
     executed_at: str
     metadata: dict[str, Any] = Field(default_factory=dict)
+    configuration_governance: dict[str, Any] | None = None
 
 
 class DeadlineComplianceInput(AgentInput):
@@ -171,6 +173,7 @@ class DeadlineComplianceResult(BaseModel):
     upstream_references: dict[str, Any] = Field(default_factory=dict)
     executed_at: str
     metadata: dict[str, Any] = Field(default_factory=dict)
+    configuration_governance: dict[str, Any] | None = None
 
 
 class EvidenceReadinessInput(AgentInput):

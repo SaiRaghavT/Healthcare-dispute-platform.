@@ -1,5 +1,8 @@
 """Deterministic triage from explicitly supplied context and approved policy."""
 from decimal import Decimal
+from backend.app.modules.payer_preidr.services.rule_configuration_service import (
+    build_agent_configuration_governance,
+)
 from .rules import select_rule
 from .schemas import (Dimension, DimensionAssessment, PriorityLevel,
                       RecommendedAction, TriageAssessmentRequest, TriageAssessmentResponse,
@@ -251,6 +254,14 @@ def assess_triage(request: TriageAssessmentRequest, config: PY13Config) -> Triag
     if request.data_conflicts: review_reasons.append("cross_source_data_conflict")
     if escalation_reasons: review_reasons.append("escalation_review_required")
     actions = _actions(categories, request)
+    governance = build_agent_configuration_governance(
+        agent_id="PY-13",
+        config_obj=config,
+        selected_rule=rule,
+        as_of=request.assessment_timestamp.date(),
+        has_active_rules=rule is not None,
+        ignored_rule_ids=ignored,
+    )
     return TriageAssessmentResponse(dispute_id=request.dispute_id, assessment_id=request.assessment_id,
         correlation_id=request.correlation_id, assessment_timestamp=request.assessment_timestamp,
         priority=priority, priority_status=priority_status, overall_score=score_total, dimensions=dimensions,
@@ -262,4 +273,5 @@ def assess_triage(request: TriageAssessmentRequest, config: PY13Config) -> Triag
         source_references=list(dict.fromkeys(request.source_references + [ref for item in dimensions for ref in item.source_references])),
         warnings=["PY-13 is decision support only; priority and actions do not determine legal eligibility, payment, settlement, or filing.",
                   "Unknown upstream results are retained as unknown and are not treated as failures."],
+        configuration_governance=governance,
     )

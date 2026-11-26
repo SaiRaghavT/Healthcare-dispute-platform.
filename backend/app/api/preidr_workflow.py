@@ -579,6 +579,28 @@ async def run_preidr_workflow(
             ) from None
 
         saved = dict(record["workflow_state"])
+        existing_snapshot = saved.get("rule_configuration_snapshot")
+        if isinstance(existing_snapshot, dict):
+            key_to_agent = {
+                "eligibility_rules": "PY-07",
+                "deadline_rules": "PY-08",
+                "batching_config": "PY-11",
+                "financial_config": "PY-12",
+                "triage_config": "PY-13",
+                "negotiation_config": "PY-15",
+                "readiness_config": "PY-16",
+            }
+            for opt_key, aid in key_to_agent.items():
+                supplied_cfg = optional_json_inputs.get(opt_key)
+                pinned_cfg = existing_snapshot.get(aid)
+                if isinstance(supplied_cfg, dict) and isinstance(pinned_cfg, dict):
+                    supplied_ver = supplied_cfg.get("ruleset_version") or supplied_cfg.get("rule_version")
+                    pinned_ver = pinned_cfg.get("ruleset_version") or pinned_cfg.get("rule_version")
+                    if supplied_ver and pinned_ver and supplied_ver != pinned_ver:
+                        raise HTTPException(
+                            status_code=409,
+                            detail=f"Resumed workflow cannot switch {aid} rule version ({pinned_ver} -> {supplied_ver}) mid-execution.",
+                        )
         saved.setdefault("document_filename", uploaded_documents[0]["filename"])
         saved.setdefault("document_id", uploaded_documents[0]["document_id"])
         saved.setdefault("upload_sha256", uploaded_documents[0]["upload_sha256"])

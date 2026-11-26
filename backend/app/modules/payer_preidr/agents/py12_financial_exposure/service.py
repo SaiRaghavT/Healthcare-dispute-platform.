@@ -1,5 +1,8 @@
 """Auditable deterministic exposure calculations; no legal or business action decisions."""
 from decimal import Decimal, ROUND_HALF_UP
+from backend.app.modules.payer_preidr.services.rule_configuration_service import (
+    build_agent_configuration_governance,
+)
 from .rules import select_rules
 from .schemas import (AssessmentStatus, CalculationTrace, FinancialAssessmentRequest,
                       FinancialAssessmentResponse, PY12Config, ScenarioResult, ScenarioType)
@@ -13,7 +16,8 @@ def _round(value: Decimal, places: int) -> Decimal:
 
 def assess_financial_exposure(request: FinancialAssessmentRequest, config: PY12Config) -> FinancialAssessmentResponse:
     currency = request.financials.currency
-    active_rules, ignored_rules = select_rules(config)
+    as_of_date = request.assessment_timestamp.date()
+    active_rules, ignored_rules = select_rules(config, as_of=as_of_date)
     entries = ([request.financials.initial_payment] if request.financials.initial_payment else []) + request.financials.additional_payments
     payment_total = sum((e.amount for e in entries), ZERO)
     adjustments = sum((e.amount if e.kind.lower() in {"increase", "credit", "add"} else -e.amount
@@ -133,6 +137,14 @@ def assess_financial_exposure(request: FinancialAssessmentRequest, config: PY12C
         AssessmentStatus.UNKNOWN if missing or any(r.status == AssessmentStatus.UNKNOWN for r in results) else
         AssessmentStatus.NEEDS_REVIEW if reasons else AssessmentStatus.PASS)
     reasons = list(dict.fromkeys(reasons))
+    governance = build_agent_configuration_governance(
+        agent_id="PY-12",
+        config_obj=config,
+        selected_rule=active_rules[0] if active_rules else None,
+        as_of=as_of_date,
+        has_active_rules=bool(active_rules),
+        ignored_rule_ids=ignored_rules,
+    )
     return FinancialAssessmentResponse(dispute_id=request.dispute_id, assessment_id=request.assessment_id,
         correlation_id=request.correlation_id, assessment_timestamp=request.assessment_timestamp, status=status,
         currency=currency, current_payment_total=current_total if entries or request.financials.adjustments else None,
@@ -141,5 +153,6 @@ def assess_financial_exposure(request: FinancialAssessmentRequest, config: PY12C
         warnings=warnings + ["Scenario values are mathematical estimates from supplied assumptions; they do not establish legal eligibility or authorize action."],
         human_review_required=True, human_review_reasons=reasons or ["financial_assessment_requires_human_review"],
         prediction_status=prediction_status, prediction=prediction,
-        limitations=["No approved production financial rules are configured.", "Prediction is unavailable unless independently approved external model output is supplied.",
-                     "Currency conversion, legal eligibility, deadlines, and settlement/payment authorization are outside PY-12."])
+        limitations=["No approved production financial rules are configured." if not active_rules else f"Applied approved financial rule(s): {', '.join(r.rule_id for r in active_rules)}.", "Prediction is unavailable unless independently approved external model output is supplied.",
+                     "Currency conversion, legal eligibility, deadlines, and settlement/payment authorization are outside PY-12."],
+        configuration_governance=governance)

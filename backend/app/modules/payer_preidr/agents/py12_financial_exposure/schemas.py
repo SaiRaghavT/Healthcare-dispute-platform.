@@ -253,6 +253,7 @@ class FinancialAssessmentResponse(StrictModel):
     authorization_statement: str = "No settlement, denial, submission, attestation or payment is authorized by this assessment."
     is_authorization: bool = False
     validation_errors: list[str] = Field(default_factory=list)
+    configuration_governance: dict[str, Any] | None = None
 
 
 class FinancialRule(StrictModel):
@@ -276,3 +277,10 @@ class PY12Config(StrictModel):
     rules: list[FinancialRule] = Field(default_factory=list)
     allow_test_fixtures: bool = False
     decimal_places: int = Field(default=2, ge=0, le=8)
+    configuration_name: str | None = None
+    effective_date: str | None = None
+    expiration_date: str | None = None
+    approval_status: str | None = None
+    approving_authority: str | None = None
+    tenant_id: str | None = None
+    environment_scope: str | None = None

@@ -178,3 +178,21 @@ export async function closeCrmCase(accessToken, disputeId, closure_notes) {
     body: JSON.stringify({ closure_notes }),
   })
 }
+
+export async function getRuleConfigurationOverview(accessToken) {
+  return request('/api/payer-crm/rule-configurations', accessToken)
+}
+
+export async function approveTenantRuleConfiguration(accessToken, agentId, payload) {
+  return request(`/api/payer-crm/rule-configurations/${encodeURIComponent(agentId)}/approve`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function saveTenantRuleConfiguration(accessToken, agentId, payload) {
+  return request(`/api/payer-crm/rule-configurations/${encodeURIComponent(agentId)}`, accessToken, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}

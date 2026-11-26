@@ -1,0 +1,79 @@
+{
+  "agent_id": "PY-08",
+  "agent_name": "Deadlines & Compliance",
+  "configuration_name": "Statutory & Operational Compliance Deadlines Policy Template",
+  "configuration_version": "2026.1-TEMPLATE",
+  "effective_date": "2026-01-01",
+  "expiration_date": null,
+  "source_reference": "42 U.S.C. \u00a7 300gg-111(c)(1)-(2); 45 CFR \u00a7 149.510(b) (pending compliance sign-off)",
+  "approval_status": "PENDING_APPROVAL",
+  "approving_authority": "PENDING_LEGAL_AND_COMPLIANCE_APPROVAL",
+  "scope": "TENANT_OR_ENVIRONMENT",
+  "environment_scope": "production",
+  "env_var": "PREIDR_DEADLINE_RULES_JSON",
+  "payload_key": "deadline_rules",
+  "required_fields": [
+    "ruleset_id",
+    "ruleset_version",
+    "effective_date",
+    "source_description",
+    "approval_status",
+    "approving_authority",
+    "timezone",
+    "rules[].rule_id",
+    "rules[].deadline_name",
+    "rules[].stage",
+    "rules[].pathways",
+    "rules[].trigger_field",
+    "rules[].calculation_method",
+    "rules[].offset_days",
+    "rules[].authoritative_source"
+  ],
+  "validation_rules": [
+    "extra='forbid' strict validation via DeadlineRuleSet",
+    "Valid IANA or explicit UTC offset timezone required; holidays must be ISO dates",
+    "weekend_days integers in 0..6 and may not exclude all 7 days",
+    "Only APPROVED rulesets within effective_date..expiration_date compute automated deadlines"
+  ],
+  "pending_approval_items": [
+    "Approved statutory open-negotiation and IDR initiation day offsets & business-day calendars",
+    "Tenant/state holiday calendar and due_soon_threshold_days alert windows"
+  ],
+  "template_payload": {
+    "ruleset_id": "PY08-DEADLINE-TEMPLATE",
+    "ruleset_version": "2026.1-TEMPLATE",
+    "configuration_name": "Statutory & Operational Compliance Deadlines Policy Template",
+    "effective_date": "2026-01-01",
+    "expiration_date": null,
+    "provenance": "CONFIGURED",
+    "approval_status": "PENDING_APPROVAL",
+    "approving_authority": "PENDING_LEGAL_AND_COMPLIANCE_APPROVAL",
+    "source_description": "42 U.S.C. \u00a7 300gg-111; 45 CFR \u00a7 149.510 \u2014 statutory day counts await legal/compliance approval",
+    "timezone": "America/New_York",
+    "holidays": [],
+    "weekend_days": [
+      5,
+      6
+    ],
+    "default_due_soon_days": 5,
+    "rules": [
+      {
+        "rule_id": "DL-TEMPLATE-OPEN-NEG",
+        "deadline_name": "Open Negotiation Window (Template \u2014 Awaiting Approved Offset)",
+        "stage": "OPEN_NEGOTIATION",
+        "pathways": [
+          "FEDERAL_IDR"
+        ],
+        "trigger_event": "OPEN_NEGOTIATION_INITIATED",
+        "trigger_field": "open_negotiation_initiated_at",
+        "calculation_method": "BUSINESS_DAYS",
+        "offset_days": 0,
+        "due_soon_threshold_days": 5,
+        "completion_event": "NEGOTIATION_CLOSED",
+        "effective_date": "2026-01-01",
+        "rule_version": "2026.1-TEMPLATE",
+        "authoritative_source": "45 CFR \u00a7 149.510(b)(1) (locator only \u2014 offset_days=0 placeholder pending approval)"
+      }
+    ]
+  }
+}

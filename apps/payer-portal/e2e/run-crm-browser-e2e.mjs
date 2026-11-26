@@ -94,10 +94,10 @@ async function main() {
       OIDC_CLIENT_ID: 'payer-crm-browser-e2e',
       OIDC_JWKS_URL: `${identityIssuer}/jwks`,
       CORS_ALLOWED_ORIGINS: webBase,
-      LLM_ENABLED: process.env.LLM_ENABLED || 'true',
-      LLM_PROVIDER: process.env.LLM_PROVIDER || 'mock',
-      LLM_EMBEDDING_ENABLED: process.env.LLM_EMBEDDING_ENABLED || 'true',
-      LLM_EMBEDDING_PROVIDER: process.env.LLM_EMBEDDING_PROVIDER || 'mock',
+      LLM_ENABLED: 'true',
+      LLM_PROVIDER: 'mock',
+      LLM_EMBEDDING_ENABLED: 'true',
+      LLM_EMBEDDING_PROVIDER: 'mock',
     },
   })
   await waitFor(`${apiBase}/ready`, 'test API')
@@ -237,12 +237,13 @@ async function main() {
   for (const agent of ['PY-01', 'PY-03', 'PY-06', 'PY-07', 'PY-08', 'PY-11', 'PY-12', 'PY-13', 'PY-15', 'PY-16']) assert.equal(pyWorkflow.agent_status[agent], 'COMPLETED', `${agent} should complete.`)
 
   const pages = [
-    'Payments', 'Remittance', 'Disputes', 'Agent Monitoring', 'Reports', 'Dashboard',
+    'Payments', 'Remittance', 'Disputes', 'Agent Monitoring', 'Rule Configs', 'Reports', 'Dashboard',
   ]
   for (const nav of pages) {
     await page.getByRole('button', { name: nav, exact: true }).click()
     await page.getByRole('heading', { level: 1, name: nav, exact: true }).waitFor()
     if (nav === 'Payments' || nav === 'Remittance') await page.getByText(claimNumber, { exact: true }).waitFor()
+    if (nav === 'Rule Configs') await page.getByText('Rule Configuration Governance & Templates', { exact: true }).waitFor()
   }
 
   await page.getByRole('button', { name: 'Disputes', exact: true }).click()
@@ -269,6 +270,7 @@ async function main() {
   await page.getByText('PY-14 · Similar Historical Disputes (AI Vectors)', { exact: true }).first().waitFor()
   await page.getByText('PY-15 · Negotiation Strategy', { exact: true }).first().waitFor()
   await page.getByText('PY-16 · IDR Readiness', { exact: true }).first().waitFor()
+  await page.getByText('UNCONFIGURED', { exact: true }).first().waitFor()
 
   await page.getByRole('button', { name: 'Open Negotiation', exact: true }).click()
   await waitForNotice(page, 'Open negotiation initiated.', apiFailures, apiResponses, apiRequests)

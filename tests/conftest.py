@@ -1,8 +1,29 @@
+import os
 import pytest
 from uuid import UUID
 
 from backend.app.core.authorization import AuthenticatedActor, Role, get_current_actor
+from backend.app.core.llm import set_shared_embedding_service, set_shared_llm_service
 from backend.app.main import app
+
+
+_AI_ENV_PREFIXES = ("LLM_", "OPENAI_", "XAI_", "GROK_")
+
+
+@pytest.fixture(autouse=True)
+def isolate_ai_env_from_dotenv(monkeypatch):
+    """Prevent .env external AI keys from causing live network calls in automated tests."""
+    for key in list(os.environ):
+        if key.startswith(_AI_ENV_PREFIXES):
+            monkeypatch.delenv(key, raising=False)
+    # Pin enabled flags to false so spawned child processes calling load_dotenv(override=False) stay isolated.
+    monkeypatch.setenv("LLM_ENABLED", "false")
+    monkeypatch.setenv("LLM_EMBEDDING_ENABLED", "false")
+    set_shared_llm_service(None)
+    set_shared_embedding_service(None)
+    yield
+    set_shared_llm_service(None)
+    set_shared_embedding_service(None)
 
 
 TEST_ACTOR = AuthenticatedActor(

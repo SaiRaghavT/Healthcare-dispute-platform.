@@ -1,6 +1,9 @@
 """Deterministic strategy evaluation and guarded offer-range calculation."""
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, localcontext
 
+from backend.app.modules.payer_preidr.services.rule_configuration_service import (
+    build_agent_configuration_governance,
+)
 from .rules import (select_concession_rules, select_negotiation_rules,
                     select_offer_range_rules)
 from .schemas import (AgentName, ConditionField, ConcessionAssessment,
@@ -632,4 +635,13 @@ def assess_negotiation(request: NegotiationAssessmentRequest, config: PY15Config
             ([f"{offer.range_rule_id}@{offer.range_rule_version}"] if offer.range_rule_id else []) +
             ([f"{concession.rule_id}@{concession.rule_version}"] if concession and concession.rule_id else []))),
         warnings=["Strategy and range are decision support only. No negotiation, settlement, filing, denial, or payment is approved or authorized."],
-        ruleset_version=config.ruleset_version, software_version=config.software_version)
+        ruleset_version=config.ruleset_version, software_version=config.software_version,
+        configuration_governance=build_agent_configuration_governance(
+            agent_id="PY-15",
+            config_obj=config,
+            selected_rule=selected[0] if selected else None,
+            as_of=as_of,
+            has_active_rules=bool(rules),
+            ignored_rule_ids=ignored,
+            conflict_detected=selection_conflict,
+        ))

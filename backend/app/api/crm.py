@@ -38,6 +38,9 @@ from backend.app.modules.payer_crm.schemas import (
 )
 from backend.app.modules.payer_crm.services import negotiation_service
 from backend.app.modules.payer_preidr.repositories import dispute_repository
+from backend.app.modules.payer_preidr.services.rule_configuration_service import (
+    extract_crm_case_governance,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -53,9 +56,11 @@ def _validate_dispute_id(dispute_id: str) -> str:
 
 
 def _with_allowed_actions(detail: dict[str, Any], actor: AuthenticatedActor) -> dict[str, Any]:
+    handoff = detail.get("handoff") if isinstance(detail.get("handoff"), dict) else {}
     return {
         **detail,
         "allowedActions": negotiation_service.compute_allowed_actions(detail, actor),
+        "configurationGovernance": extract_crm_case_governance(handoff.get("outputs")),
     }
 
 

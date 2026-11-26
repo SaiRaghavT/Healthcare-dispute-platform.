@@ -1,0 +1,75 @@
+{
+  "agent_id": "PY-11",
+  "agent_name": "Batching Intelligence",
+  "configuration_name": "Federal IDR & Payer Claim Batching Governance Template",
+  "configuration_version": "2026.1-TEMPLATE",
+  "effective_date": "2026-01-01",
+  "expiration_date": null,
+  "source_reference": "42 U.S.C. \u00a7 300gg-111(c)(3); 45 CFR \u00a7 149.510(c)(3)",
+  "approval_status": "PENDING_APPROVAL",
+  "approving_authority": "PENDING_LEGAL_AND_OPERATIONS_APPROVAL",
+  "scope": "TENANT_OR_ENVIRONMENT",
+  "environment_scope": "production",
+  "env_var": "PREIDR_PY11_CONFIG_JSON",
+  "payload_key": "batching_config",
+  "required_fields": [
+    "ruleset_version",
+    "rules[].rule_id",
+    "rules[].rule_version",
+    "rules[].approval_status",
+    "rules[].source_reference",
+    "rules[].source_pinpoint",
+    "rules[].effective_from",
+    "rules[].grouping_criteria",
+    "rules[].owner",
+    "rules[].approver"
+  ],
+  "validation_rules": [
+    "Strict BatchingConfig validation with extra='forbid'",
+    "Approved production rules require owner, approver, source_pinpoint, and effective_from",
+    "max_line_count >= min_line_count and effective_to >= effective_from",
+    "Rules with approval_status != 'approved' or enabled=False never execute"
+  ],
+  "pending_approval_items": [
+    "Counsel-approved 45 CFR \u00a7 149.510(c)(3) batching period/service-code compatibility criteria",
+    "Minimum/maximum batched item line limits and duplicate handling policy"
+  ],
+  "template_payload": {
+    "ruleset_version": "2026.1-TEMPLATE",
+    "configuration_name": "Federal IDR & Payer Claim Batching Governance Template",
+    "effective_date": "2026-01-01",
+    "expiration_date": null,
+    "approval_status": "PENDING_APPROVAL",
+    "approving_authority": "PENDING_LEGAL_AND_OPERATIONS_APPROVAL",
+    "allow_test_fixtures": false,
+    "rules": [
+      {
+        "rule_id": "PY11-BATCH-TEMPLATE-01",
+        "name": "Same-Provider Same-Service-Code Batching Template",
+        "description": "Unapproved template awaiting counsel pinpoint verification.",
+        "rule_version": "2026.1-TEMPLATE",
+        "approval_status": "pending_approval",
+        "enabled": false,
+        "fixture_only": false,
+        "source_reference": "45 CFR \u00a7 149.510(c)(3)",
+        "source_pinpoint": "45 CFR \u00a7 149.510(c)(3)(i) (pending legal verification)",
+        "effective_from": "2026-01-01",
+        "effective_to": null,
+        "grouping_criteria": [
+          {
+            "field": "provider_id",
+            "mode": "must_match"
+          },
+          {
+            "field": "service_code",
+            "mode": "must_match"
+          }
+        ],
+        "min_line_count": 1,
+        "max_line_count": 100,
+        "owner": "Pending Rules Owner",
+        "approver": null
+      }
+    ]
+  }
+}

@@ -56,6 +56,9 @@ from backend.app.modules.payer_preidr.services.upstream_adapter_service import (
     run_py15_for_workflow,
     run_py16_for_workflow,
 )
+from backend.app.modules.payer_preidr.services.rule_configuration_service import (
+    resolve_runtime_agent_config,
+)
 from backend.app.modules.payer_preidr.agent_registry import (
     PAYER_PREIDR_AGENT_IDS,
     PAYER_PREIDR_NODE_BY_AGENT,
@@ -142,6 +145,7 @@ class PreIDRWorkflowState(TypedDict, total=False):
     readiness_config: dict[str, Any]
     idr_readiness_result: dict[str, Any]
     review_lifecycle: dict[str, Any]
+    rule_configuration_snapshot: dict[str, Any]
     agent_status: dict[str, str]
     errors: list[dict[str, Any]]
     workflow_status: str
@@ -398,6 +402,7 @@ def _persistable_state(state: PreIDRWorkflowState, duration_ms: int) -> dict[str
         "readiness_config",
         "idr_readiness_result",
         "review_lifecycle",
+        "rule_configuration_snapshot",
         "agent_status",
         "errors",
     )
@@ -1359,6 +1364,17 @@ def run_py06(state: PreIDRWorkflowState) -> dict[str, Any]:
     }
 
 
+def _pin_snapshot(
+    state: PreIDRWorkflowState,
+    agent_id: str,
+    resolved_cfg: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    snap = dict(state.get("rule_configuration_snapshot") or {})
+    if resolved_cfg is not None and agent_id not in snap:
+        snap[agent_id] = dict(resolved_cfg)
+    return snap
+
+
 def run_py07(state: PreIDRWorkflowState) -> dict[str, Any]:
     try:
         reconciled_document = state["reconciliation_result"].get(
@@ -1369,6 +1385,12 @@ def run_py07(state: PreIDRWorkflowState) -> dict[str, Any]:
             if isinstance(reconciled_document, Mapping)
             else state["document_result"]
         )
+        resolved_elig_rules = resolve_runtime_agent_config(
+            "PY-07",
+            explicit_override=state.get("eligibility_rules"),
+            checkpoint_snapshot=state.get("rule_configuration_snapshot"),
+            organization_id=str(state["organization_id"]) if state.get("organization_id") else None,
+        )
         result = eligibility_pathway_agent.evaluate(
             dispute=state["dispute"],
             document_result=document_result,
@@ -1378,7 +1400,7 @@ def run_py07(state: PreIDRWorkflowState) -> dict[str, Any]:
             qpa_validation_result=state.get("qpa_validation_result"),
             payment_validation_result=state["payment_validation_result"],
             eligibility_input=state.get("eligibility_input"),
-            eligibility_rules=state.get("eligibility_rules"),
+            eligibility_rules=resolved_elig_rules,
         )
         result = _validate_agent_output(
             "PY-07",
@@ -1415,6 +1437,7 @@ def run_py07(state: PreIDRWorkflowState) -> dict[str, Any]:
     statuses["PY-07"] = "COMPLETED"
     return {
         "eligibility_pathway_result": result,
+        "rule_configuration_snapshot": _pin_snapshot(state, "PY-07", resolved_elig_rules),
         "agent_status": statuses,
     }
 
@@ -1429,6 +1452,12 @@ def run_py08(state: PreIDRWorkflowState) -> dict[str, Any]:
             if isinstance(reconciled_document, Mapping)
             else state["document_result"]
         )
+        resolved_dl_rules = resolve_runtime_agent_config(
+            "PY-08",
+            explicit_override=state.get("deadline_rules"),
+            checkpoint_snapshot=state.get("rule_configuration_snapshot"),
+            organization_id=str(state["organization_id"]) if state.get("organization_id") else None,
+        )
         result = deadline_compliance_agent.evaluate(
             dispute=state["dispute"],
             document_result=document_result,
@@ -1439,7 +1468,7 @@ def run_py08(state: PreIDRWorkflowState) -> dict[str, Any]:
             payment_validation_result=state["payment_validation_result"],
             eligibility_pathway_result=state.get("eligibility_pathway_result"),
             deadline_input=state.get("deadline_input"),
-            deadline_rules=state.get("deadline_rules"),
+            deadline_rules=resolved_dl_rules,
             crm_events=state.get("crm_events"),
         )
         result = _validate_agent_output(
@@ -1478,6 +1507,7 @@ def run_py08(state: PreIDRWorkflowState) -> dict[str, Any]:
     statuses["PY-08"] = "COMPLETED"
     return {
         "deadline_compliance_result": result,
+        "rule_configuration_snapshot": _pin_snapshot(state, "PY-08", resolved_dl_rules),
         "agent_status": statuses,
     }
 
@@ -1803,6 +1833,12 @@ def run_py14(state: PreIDRWorkflowState) -> dict[str, Any]:
 
 def run_py11(state: PreIDRWorkflowState) -> dict[str, Any]:
     try:
+        resolved = resolve_runtime_agent_config(
+            "PY-11",
+            explicit_override=state.get("batching_config"),
+            checkpoint_snapshot=state.get("rule_configuration_snapshot"),
+            organization_id=str(state["organization_id"]) if state.get("organization_id") else None,
+        )
         result = run_py11_for_workflow(state)
         result = _validate_agent_output(
             "PY-11",
@@ -1823,11 +1859,17 @@ def run_py11(state: PreIDRWorkflowState) -> dict[str, Any]:
         )
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-11"] = "COMPLETED"
-    return {"batching_result": result, "agent_status": statuses}
+    return {"batching_result": result, "rule_configuration_snapshot": _pin_snapshot(state, "PY-11", resolved), "agent_status": statuses}
 
 
 def run_py12(state: PreIDRWorkflowState) -> dict[str, Any]:
     try:
+        resolved = resolve_runtime_agent_config(
+            "PY-12",
+            explicit_override=state.get("financial_config"),
+            checkpoint_snapshot=state.get("rule_configuration_snapshot"),
+            organization_id=str(state["organization_id"]) if state.get("organization_id") else None,
+        )
         result = run_py12_for_workflow(state)
         result = _validate_agent_output(
             "PY-12",
@@ -1848,11 +1890,17 @@ def run_py12(state: PreIDRWorkflowState) -> dict[str, Any]:
         )
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-12"] = "COMPLETED"
-    return {"financial_exposure_result": result, "agent_status": statuses}
+    return {"financial_exposure_result": result, "rule_configuration_snapshot": _pin_snapshot(state, "PY-12", resolved), "agent_status": statuses}
 
 
 def run_py13(state: PreIDRWorkflowState) -> dict[str, Any]:
     try:
+        resolved = resolve_runtime_agent_config(
+            "PY-13",
+            explicit_override=state.get("triage_config"),
+            checkpoint_snapshot=state.get("rule_configuration_snapshot"),
+            organization_id=str(state["organization_id"]) if state.get("organization_id") else None,
+        )
         result = run_py13_for_workflow(state)
         result = _validate_agent_output(
             "PY-13",
@@ -1873,11 +1921,17 @@ def run_py13(state: PreIDRWorkflowState) -> dict[str, Any]:
         )
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-13"] = "COMPLETED"
-    return {"dispute_triage_result": result, "agent_status": statuses}
+    return {"dispute_triage_result": result, "rule_configuration_snapshot": _pin_snapshot(state, "PY-13", resolved), "agent_status": statuses}
 
 
 def run_py15(state: PreIDRWorkflowState) -> dict[str, Any]:
     try:
+        resolved = resolve_runtime_agent_config(
+            "PY-15",
+            explicit_override=state.get("negotiation_config"),
+            checkpoint_snapshot=state.get("rule_configuration_snapshot"),
+            organization_id=str(state["organization_id"]) if state.get("organization_id") else None,
+        )
         result = run_py15_for_workflow(state)
         result = _validate_agent_output(
             "PY-15",
@@ -1898,11 +1952,17 @@ def run_py15(state: PreIDRWorkflowState) -> dict[str, Any]:
         )
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-15"] = "COMPLETED"
-    return {"negotiation_strategy_result": result, "agent_status": statuses}
+    return {"negotiation_strategy_result": result, "rule_configuration_snapshot": _pin_snapshot(state, "PY-15", resolved), "agent_status": statuses}
 
 
 def run_py16(state: PreIDRWorkflowState) -> dict[str, Any]:
     try:
+        resolved = resolve_runtime_agent_config(
+            "PY-16",
+            explicit_override=state.get("readiness_config"),
+            checkpoint_snapshot=state.get("rule_configuration_snapshot"),
+            organization_id=str(state["organization_id"]) if state.get("organization_id") else None,
+        )
         result = run_py16_for_workflow(state)
         result = _validate_agent_output(
             "PY-16",
@@ -1930,7 +1990,7 @@ def run_py16(state: PreIDRWorkflowState) -> dict[str, Any]:
         )
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-16"] = "COMPLETED"
-    return {"idr_readiness_result": result, "agent_status": statuses}
+    return {"idr_readiness_result": result, "rule_configuration_snapshot": _pin_snapshot(state, "PY-16", resolved), "agent_status": statuses}
 
 
 def finalize(state: PreIDRWorkflowState) -> dict[str, Any]:

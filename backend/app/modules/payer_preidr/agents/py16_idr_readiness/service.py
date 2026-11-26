@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from backend.app.modules.payer_preidr.services.rule_configuration_service import (
+    build_agent_configuration_governance,
+)
 from .rules import active_rules
 from .schemas import (ApprovalStatus, CorrectiveAction, Dimension, DimensionAssessment,
                       DimensionStatus, EvidenceStatus, FindingSeverity, PY16Request,
@@ -66,7 +69,8 @@ def _status_value(value):
 
 
 def assess_readiness(request: PY16Request, config: PY16Config) -> PY16Response:
-    rules = active_rules(config)
+    as_of_date = request.assessment_timestamp.date()
+    rules = active_rules(config, as_of=as_of_date)
     rule = rules[0] if len(rules) == 1 else None
     dimensions: list[DimensionAssessment] = []
     findings: list[ReadinessFinding] = []
@@ -359,4 +363,13 @@ def assess_readiness(request: PY16Request, config: PY16Config) -> PY16Response:
                       "case_metadata": request.case_metadata,
                       "rule": rule.model_dump(mode="json") if rule else None,
                       "active_rule_count": len(rules)},
-        ruleset_version=config.ruleset_version, software_version=config.software_version)
+        ruleset_version=config.ruleset_version, software_version=config.software_version,
+        configuration_governance=build_agent_configuration_governance(
+            agent_id="PY-16",
+            config_obj=config,
+            selected_rule=rule,
+            as_of=as_of_date,
+            has_active_rules=len(rules) == 1,
+            ignored_rule_ids=[r.rule_id for r in config.rules if r not in rules],
+            conflict_detected=len(rules) > 1,
+        ))

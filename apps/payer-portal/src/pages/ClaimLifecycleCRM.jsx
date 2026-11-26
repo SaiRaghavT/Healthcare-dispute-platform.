@@ -15,6 +15,7 @@ import {
   getCrmCases,
   getCrmDisputes,
   getLlmConfigurationStatus,
+  getRuleConfigurationOverview,
   getWorkflowResult,
   getWorkflowReview,
   initiateClaimDispute,
@@ -34,7 +35,7 @@ import { getOidcManager, handleOidcRedirect } from '../services/oidcClient'
 
 const claimStages = ['SUBMITTED', 'VALIDATED', 'ADJUDICATED', 'PAYMENT_PROCESSED', 'REMITTANCE_GENERATED']
 const disputeStages = ['INITIATED', 'REGISTERED', 'RECONCILED', 'VALIDATED', 'PRE_IDR_PREPARED', 'HUMAN_REVIEW', 'NEGOTIATION_IDR']
-const nav = ['Dashboard', 'Claims', 'Payments', 'Remittance', 'Disputes', 'Negotiation', 'Agent Monitoring', 'Reports']
+const nav = ['Dashboard', 'Claims', 'Payments', 'Remittance', 'Disputes', 'Negotiation', 'Agent Monitoring', 'Rule Configs', 'Reports']
 
 function errorMessage(error) {
   return error instanceof Error ? error.message : 'The request could not be completed.'
@@ -79,6 +80,7 @@ export default function ClaimLifecycleCRM() {
   const [caseDetail, setCaseDetail] = useState(null)
   const [dashboard, setDashboard] = useState(null)
   const [llmStatus, setLlmStatus] = useState(null)
+  const [ruleConfigOverview, setRuleConfigOverview] = useState(null)
   const [selectedId, setSelectedId] = useState('')
   const [selectedClaim, setSelectedClaim] = useState(null)
   const [selectedDispute, setSelectedDispute] = useState(null)
@@ -105,9 +107,10 @@ export default function ClaimLifecycleCRM() {
   )), [disputes, query])
 
   const refreshAll = async (accessToken) => {
-    const [claimPage, paymentPage, remitPage, disputePage, casePage, summary, llm] = await Promise.all([
+    const [claimPage, paymentPage, remitPage, disputePage, casePage, summary, llm, ruleCfg] = await Promise.all([
       getClaims(accessToken), getClaimPayments(accessToken), getClaimRemittances(accessToken),
       getCrmDisputes(accessToken), getCrmCases(accessToken), getClaimDashboard(accessToken), getLlmConfigurationStatus(accessToken),
+      getRuleConfigurationOverview(accessToken).catch(() => null),
     ])
     setClaims(claimPage.claims)
     setPayments(paymentPage.payments)
@@ -116,6 +119,7 @@ export default function ClaimLifecycleCRM() {
     setCases(casePage.cases || [])
     setDashboard(summary)
     setLlmStatus(llm)
+    setRuleConfigOverview(ruleCfg)
     setSelectedId((current) => claimPage.claims.some((item) => item.id === current) ? current : (claimPage.claims[0]?.id ?? ''))
   }
 
@@ -455,6 +459,47 @@ export default function ClaimLifecycleCRM() {
           </> : null}
 
           {token && activePage === 'Agent Monitoring' ? <article className="lc-panel"><h2>Claim and dispute agent execution</h2><DataTable headers={['Record', 'CL-01 Intake', 'CL-02 Adjudication', 'CL-03 Payment/remittance', 'PY workflow']} rows={claims.map((claim) => <tr key={claim.id}><td>{claim.claim_number}</td><td><Status value={claim.agent_status?.['CL-01']} /></td><td><Status value={claim.agent_status?.['CL-02']} /></td><td><Status value={claim.agent_status?.['CL-03']} /></td><td>{disputes.find((item) => item.claimRecordId === claim.id)?.workflowStatus || 'Not initiated'}</td></tr>)} /></article> : null}
+
+          {token && activePage === 'Rule Configs' ? <article className="lc-panel">
+            <h2>Rule Configuration Governance &amp; Templates</h2>
+            <p className="lc-muted">Only PAYER_ADMINISTRATOR accounts can stage, modify, or approve regulatory and business rules. Unapproved or unconfigured policies enforce human review.</p>
+            {ruleConfigOverview?.inventory ? (
+              <>
+                <p className="lc-muted">
+                  Configured: <strong>{ruleConfigOverview.inventory.summary?.configured ?? 0}</strong> · Pending approval: <strong>{ruleConfigOverview.inventory.summary?.pending_approval ?? 0}</strong> · Unconfigured: <strong>{ruleConfigOverview.inventory.summary?.unconfigured ?? 0}</strong> · Expired: <strong>{ruleConfigOverview.inventory.summary?.expired ?? 0}</strong> · Environment: {ruleConfigOverview.inventory.environment}
+                </p>
+                <h3>Already Configured Project Policies</h3>
+                <DataTable
+                  headers={['Component', 'Rule ID', 'Version', 'Effective Date', 'Status', 'Source']}
+                  rows={(ruleConfigOverview.inventory.configured_policies || []).map((pol) => (
+                    <tr key={pol.component}>
+                      <td>{pol.component}</td><td><code>{pol.rule_id}</code></td><td><code>{pol.rule_version}</code></td><td>{pol.effective_date}</td><td><Status value={pol.configuration_status} /></td><td>{pol.source_reference}</td>
+                    </tr>
+                  ))}
+                />
+                <h3>PY-07 · PY-08 · PY-11 · PY-12 · PY-13 · PY-15 · PY-16 Configuration Inventory</h3>
+                <DataTable
+                  headers={['Agent', 'Configuration', 'Status', 'Approval', 'Version', 'Effective / Expiry', 'Approving Authority', 'Pending Approval Items']}
+                  rows={(ruleConfigOverview.inventory.configurable_agents || []).map((item) => (
+                    <tr key={item.agent_id}>
+                      <td><strong>{item.agent_id}</strong> · {item.agent_name}</td>
+                      <td>{item.configuration_name}</td>
+                      <td><Status value={item.configuration_status} /></td>
+                      <td><Status value={item.approval_status} /></td>
+                      <td><code>{item.rule_version || 'NONE'}</code></td>
+                      <td>{item.effective_date || '—'}{item.expiration_date ? ` → ${item.expiration_date}` : ''}</td>
+                      <td>{item.approving_authority || '—'}</td>
+                      <td>{(item.pending_approval_items || []).join('; ') || 'None'}</td>
+                    </tr>
+                  ))}
+                />
+                <details style={{ marginTop: '0.75rem' }}>
+                  <summary>View Validated JSON Configuration Templates (PY-07 → PY-16)</summary>
+                  <pre className="lc-json">{JSON.stringify(ruleConfigOverview.templates || [], null, 2)}</pre>
+                </details>
+              </>
+            ) : <p className="lc-muted">Rule configuration inventory is loading or unavailable.</p>}
+          </article> : null}
 
           {token && activePage === 'Reports' ? <div className="lc-metrics">{[['Claims submitted', dashboard?.claims], ['Validated claims', dashboard?.validated], ['Adjudicated claims', dashboard?.adjudicated], ['Simulated payments', dashboard?.simulated_payments], ['Remittances generated', dashboard?.remittances], ['Provider initiated disputes', dashboard?.disputes]].map(([label, value]) => <article className="lc-metric" key={label}><span>{label}</span><strong>{value ?? '—'}</strong></article>)}</div> : null}
         </section>

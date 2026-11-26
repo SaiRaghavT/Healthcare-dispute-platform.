@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -200,6 +200,13 @@ class PY13Config(StrictModel):
     rules: list[TriageRule] = Field(default_factory=list)
     allow_test_fixtures: bool = False
     software_version: str = "py13-phase1"
+    configuration_name: str | None = None
+    effective_date: str | None = None
+    expiration_date: str | None = None
+    approval_status: str | None = None
+    approving_authority: str | None = None
+    tenant_id: str | None = None
+    environment_scope: str | None = None
 
     @model_validator(mode="after")
     def unique_rule_ids(self):
@@ -252,3 +259,4 @@ class TriageAssessmentResponse(StrictModel):
     is_financial_decision: bool = False
     is_settlement_authorization: bool = False
     validation_errors: list[str] = Field(default_factory=list)
+    configuration_governance: dict[str, Any] | None = None

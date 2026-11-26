@@ -63,12 +63,25 @@ from backend.app.modules.payer_preidr.services.financial_amount_service import (
     decimal_safe_json_value,
     parse_financial_amount,
 )
+from backend.app.modules.payer_preidr.services.rule_configuration_service import (
+    resolve_runtime_agent_config,
+)
 
 
 def _load_env_or_override_json(
     override: Mapping[str, Any] | None,
     env_var: str,
+    *,
+    agent_id: str | None = None,
+    state: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
+    if agent_id and state is not None:
+        return resolve_runtime_agent_config(
+            agent_id,
+            explicit_override=override,
+            checkpoint_snapshot=state.get("rule_configuration_snapshot") if isinstance(state.get("rule_configuration_snapshot"), Mapping) else None,
+            organization_id=str(state["organization_id"]) if state.get("organization_id") else None,
+        )
     if isinstance(override, Mapping):
         return dict(override)
     raw = os.getenv(env_var)
@@ -298,7 +311,7 @@ def run_py11_for_workflow(state: Mapping[str, Any]) -> dict[str, Any]:
     dispute = dict(state.get("dispute") or {})
     dispute_id = _resolve_dispute_id(dispute)
     custom = state.get("batching_input") if isinstance(state.get("batching_input"), Mapping) else {}
-    config_raw = _load_env_or_override_json(state.get("batching_config"), "PREIDR_PY11_CONFIG_JSON")
+    config_raw = _load_env_or_override_json(state.get("batching_config"), "PREIDR_PY11_CONFIG_JSON", agent_id="PY-11", state=state)
 
     service_date = _parse_iso_date(dispute.get("serviceDate"))
     claim_ref = dispute.get("claimId") or dispute.get("claim_id")
@@ -330,7 +343,7 @@ def run_py12_for_workflow(state: Mapping[str, Any]) -> dict[str, Any]:
     dispute = dict(state.get("dispute") or {})
     dispute_id = _resolve_dispute_id(dispute)
     custom = state.get("financial_input") if isinstance(state.get("financial_input"), Mapping) else {}
-    config_raw = _load_env_or_override_json(state.get("financial_config"), "PREIDR_PY12_CONFIG_JSON")
+    config_raw = _load_env_or_override_json(state.get("financial_config"), "PREIDR_PY12_CONFIG_JSON", agent_id="PY-12", state=state)
 
     paid = _safe_decimal(dispute.get("paidAmount"))
     init_pay = (
@@ -372,7 +385,7 @@ def run_py13_for_workflow(state: Mapping[str, Any]) -> dict[str, Any]:
     dispute = dict(state.get("dispute") or {})
     dispute_id = _resolve_dispute_id(dispute)
     custom = state.get("triage_input") if isinstance(state.get("triage_input"), Mapping) else {}
-    config_raw = _load_env_or_override_json(state.get("triage_config"), "PREIDR_PY13_CONFIG_JSON")
+    config_raw = _load_env_or_override_json(state.get("triage_config"), "PREIDR_PY13_CONFIG_JSON", agent_id="PY-13", state=state)
 
     py11_resp = BatchAssessmentResponse.model_validate(state["batching_result"]) if isinstance(state.get("batching_result"), Mapping) else None
     py12_resp = FinancialAssessmentResponse.model_validate(state["financial_exposure_result"]) if isinstance(state.get("financial_exposure_result"), Mapping) else None
@@ -420,7 +433,7 @@ def run_py15_for_workflow(state: Mapping[str, Any]) -> dict[str, Any]:
     dispute = dict(state.get("dispute") or {})
     dispute_id = _resolve_dispute_id(dispute)
     custom = state.get("negotiation_input") if isinstance(state.get("negotiation_input"), Mapping) else {}
-    config_raw = _load_env_or_override_json(state.get("negotiation_config"), "PREIDR_PY15_CONFIG_JSON")
+    config_raw = _load_env_or_override_json(state.get("negotiation_config"), "PREIDR_PY15_CONFIG_JSON", agent_id="PY-15", state=state)
 
     py11_resp = BatchAssessmentResponse.model_validate(state["batching_result"]) if isinstance(state.get("batching_result"), Mapping) else None
     py12_resp = FinancialAssessmentResponse.model_validate(state["financial_exposure_result"]) if isinstance(state.get("financial_exposure_result"), Mapping) else None
@@ -448,7 +461,7 @@ def run_py16_for_workflow(state: Mapping[str, Any]) -> dict[str, Any]:
     dispute = dict(state.get("dispute") or {})
     dispute_id = _resolve_dispute_id(dispute)
     custom = state.get("readiness_input") if isinstance(state.get("readiness_input"), Mapping) else {}
-    config_raw = _load_env_or_override_json(state.get("readiness_config"), "PREIDR_PY16_CONFIG_JSON")
+    config_raw = _load_env_or_override_json(state.get("readiness_config"), "PREIDR_PY16_CONFIG_JSON", agent_id="PY-16", state=state)
 
     py11_resp = BatchAssessmentResponse.model_validate(state["batching_result"]) if isinstance(state.get("batching_result"), Mapping) else None
     py12_resp = FinancialAssessmentResponse.model_validate(state["financial_exposure_result"]) if isinstance(state.get("financial_exposure_result"), Mapping) else None

@@ -24,6 +24,11 @@ from backend.app.modules.payer_preidr.schemas.agent_results import (
 from backend.app.modules.payer_preidr.services.financial_amount_service import (
     decimal_safe_json_value,
 )
+from backend.app.modules.payer_preidr.services.rule_configuration_service import (
+    AgentConfigurationGovernance,
+    evaluate_effective_window,
+    normalize_approval_status,
+)
 
 
 def _nth_sunday(year: int, month: int, nth: int) -> date:
@@ -120,6 +125,9 @@ class DeadlineRuleConfig(_StrictDeadlineModel):
     due_soon_threshold_days: int | None = Field(default=None, ge=0, le=365)
     completion_event: str | None = None
     effective_date: str = Field(min_length=1)
+    expiration_date: str | None = None
+    approval_status: str | None = None
+    approving_authority: str | None = None
     rule_version: str = Field(min_length=1)
     authoritative_source: str = Field(min_length=1)
     chained_from_deadline_id: str | None = None
@@ -130,7 +138,13 @@ class DeadlineRuleSet(_StrictDeadlineModel):
     ruleset_id: str = Field(min_length=1)
     ruleset_version: str = Field(min_length=1)
     effective_date: str = Field(min_length=1)
+    expiration_date: str | None = None
     provenance: Literal["CONFIGURED", "NOT_CONFIGURED"]
+    approval_status: str | None = None
+    approving_authority: str | None = None
+    configuration_name: str | None = None
+    tenant_id: str | None = None
+    environment_scope: str | None = None
     source_description: str = Field(min_length=1)
     timezone: str = "UTC"
     holidays: list[str] = Field(default_factory=list)
@@ -445,26 +459,73 @@ def evaluate_deadline_compliance(payload: Mapping[str, Any]) -> DeadlineComplian
     rule_references: list[dict[str, Any]] = []
     executed_iso = datetime.now(timezone.utc).isoformat()
 
-    # Check PY-07 unconfigured/missing/needs-review state first so Federal IDR deadlines are NEVER fabricated
+    norm_approval = normalize_approval_status(
+        rules.approval_status,
+        default="APPROVED" if rules.provenance == "CONFIGURED" else "UNCONFIGURED",
+    )
+    win_ok, win_status, win_reason = (
+        evaluate_effective_window(
+            effective_from=rules.effective_date,
+            effective_to=rules.expiration_date,
+            as_of=ref_date,
+        )
+        if rules.provenance != "NOT_CONFIGURED"
+        else (False, "UNCONFIGURED", None)
+    )
+    dl_blocked_reason: str | None = None
     if rules.provenance == "NOT_CONFIGURED":
-        missing_info.append("Configured authoritative deadline ruleset (PREIDR_DEADLINE_RULES_JSON)")
+        dl_config_status = "UNCONFIGURED"
+        dl_blocked_reason = "No configured deadline and compliance ruleset is available; statutory or regulatory deadlines were not fabricated."
+    elif norm_approval != "APPROVED":
+        dl_config_status = "PENDING_APPROVAL" if norm_approval in ("PENDING_APPROVAL", "DRAFT") else "UNCONFIGURED"
+        dl_blocked_reason = f"Deadline ruleset '{rules.ruleset_id}' has approval_status='{norm_approval}' and awaits authorized approval before execution."
+    elif not win_ok:
+        dl_config_status = win_status or "INVALID"
+        dl_blocked_reason = win_reason or "Deadline ruleset effective date window is not active."
+    else:
+        dl_config_status = "CONFIGURED"
+
+    py08_governance = AgentConfigurationGovernance(
+        agent_id="PY-08",
+        configuration_status=dl_config_status,  # type: ignore[arg-type]
+        configuration_name=rules.configuration_name or "Statutory & Operational Compliance Deadlines Policy",
+        rule_id=rules.rules[0].rule_id if rules.rules else rules.ruleset_id,
+        rule_version=rules.rules[0].rule_version if rules.rules else rules.ruleset_version,
+        ruleset_version=rules.ruleset_version,
+        effective_date=rules.effective_date,
+        expiration_date=rules.expiration_date,
+        approval_status=norm_approval,
+        approving_authority=rules.approving_authority,
+        source_reference=rules.source_description,
+        scope="TENANT" if rules.tenant_id else ("ENVIRONMENT" if rules.provenance == "CONFIGURED" else "UNCONFIGURED"),
+        tenant_id=rules.tenant_id,
+        environment=rules.environment_scope or os.getenv("APP_ENV", "production") or "production",
+        validation_errors=[dl_blocked_reason] if dl_blocked_reason and dl_config_status in ("EXPIRED", "NOT_YET_EFFECTIVE", "INVALID") else [],
+    ).model_dump(mode="json")
+
+    # Check PY-07/PY-08 unconfigured, pending, or expired state first so statutory deadlines are NEVER fabricated
+    if dl_blocked_reason is not None:
+        missing_info.append(f"Approved active deadline ruleset (status={dl_config_status})")
         rule_references.append(
             {
                 "rule_id": rules.ruleset_id,
                 "version": rules.ruleset_version,
-                "provenance": rules.provenance,
+                "effective_date": rules.effective_date,
+                "expiration_date": rules.expiration_date,
+                "approval_status": norm_approval,
+                "provenance": rules.provenance if dl_config_status == "UNCONFIGURED" else dl_config_status,
                 "source": rules.source_description,
             }
         )
         compliance_findings.append(
             {
-                "code": "DEADLINE_RULES_NOT_CONFIGURED",
+                "code": f"DEADLINE_RULES_{dl_config_status}",
                 "severity": "WARNING",
-                "message": "No configured deadline and compliance ruleset is available; statutory or regulatory deadlines were not fabricated.",
+                "message": dl_blocked_reason,
             }
         )
         recommended_actions.append(
-            "Configure versioned deadline rules via deadline_rules input or PREIDR_DEADLINE_RULES_JSON before relying on automated compliance dates."
+            "Configure and approve an active versioned deadline ruleset before relying on automated compliance dates."
         )
         return DeadlineComplianceResult(
             status="UNABLE_TO_CALCULATE",
@@ -480,9 +541,7 @@ def evaluate_deadline_compliance(payload: Mapping[str, Any]) -> DeadlineComplian
             compliance_findings=compliance_findings,
             missing_information=missing_info,
             rule_references=rule_references,
-            explanation=(
-                "Unable to calculate compliance deadlines: no configured authoritative deadline ruleset is available."
-            ),
+            explanation=f"Unable to calculate compliance deadlines: {dl_blocked_reason}",
             recommended_actions=recommended_actions,
             upstream_references=upstream_refs,
             executed_at=executed_iso,
@@ -490,11 +549,15 @@ def evaluate_deadline_compliance(payload: Mapping[str, Any]) -> DeadlineComplian
                 "ruleset_id": rules.ruleset_id,
                 "ruleset_version": rules.ruleset_version,
                 "effective_date": rules.effective_date,
+                "expiration_date": rules.expiration_date,
+                "approval_status": norm_approval,
+                "configuration_status": dl_config_status,
                 "rule_provenance": rules.provenance,
                 "timezone": tz_name,
                 "reference_date": ref_date.isoformat(),
                 "reference_timestamp": ref_iso,
             },
+            configuration_governance=py08_governance,
         )
 
     if not eligibility or elig_status in (None, "UNABLE_TO_DETERMINE", "NEEDS_REVIEW"):
@@ -562,11 +625,15 @@ def evaluate_deadline_compliance(payload: Mapping[str, Any]) -> DeadlineComplian
                 "ruleset_id": rules.ruleset_id,
                 "ruleset_version": rules.ruleset_version,
                 "effective_date": rules.effective_date,
+                "expiration_date": rules.expiration_date,
+                "approval_status": norm_approval,
+                "configuration_status": dl_config_status,
                 "rule_provenance": rules.provenance,
                 "timezone": tz_name,
                 "reference_date": ref_date.isoformat(),
                 "reference_timestamp": ref_iso,
             },
+            configuration_governance=py08_governance,
         )
 
     # Evaluate configured rules against PY-07 pathway eligibility
@@ -925,11 +992,15 @@ def evaluate_deadline_compliance(payload: Mapping[str, Any]) -> DeadlineComplian
             "ruleset_id": rules.ruleset_id,
             "ruleset_version": rules.ruleset_version,
             "effective_date": rules.effective_date,
+            "expiration_date": rules.expiration_date,
+            "approval_status": norm_approval,
+            "configuration_status": dl_config_status,
             "rule_provenance": rules.provenance,
             "timezone": tz_name,
             "reference_date": ref_date.isoformat(),
             "reference_timestamp": ref_iso,
             "due_soon_count": len(due_soon),
         },
+        configuration_governance=py08_governance,
     )
     return decimal_safe_json_value(result.model_dump(mode="python"))  # type: ignore[return-value]

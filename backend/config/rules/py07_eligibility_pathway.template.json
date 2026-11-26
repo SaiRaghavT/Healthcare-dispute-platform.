@@ -1,0 +1,71 @@
+{
+  "agent_id": "PY-07",
+  "agent_name": "Eligibility & Pathway",
+  "configuration_name": "Federal IDR & Alternative Pathway Eligibility Policy Template",
+  "configuration_version": "2026.1-TEMPLATE",
+  "effective_date": "2026-01-01",
+  "expiration_date": null,
+  "source_reference": "42 U.S.C. \u00a7 300gg-111; 45 CFR \u00a7 149.510 (authoritative source locators pending counsel sign-off)",
+  "approval_status": "PENDING_APPROVAL",
+  "approving_authority": "PENDING_LEGAL_AND_COMPLIANCE_APPROVAL",
+  "scope": "TENANT_OR_ENVIRONMENT",
+  "environment_scope": "production",
+  "env_var": "PREIDR_ELIGIBILITY_RULES_JSON",
+  "payload_key": "eligibility_rules",
+  "required_fields": [
+    "ruleset_id",
+    "ruleset_version",
+    "effective_date",
+    "source_description",
+    "approval_status",
+    "approving_authority",
+    "federal_idr.rule_id",
+    "federal_idr.rule_version",
+    "federal_idr.effective_date",
+    "federal_idr.authoritative_source",
+    "federal_idr.eligible_dispute_types",
+    "federal_idr.eligible_plan_types"
+  ],
+  "validation_rules": [
+    "extra='forbid' strict Pydantic validation via EligibilityRuleSet",
+    "effective_date and optional expiration_date must be valid ISO dates (expiration_date >= effective_date)",
+    "Only approval_status == 'APPROVED' (with approving_authority) executes automatically; PENDING_APPROVAL yields UNABLE_TO_DETERMINE",
+    "Empty or unconfigured rulesets never infer statutory Federal IDR eligibility"
+  ],
+  "pending_approval_items": [
+    "Approved eligible_dispute_types and eligible_plan_types list per payer/jurisdiction",
+    "Approved min_service_date and exclusion criteria validated by Compliance Counsel",
+    "State All-Payer Model / alternative pathway jurisdiction mapping"
+  ],
+  "template_payload": {
+    "ruleset_id": "PY07-FED-IDR-TEMPLATE",
+    "ruleset_version": "2026.1-TEMPLATE",
+    "configuration_name": "Federal IDR & Alternative Pathway Eligibility Policy Template",
+    "effective_date": "2026-01-01",
+    "expiration_date": null,
+    "provenance": "CONFIGURED",
+    "approval_status": "PENDING_APPROVAL",
+    "approving_authority": "PENDING_LEGAL_AND_COMPLIANCE_APPROVAL",
+    "source_description": "42 U.S.C. \u00a7 300gg-111; 45 CFR \u00a7 149.510 \u2014 awaiting legal/compliance sign-off",
+    "federal_idr": {
+      "rule_id": "FED-IDR-TEMPLATE-01",
+      "rule_version": "2026.1-TEMPLATE",
+      "effective_date": "2026-01-01",
+      "authoritative_source": "42 U.S.C. \u00a7 300gg-111; 45 CFR \u00a7 149.510 (locator only \u2014 pending approval)",
+      "eligible_dispute_types": [
+        "PAYMENT_DISAGREEMENT"
+      ],
+      "eligible_plan_types": [
+        "ERISA_SELF_FUNDED"
+      ],
+      "excluded_plan_types": [
+        "MEDICARE",
+        "MEDICAID"
+      ],
+      "excluded_service_categories": [],
+      "min_service_date": null,
+      "require_non_zero_dispute_amount": true
+    },
+    "alternative_pathways": []
+  }
+}

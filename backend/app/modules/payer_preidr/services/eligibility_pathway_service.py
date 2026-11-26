@@ -23,6 +23,11 @@ from backend.app.modules.payer_preidr.services.financial_amount_service import (
     decimal_safe_json_value,
     parse_financial_amount,
 )
+from backend.app.modules.payer_preidr.services.rule_configuration_service import (
+    AgentConfigurationGovernance,
+    evaluate_effective_window,
+    normalize_approval_status,
+)
 
 
 class _StrictRuleModel(BaseModel):
@@ -57,7 +62,13 @@ class EligibilityRuleSet(_StrictRuleModel):
     ruleset_id: str = Field(min_length=1)
     ruleset_version: str = Field(min_length=1)
     effective_date: str = Field(min_length=1)
+    expiration_date: str | None = None
     provenance: Literal["CONFIGURED", "NOT_CONFIGURED"]
+    approval_status: str | None = None
+    approving_authority: str | None = None
+    configuration_name: str | None = None
+    tenant_id: str | None = None
+    environment_scope: str | None = None
     source_description: str = Field(min_length=1)
     federal_idr: FederalIdrRuleConfig | None = None
     alternative_pathways: list[AlternativePathwayRule] = Field(default_factory=list)
@@ -345,14 +356,65 @@ def evaluate_eligibility_pathway(payload: Mapping[str, Any]) -> EligibilityPathw
     if not service_date:
         missing_info.append("Valid ISO service date (YYYY-MM-DD)")
 
+    norm_approval = normalize_approval_status(
+        rules.approval_status,
+        default="APPROVED" if rules.provenance == "CONFIGURED" else "UNCONFIGURED",
+    )
+    as_of_date = _parse_iso_date(
+        _first_present(elig_in.get("as_of"), elig_in.get("reference_date"), elig_in.get("evaluation_date"))
+    ) or datetime.now(timezone.utc).date()
+    win_ok, win_status, win_reason = (
+        evaluate_effective_window(
+            effective_from=rules.effective_date,
+            effective_to=rules.expiration_date,
+            as_of=as_of_date,
+        )
+        if rules.provenance != "NOT_CONFIGURED"
+        else (False, "UNCONFIGURED", None)
+    )
+
+    config_blocked_reason: str | None = None
     if rules.provenance == "NOT_CONFIGURED" or rules.federal_idr is None:
-        limitations.append("No configured Federal IDR or alternative pathway eligibility ruleset is available.")
-        missing_info.append("Configured authoritative eligibility ruleset (PREIDR_ELIGIBILITY_RULES_JSON)")
+        config_status = "UNCONFIGURED"
+        config_blocked_reason = "No configured Federal IDR or alternative pathway eligibility ruleset is available."
+    elif norm_approval != "APPROVED":
+        config_status = "PENDING_APPROVAL" if norm_approval in ("PENDING_APPROVAL", "DRAFT") else "UNCONFIGURED"
+        config_blocked_reason = f"Eligibility ruleset '{rules.ruleset_id}' has approval_status='{norm_approval}' and awaits authorized approval before execution."
+    elif not win_ok:
+        config_status = win_status or "INVALID"
+        config_blocked_reason = win_reason or "Eligibility ruleset effective date window is not active."
+    else:
+        config_status = "CONFIGURED"
+
+    py07_governance = AgentConfigurationGovernance(
+        agent_id="PY-07",
+        configuration_status=config_status,  # type: ignore[arg-type]
+        configuration_name=rules.configuration_name or "Federal IDR & Alternative Pathway Eligibility Policy",
+        rule_id=rules.federal_idr.rule_id if rules.federal_idr else rules.ruleset_id,
+        rule_version=rules.federal_idr.rule_version if rules.federal_idr else rules.ruleset_version,
+        ruleset_version=rules.ruleset_version,
+        effective_date=rules.effective_date,
+        expiration_date=rules.expiration_date,
+        approval_status=norm_approval,
+        approving_authority=rules.approving_authority,
+        source_reference=rules.source_description,
+        scope="TENANT" if rules.tenant_id else ("ENVIRONMENT" if rules.provenance == "CONFIGURED" else "UNCONFIGURED"),
+        tenant_id=rules.tenant_id,
+        environment=rules.environment_scope or os.getenv("APP_ENV", "production") or "production",
+        validation_errors=[config_blocked_reason] if config_blocked_reason and config_status in ("EXPIRED", "NOT_YET_EFFECTIVE", "INVALID") else [],
+    ).model_dump(mode="json")
+
+    if config_blocked_reason is not None:
+        limitations.append(config_blocked_reason)
+        missing_info.append(f"Approved active eligibility ruleset (status={config_status})")
         rule_references.append(
             {
                 "rule_id": rules.ruleset_id,
                 "version": rules.ruleset_version,
-                "provenance": rules.provenance,
+                "effective_date": rules.effective_date,
+                "expiration_date": rules.expiration_date,
+                "approval_status": norm_approval,
+                "provenance": rules.provenance if config_status == "UNCONFIGURED" else config_status,
                 "source": rules.source_description,
             }
         )
@@ -379,7 +441,7 @@ def evaluate_eligibility_pathway(payload: Mapping[str, Any]) -> EligibilityPathw
             confidence=None,
             limitations=limitations,
             recommended_actions=[
-                "Configure authoritative Federal IDR and alternative pathway rules before determining eligibility."
+                "Configure an active, approved Federal IDR and alternative pathway ruleset before automated routing."
             ],
             upstream_references={
                 "py03_status": reconciliation.get("status") if reconciliation else None,
@@ -392,8 +454,12 @@ def evaluate_eligibility_pathway(payload: Mapping[str, Any]) -> EligibilityPathw
                 "ruleset_id": rules.ruleset_id,
                 "ruleset_version": rules.ruleset_version,
                 "effective_date": rules.effective_date,
+                "expiration_date": rules.expiration_date,
+                "approval_status": norm_approval,
+                "configuration_status": config_status,
                 "rule_provenance": rules.provenance,
             },
+            configuration_governance=py07_governance,
         )
 
     fed = rules.federal_idr
@@ -630,7 +696,11 @@ def evaluate_eligibility_pathway(payload: Mapping[str, Any]) -> EligibilityPathw
             "ruleset_id": rules.ruleset_id,
             "ruleset_version": rules.ruleset_version,
             "effective_date": rules.effective_date,
+            "expiration_date": rules.expiration_date,
+            "approval_status": norm_approval,
+            "configuration_status": config_status,
             "rule_provenance": rules.provenance,
         },
+        configuration_governance=py07_governance,
     )
     return decimal_safe_json_value(result.model_dump(mode="python"))  # type: ignore[return-value]

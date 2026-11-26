@@ -1,0 +1,86 @@
+{
+  "agent_id": "PY-13",
+  "agent_name": "Dispute Triage & Prioritization",
+  "configuration_name": "Payer Dispute Triage Scoring & Escalation Policy Template",
+  "configuration_version": "2026.1-TEMPLATE",
+  "effective_date": "2026-01-01",
+  "expiration_date": null,
+  "source_reference": "Payer Pre-IDR Operational Triage Policy Standard (pending Operations/Compliance approval)",
+  "approval_status": "PENDING_APPROVAL",
+  "approving_authority": "PENDING_OPERATIONS_AND_COMPLIANCE_APPROVAL",
+  "scope": "TENANT_OR_ENVIRONMENT",
+  "environment_scope": "production",
+  "env_var": "PREIDR_PY13_CONFIG_JSON",
+  "payload_key": "triage_config",
+  "required_fields": [
+    "ruleset_version",
+    "rules[].rule_id",
+    "rules[].rule_version",
+    "rules[].approval_status",
+    "rules[].source_reference",
+    "rules[].source_pinpoint",
+    "rules[].effective_from",
+    "rules[].owner",
+    "rules[].approver",
+    "rules[].weights",
+    "rules[].category_scores",
+    "rules[].priority_thresholds"
+  ],
+  "validation_rules": [
+    "Priority thresholds must define CRITICAL >= HIGH >= MEDIUM >= LOW within 0..100",
+    "Category scores in 0..100; weights finite nonnegative Decimal with positive total",
+    "Approved production rules require owner, approver, effective_from, and source_pinpoint"
+  ],
+  "pending_approval_items": [
+    "Approved dimension weights, financial_medium_threshold, financial_high_threshold, and priority thresholds",
+    "Approved escalation_categories per dimension"
+  ],
+  "template_payload": {
+    "ruleset_version": "2026.1-TEMPLATE",
+    "configuration_name": "Payer Dispute Triage Scoring & Escalation Policy Template",
+    "effective_date": "2026-01-01",
+    "expiration_date": null,
+    "approval_status": "PENDING_APPROVAL",
+    "approving_authority": "PENDING_OPERATIONS_AND_COMPLIANCE_APPROVAL",
+    "allow_test_fixtures": false,
+    "rules": [
+      {
+        "rule_id": "PY13-TRIAGE-TEMPLATE-01",
+        "rule_version": "2026.1-TEMPLATE",
+        "name": "Standard Pre-IDR Triage Policy Template",
+        "approval_status": "pending_approval",
+        "enabled": false,
+        "fixture_only": false,
+        "source_reference": "Internal Payer Pre-IDR Triage Charter (pending approval)",
+        "source_pinpoint": "Section 4.1 (pending sign-off)",
+        "effective_from": "2026-01-01",
+        "effective_to": null,
+        "owner": "Pending Operations Owner",
+        "approver": null,
+        "weights": {
+          "deadline_urgency": "1"
+        },
+        "category_scores": {
+          "deadline_urgency": {
+            "overdue": 100,
+            "due": 80,
+            "on_track": 20,
+            "unknown": 50
+          }
+        },
+        "priority_thresholds": {
+          "CRITICAL": 90,
+          "HIGH": 70,
+          "MEDIUM": 40,
+          "LOW": 0
+        },
+        "escalation_categories": {
+          "deadline_urgency": [
+            "overdue"
+          ]
+        },
+        "critical_evidence_gap_escalation": true
+      }
+    ]
+  }
+}

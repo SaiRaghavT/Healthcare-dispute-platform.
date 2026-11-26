@@ -1,14 +1,28 @@
 import { useState } from 'react'
 
 function StatusPill({ value }) {
-  const tone = ['FAILED', 'REJECTED', 'NOT_IMPLEMENTED', 'DISCREPANCIES_FOUND', 'INVALID', 'INCOMPLETE', 'FLAGGED', 'INELIGIBLE', 'OVERDUE', 'CONFLICT', 'BLOCKED', 'NOT_READY', 'FAIL', 'CRITICAL', 'VALIDATION_ERROR', 'CREDENTIALS_MISSING', 'INVALID_RESPONSE', 'UNAVAILABLE'].includes(value)
+  const tone = ['FAILED', 'REJECTED', 'NOT_IMPLEMENTED', 'DISCREPANCIES_FOUND', 'INVALID', 'INCOMPLETE', 'FLAGGED', 'INELIGIBLE', 'OVERDUE', 'CONFLICT', 'BLOCKED', 'NOT_READY', 'FAIL', 'CRITICAL', 'VALIDATION_ERROR', 'CREDENTIALS_MISSING', 'INVALID_RESPONSE', 'UNAVAILABLE', 'EXPIRED', 'REVOKED'].includes(value)
     ? 'danger'
-    : ['COMPLETED', 'PASSED', 'VALID', 'VALIDATED', 'ELIGIBLE', 'RECONCILED', 'READY', 'AGREEMENT_REACHED', 'FULFILLED', 'RESOLVED', 'CLOSED', 'AUTHORIZED', 'MATCHES_FOUND', 'FIELDS_EXTRACTED', 'PASS', 'CONFIGURED', 'RECOMMENDED', 'READY_FOR_NEXT_STAGE', 'SUCCEEDED'].includes(value)
+    : ['COMPLETED', 'PASSED', 'VALID', 'VALIDATED', 'ELIGIBLE', 'RECONCILED', 'READY', 'AGREEMENT_REACHED', 'FULFILLED', 'RESOLVED', 'CLOSED', 'AUTHORIZED', 'MATCHES_FOUND', 'FIELDS_EXTRACTED', 'PASS', 'CONFIGURED', 'APPROVED', 'RECOMMENDED', 'READY_FOR_NEXT_STAGE', 'SUCCEEDED'].includes(value)
       ? 'success'
-      : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'DETERMINATION_RECORDED', 'NEEDS_REVIEW', 'NEEDS_ATTENTION', 'DUE_SOON', 'UNABLE_TO_VALIDATE', 'UNABLE_TO_DETERMINE', 'UNABLE_TO_CALCULATE', 'ALTERNATIVE_PATHWAY', 'READY_FOR_HUMAN_REVIEW', 'UNCONFIGURED', 'NO_RECOMMENDATION', 'HIGH', 'MOCK', 'NEEDS_MANUAL_REVIEW'].includes(value)
+      : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'PENDING_APPROVAL', 'DRAFT', 'NOT_YET_EFFECTIVE', 'DETERMINATION_RECORDED', 'NEEDS_REVIEW', 'NEEDS_ATTENTION', 'DUE_SOON', 'UNABLE_TO_VALIDATE', 'UNABLE_TO_DETERMINE', 'UNABLE_TO_CALCULATE', 'ALTERNATIVE_PATHWAY', 'READY_FOR_HUMAN_REVIEW', 'UNCONFIGURED', 'NO_RECOMMENDATION', 'HIGH', 'MOCK', 'NEEDS_MANUAL_REVIEW'].includes(value)
         ? 'info'
         : 'neutral'
   return <span className={`lc-status ${tone}`}>{value || 'UNKNOWN'}</span>
+}
+
+function RuleGovernanceBar({ governance }) {
+  if (!governance) return null
+  return (
+    <p className="lc-muted" style={{ margin: '0.2rem 0' }}>
+      Config: <StatusPill value={governance.configuration_status} /> · Approval:{' '}
+      <StatusPill value={governance.approval_status} /> · Version:{' '}
+      <code>{governance.rule_version || governance.ruleset_version || 'NONE'}</code> · Effective:{' '}
+      {governance.effective_date || '—'}
+      {governance.expiration_date ? ` → ${governance.expiration_date}` : ''}
+      {governance.approving_authority ? ` · Authority: ${governance.approving_authority}` : ''}
+    </p>
+  )
 }
 
 function Money({ value }) {
@@ -289,6 +303,7 @@ export default function NegotiationWorkspace({
             </div>
             {eligibilityPathway ? (
               <>
+                <RuleGovernanceBar governance={eligibilityPathway.configuration_governance} />
                 <p className="lc-muted">
                   Dispute type: {eligibilityPathway.dispute_type} · Selected pathway: <strong>{eligibilityPathway.selected_pathway}</strong> · Federal IDR: {eligibilityPathway.federal_idr_eligibility}
                 </p>
@@ -367,6 +382,7 @@ export default function NegotiationWorkspace({
               )
               return (
                 <>
+                  <RuleGovernanceBar governance={deadlineCompliance.configuration_governance} />
                   <p className="lc-muted">
                     Pathway: <strong>{deadlineCompliance.selected_pathway || '—'}</strong> · Tracked: {allDeadlines.length} · Overdue: {overdueList.length} · Upcoming: {upcomingList.length} ({dueSoonCount} due soon) · Completed: {completedList.length} · TZ: {deadlineCompliance.metadata?.timezone || 'UTC'}
                   </p>
@@ -516,6 +532,7 @@ export default function NegotiationWorkspace({
             </div>
             {batching ? (
               <>
+                <RuleGovernanceBar governance={batching.configuration_governance} />
                 <p className="lc-muted">
                   Proposed groups: {batching.proposed_groups?.length ?? 0} · Unassigned: {batching.unassigned_line_items?.length ?? 0} · Human review: {String(Boolean(batching.human_review_required))}
                 </p>
@@ -535,6 +552,7 @@ export default function NegotiationWorkspace({
             </div>
             {financialExposure ? (
               <>
+                <RuleGovernanceBar governance={financialExposure.configuration_governance} />
                 <p className="lc-muted">
                   Baseline exposure: <Money value={financialExposure.baseline_exposure} /> · Remaining disputed: <Money value={financialExposure.remaining_disputed_amount} /> · Current payments: <Money value={financialExposure.current_payment_total} />
                 </p>
@@ -554,6 +572,7 @@ export default function NegotiationWorkspace({
             </div>
             {disputeTriage ? (
               <>
+                <RuleGovernanceBar governance={disputeTriage.configuration_governance} />
                 <p className="lc-muted">
                   Status: {disputeTriage.priority_status} · Score: {disputeTriage.overall_score ?? 'N/A'} · Escalation: {String(Boolean(disputeTriage.escalation_required))}
                 </p>
@@ -573,6 +592,7 @@ export default function NegotiationWorkspace({
             </div>
             {negotiationStrategy ? (
               <>
+                <RuleGovernanceBar governance={negotiationStrategy.configuration_governance} />
                 <p className="lc-muted">
                   Strategy: <strong>{negotiationStrategy.strategy || '—'}</strong> · Offer range: <Money value={negotiationStrategy.offer_range?.minimum} /> – <Money value={negotiationStrategy.offer_range?.maximum} /> · Initial offer: <Money value={negotiationStrategy.initial_offer_recommendation?.recommended_amount} />
                 </p>
@@ -592,6 +612,7 @@ export default function NegotiationWorkspace({
             </div>
             {idrReadiness ? (
               <>
+                <RuleGovernanceBar governance={idrReadiness.configuration_governance} />
                 <p>{idrReadiness.overall_explanation}</p>
                 {idrReadiness.blockers?.length ? (
                   <p className="lc-muted">Blockers: {idrReadiness.blockers.join(' | ')}</p>

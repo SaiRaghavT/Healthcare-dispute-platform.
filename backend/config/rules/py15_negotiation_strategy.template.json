@@ -1,0 +1,82 @@
+{
+  "agent_id": "PY-15",
+  "agent_name": "Negotiation Strategy",
+  "configuration_name": "Pre-IDR Negotiation Strategy, Offer Authority & Concession Template",
+  "configuration_version": "2026.1-TEMPLATE",
+  "effective_date": "2026-01-01",
+  "expiration_date": null,
+  "source_reference": "PIDR-P-FR-027..031; Payer Financial Authority Charter (pending Finance/Legal approval)",
+  "approval_status": "PENDING_APPROVAL",
+  "approving_authority": "PENDING_FINANCE_AND_LEGAL_APPROVAL",
+  "scope": "TENANT_OR_ENVIRONMENT",
+  "environment_scope": "production",
+  "env_var": "PREIDR_PY15_CONFIG_JSON",
+  "payload_key": "negotiation_config",
+  "required_fields": [
+    "ruleset_version",
+    "negotiation_rules[].rule_id",
+    "offer_range_rules[].financial_authority",
+    "concession_rules[].financial_authority"
+  ],
+  "validation_rules": [
+    "Strict Decimal-only PY15Config validation with extra='forbid'",
+    "FinancialAuthority with approval_status='approved' requires approved_by, approved_at, effective_from",
+    "Offer/concession amounts capped by explicit approved FinancialAuthority and PY-12 exposure"
+  ],
+  "pending_approval_items": [
+    "Approved maximum_offer_amount and FinancialAuthority sign-off (Finance VP / Legal)",
+    "Approved strategy condition mappings and concession ceilings"
+  ],
+  "template_payload": {
+    "ruleset_version": "2026.1-TEMPLATE",
+    "configuration_name": "Pre-IDR Negotiation Strategy, Offer Authority & Concession Template",
+    "effective_date": "2026-01-01",
+    "expiration_date": null,
+    "approval_status": "PENDING_APPROVAL",
+    "approving_authority": "PENDING_FINANCE_AND_LEGAL_APPROVAL",
+    "allow_test_fixtures": false,
+    "negotiation_rules": [
+      {
+        "rule_id": "PY15-NEG-TEMPLATE-01",
+        "name": "Eligible Open-Negotiation Template Rule",
+        "rule_version": "2026.1-TEMPLATE",
+        "enabled": false,
+        "approval_status": "pending_approval",
+        "fixture_only": false,
+        "effective_from": "2026-01-01",
+        "effective_to": null,
+        "source_reference": "Payer Negotiation Mandate (pending approval)",
+        "strategy": "NEGOTIATE",
+        "required_contexts": [
+          "PY-07",
+          "PY-08",
+          "PY-12",
+          "PY-13"
+        ],
+        "conditions": [
+          {
+            "field": "py07_status",
+            "any_of": [
+              "PASS"
+            ]
+          },
+          {
+            "field": "py12_status",
+            "any_of": [
+              "PASS",
+              "NEEDS_REVIEW"
+            ]
+          }
+        ],
+        "financial_conditions": [],
+        "next_action": "Hold until negotiation mandate is approved.",
+        "rationale": "Template placeholder awaiting executive approval.",
+        "precedence": 100,
+        "owner": "Pending Negotiation Lead",
+        "approver": null
+      }
+    ],
+    "offer_range_rules": [],
+    "concession_rules": []
+  }
+}

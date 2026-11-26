@@ -56,6 +56,7 @@ from backend.app.api.tenant_admin import router as tenant_admin_router
 from backend.app.api.crm import router as payer_crm_router
 from backend.app.api.claims import router as claim_lifecycle_router
 from backend.app.api.auth_config import router as auth_config_router
+from backend.app.api.rule_configurations import router as rule_configurations_router
 
 
 is_production = os.getenv("APP_ENV", "").casefold() == "production"
@@ -149,6 +150,7 @@ app.include_router(idr_readiness_router)
 app.include_router(preidr_workflow_router)
 app.include_router(tenant_admin_router)
 app.include_router(payer_crm_router)
+app.include_router(rule_configurations_router)
 app.include_router(claim_lifecycle_router)
 app.include_router(auth_config_router)
 
