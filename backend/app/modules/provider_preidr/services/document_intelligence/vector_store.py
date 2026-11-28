@@ -1,6 +1,6 @@
 import httpx
 
-from uuid import uuid5, NAMESPACE_URL
+from uuid import UUID, uuid5, NAMESPACE_URL
 
 from backend.app.modules.provider_preidr.services.document_intelligence.retrieval_scope import (
     validate_organization_id,
@@ -224,6 +224,65 @@ class VectorStore:
     def close(self):
         self.client.close()
 
+    def _scroll_chunks(
+        self,
+        query_filter: dict,
+        *,
+        organization_id: str,
+        page_size: int = 100,
+        dispute_id: str | None = None,
+        document_ids: set[str] | None = None,
+    ) -> list[dict]:
+        all_chunks: list[dict] = []
+        offset = None
+
+        while True:
+            payload = {
+                "filter": query_filter,
+                "limit": page_size,
+                "with_payload": True,
+                "with_vector": False,
+            }
+            if offset is not None:
+                payload["offset"] = offset
+
+            response = self.client.post(
+                f"/collections/{self.collection_name}/points/scroll",
+                json=payload,
+            )
+            response.raise_for_status()
+
+            result = response.json()["result"]
+            points = result.get("points", [])
+
+            for point in points:
+                metadata = point.get("payload") or {}
+                if metadata.get("organization_id") != organization_id:
+                    continue
+                if dispute_id is not None and metadata.get("dispute_id") != dispute_id:
+                    continue
+                if document_ids is not None and str(metadata.get("document_id")) not in document_ids:
+                    continue
+
+                all_chunks.append({
+                    "point_id": str(point["id"]),
+                    "document_id": metadata["document_id"],
+                    "organization_id": metadata["organization_id"],
+                    "dispute_id": metadata.get("dispute_id"),
+                    "source": metadata.get("source"),
+                    "page_number": metadata["page_number"],
+                    "chunk_index": metadata["chunk_index"],
+                    "format": metadata.get("format"),
+                    "content": metadata["content"],
+                })
+
+            next_offset = result.get("next_page_offset")
+            if next_offset is None:
+                break
+            offset = next_offset
+
+        return all_chunks
+
     def retrieve_all_dispute_chunks(
         self,
         organization_id: str,
@@ -252,57 +311,42 @@ class VectorStore:
                 },
             ]
         }
+        return self._scroll_chunks(
+            query_filter,
+            organization_id=organization_id,
+            page_size=page_size,
+            dispute_id=dispute_id,
+        )
 
-        all_chunks = []
-        offset = None
+    def retrieve_chunks_for_documents(
+        self,
+        organization_id: str,
+        document_ids: list[str],
+        page_size: int = 100,
+    ) -> list[dict]:
+        """Retrieve Qdrant chunks strictly scoped to organization_id and document_ids."""
+        organization_id = validate_organization_id(organization_id)
+        clean_doc_ids = sorted({str(UUID(str(doc_id))) for doc_id in document_ids})
+        if not clean_doc_ids:
+            return []
+        if page_size < 1 or page_size > 1000:
+            raise ValueError("page_size must be between 1 and 1000.")
 
-        while True:
-            payload = {
-                "filter": query_filter,
-                "limit": page_size,
-                "with_payload": True,
-                "with_vector": False,
-            }
-
-            if offset is not None:
-                payload["offset"] = offset
-
-            response = self.client.post(
-                f"/collections/{self.collection_name}/points/scroll",
-                json=payload,
-            )
-            response.raise_for_status()
-
-            result = response.json()["result"]
-            points = result.get("points", [])
-
-            for point in points:
-                metadata = point.get("payload") or {}
-
-                # Defense-in-depth scope verification.
-                if metadata.get("organization_id") != organization_id:
-                    continue
-
-                if metadata.get("dispute_id") != dispute_id:
-                    continue
-
-                all_chunks.append({
-                    "point_id": str(point["id"]),
-                    "document_id": metadata["document_id"],
-                    "organization_id": metadata["organization_id"],
-                    "dispute_id": metadata["dispute_id"],
-                    "source": metadata.get("source"),
-                    "page_number": metadata["page_number"],
-                    "chunk_index": metadata["chunk_index"],
-                    "format": metadata.get("format"),
-                    "content": metadata["content"],
-                })
-
-            next_offset = result.get("next_page_offset")
-
-            if next_offset is None:
-                break
-
-            offset = next_offset
-
-        return all_chunks
+        query_filter = {
+            "must": [
+                {
+                    "key": "organization_id",
+                    "match": {"value": organization_id},
+                },
+                {
+                    "key": "document_id",
+                    "match": {"any": clean_doc_ids},
+                },
+            ]
+        }
+        return self._scroll_chunks(
+            query_filter,
+            organization_id=organization_id,
+            page_size=page_size,
+            document_ids=set(clean_doc_ids),
+        )

@@ -12,13 +12,15 @@ flowchart TD
     Import[Integration: authenticated FHIR Claim API or JSON file import]
     A01[A01: normalize, validate, detect duplicates]
     Receipt[(claim_intake: source payload, validation and duplicate history)]
-    Review[Authorized human approval]
+    Review[Authorized exception review]
     Canonical[(canonical_claim: immutable normalized claim and service lines)]
     A02[A02: analyze stored canonical claim by ID]
     Results[(canonical_claim_analysis: immutable versioned results)]
     Audit[(Tenant-scoped intake, registration and analysis audit)]
-    EHR --> Import --> A01 --> Receipt --> Review --> Canonical --> A02 --> Results
-    Import --> Audit
+    EHR --> Import --> A01 --> Receipt
+    Receipt -->|Clean| Canonical --> A02 --> Results
+    Receipt -->|Exception| Review --> A01
+    A01 --> Audit
     Review --> Audit
     A02 --> Audit
 ```
@@ -59,21 +61,22 @@ Failed or duplicate receipts remain reviewable when the provider resolves; they
 cannot be registered as canonical claims. Receipt persistence and import audit
 share one transaction.
 
-Approval uses:
+Both provider import routes run A01 and create the canonical claim in the same
+transaction when validation, reference resolution, and duplicate checks pass.
+The receipt uses the existing `APPROVED` status to represent completed A01
+processing. Exceptions retain their source and findings for review.
 
-```http
-POST /api/v1/provider-preidr/organizations/{provider_id}/claim-intakes/{intake_id}/registration
-Content-Type: application/json
+Requests for an existing receipt are scoped to the provider:
 
-{"comments":"Reviewed source claim"}
-```
+- `POST /organizations/{provider_id}/claim-intakes/{intake_id}/validation`
+  reruns A01 and completes processing when the receipt clears its exceptions.
+- `POST /organizations/{provider_id}/claim-intakes/{intake_id}/exception-review`
+  records rejection, a return for correction, or acceptance of a verified source
+  revision. Corrected source submissions create new receipts.
 
-Registration locks the intake, revalidates source data and duplicates, and accepts
-only pending, unlinked receipts. It atomically stores the immutable normalized
-header/lines, source-payload hash, reviewer/comment and audit event, and marks the
-receipt approved. No dispute is required or created. Replaying a completed
-registration returns the existing record. Database uniqueness protects the intake
-and provider/source-system/external-claim identity from concurrent registration.
+An advisory transaction lock and database uniqueness protect replay and
+concurrent processing. A01 records the original source, normalized data, and
+audit history, and creates no dispute.
 
 Original FHIR data remains in `claim_intake`; normalized header and lines are in
 `canonical_claim.normalized_claim`. Service lines in this new registry are JSON

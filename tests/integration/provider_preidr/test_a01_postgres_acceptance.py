@@ -164,7 +164,7 @@ def import_and_register(w):
     response = w.client.post(w.base+"/claim-imports", content=body, headers={"Content-Type": "application/json"})
     assert response.status_code == 201
     receipt = response.json()
-    assert receipt["intake_status"] == "APPROVED" and not receipt["registration_required"]
+    assert receipt["intake_status"] == "APPROVED"
     history = w.client.get(w.base + f"/claim-intakes/{receipt['intake_id']}/history")
     assert history.status_code == 200, history.text
     canonical = history.json()["registration"]
@@ -172,7 +172,7 @@ def import_and_register(w):
     return receipt, canonical, body
 
 
-def test_provider_submission_registers_automatically_and_replays_safely(workflow):
+def test_provider_submission_canonicalizes_and_replays_safely(workflow):
     from backend.app.modules.provider_preidr.agents.a01_claim_intake.r4_policy import lossless_json
     w = workflow
     body = lossless_json({"source_system": w.source, "claim": w.payload}).encode()
@@ -183,7 +183,7 @@ def test_provider_submission_registers_automatically_and_replays_safely(workflow
     assert response.status_code == 201, response.text
     receipt = response.json()
     assert receipt["intake_status"] == "APPROVED"
-    assert receipt["canonical_claim_id"] and not receipt["registration_required"]
+    assert receipt["canonical_claim_id"]
     replay = w.client.post(path, **kwargs)
     assert replay.status_code == 201 and replay.json() == receipt
     detail = w.client.get("/api/v1/provider-preidr/claim-intake-monitor/" + receipt["intake_id"]).json()
@@ -259,7 +259,7 @@ def test_numeric_precision_rejected_before_registration(workflow):
     assert response.status_code == 201 and response.json()["intake_status"] == "VALIDATION_FAILED"
     with w.scope.session() as db:
         assert db.execute(text("SELECT source_net_amount FROM public.claim_intake_line WHERE intake_id=:id"), {"id": response.json()["intake_id"]}).scalar_one() is None
-    assert w.client.post(w.base+f"/claim-intakes/{response.json()['intake_id']}/registration", json={}).status_code == 409
+    assert w.client.post(w.base+f"/claim-intakes/{response.json()['intake_id']}/registration", json={}).status_code == 404
 
 
 def test_registration_audit_failure_is_atomic(workflow, monkeypatch):
@@ -290,7 +290,7 @@ def test_related_reference_scope_failure_cannot_register(workflow, monkeypatch, 
     monkeypatch.setenv("PROVIDER_PREIDR_A01_CONFIG", str(path))
     response = submit_import(w)
     assert response.status_code == 201 and response.json()["intake_status"] == "REFERENCE_FAILED"
-    assert w.client.post(w.base+f"/claim-intakes/{response.json()['intake_id']}/registration", json={}).status_code == 409
+    assert w.client.post(w.base+f"/claim-intakes/{response.json()['intake_id']}/registration", json={}).status_code == 404
 
 
 def test_independent_a02_result_uses_registered_snapshot(workflow):
@@ -405,11 +405,11 @@ def test_explicit_resource_revision_preserves_previous_registration(workflow):
     queue = w.client.get(w.base+"/claim-intakes/duplicate-review")
     assert queue.status_code == 200
     assert any(row["intake_id"] == response.json()["intake_id"] for row in queue.json()["items"])
-    url = w.base+f"/claim-intakes/{response.json()['intake_id']}/revision-registration"
+    url = w.base+f"/claim-intakes/{response.json()['intake_id']}/exception-review"
     assert w.client.post(url, json={"expected_previous_claim_id": str(uuid4())}).status_code == 409
-    revised = w.client.post(url, json={"expected_previous_claim_id": original["canonical_claim_id"], "comments": "Synthetic explicit revision approval"})
+    revised = w.client.post(url, json={"decision": "ACCEPT_REVISION", "expected_previous_claim_id": original["canonical_claim_id"], "reason": "Synthetic explicit revision review"})
     assert revised.status_code == 200
-    result = revised.json()
+    result = w.client.get(w.base+f"/claim-intakes/{response.json()['intake_id']}/history").json()["registration"]
     assert result["registration_version"] == 2
     assert result["resource_version"] == "opaque-revision-B"
     assert result["supersedes_canonical_claim_id"] == original["canonical_claim_id"]

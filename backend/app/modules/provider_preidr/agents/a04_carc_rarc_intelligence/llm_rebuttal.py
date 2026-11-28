@@ -21,20 +21,74 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-_REBUTTAL_SYSTEM_PROMPT = """You are a senior US Healthcare Revenue Cycle Management (RCM) and No Surprises Act (NSA) IDR Dispute Specialist.
-Your task is to analyze claim adjudication codes (CARC and RARC), financial amounts, and clinical context to formulate a high-impact, audit-ready clinical and statutory rebuttal.
+_REBUTTAL_SYSTEM_PROMPT = """You are a senior US Healthcare Revenue Cycle Management (RCM) CARC/RARC Intelligence Specialist.
+Your task is to interpret the claim's persisted CARC and RARC codes strictly using ONLY the validated claim-linked evidence provided in the prompt.
+
+Strict Rules:
+1. Do NOT invent denial reasons, clinical facts, CPT correctness, medical necessity, patient consent, network status, payer misconduct, or contractual violations unless explicitly supported by the provided evidence.
+2. Do NOT calculate or declare underpayment from (billed - allowed), (allowed - paid), patient responsibility, or missing QPA. Agent A03 owns underpayment detection and Agent A05 owns Federal IDR eligibility.
+3. Cite the provided evidence references when making any argument.
+4. If evidence is incomplete, state only what the codes mean and what supporting evidence is missing.
 
 Your response must be valid JSON matching this schema:
 {
-  "rebuttal_text": "Detailed multi-paragraph clinical and statutory rebuttal justifying why the billed CPT code was medically necessary, why downcoding/denial was improper, citing clinical documentation and CMS/NSA guidelines.",
+  "rebuttal_text": "Evidence-grounded interpretation and dispute guidance strictly supported by the provided claim evidence.",
   "dispute_arguments": [
-    "Concise statutory/clinical argument 1",
-    "Concise statutory/clinical argument 2",
-    "Concise statutory/clinical argument 3"
+    "Evidence-backed argument 1",
+    "Evidence-backed argument 2"
   ],
-  "confidence": 0.95
+  "confidence": 0.90
 }
 Respond ONLY with the valid JSON object. No conversational filler or markdown fences."""
+
+
+def contains_unsupported_assertions(
+    text: str,
+    *,
+    has_carc_or_rarc: bool,
+    has_clinical_summary: bool,
+    has_network_evidence: bool = False,
+    has_consent_evidence: bool = False,
+    has_contract_evidence: bool = False,
+) -> bool:
+    """Detect unsupported clinical, regulatory, or financial assertions in rebuttal text."""
+    lower = (text or "").lower()
+    if not lower.strip():
+        return False
+    if not has_carc_or_rarc:
+        return True
+    if not has_clinical_summary and any(
+        phrase in lower
+        for phrase in (
+            "medically necessary",
+            "medical necessity",
+            "clinical documentation substantiates",
+            "medical record demonstrates",
+            "contemporaneous medical records satisfy",
+        )
+    ):
+        return True
+    if not has_network_evidence and any(
+        phrase in lower for phrase in ("in-network provider", "out-of-network provider", "in-network facility")
+    ):
+        return True
+    if not has_consent_evidence and "patient consent" in lower:
+        return True
+    if not has_contract_evidence and any(
+        phrase in lower for phrase in ("contractual violation", "breach of contract", "violates contract")
+    ):
+        return True
+    if any(
+        phrase in lower
+        for phrase in (
+            "verified underpayment",
+            "proves underpayment",
+            "qualifies for federal idr",
+            "eligible for idr",
+        )
+    ):
+        return True
+    return False
 
 
 class CarcRarcLLMRebuttalService:
@@ -182,27 +236,53 @@ class CarcRarcLLMRebuttalService:
         paid_amount: Optional[Decimal] = None,
         clinical_summary: Optional[str] = None,
         is_downcoded: bool = False,
+        sufficiency_status: str = "EVIDENCE_GROUNDED",
+        available_evidence: Optional[List[str]] = None,
+        missing_evidence: Optional[List[str]] = None,
+        limitations: Optional[List[str]] = None,
+        evidence_references: Optional[List[Dict[str, str]]] = None,
     ) -> Tuple[str, List[str], Decimal, bool]:
-        """
-        Generate rebuttal text and dispute arguments.
-        
-        Returns:
-            Tuple[rebuttal_text, dispute_arguments, confidence, llm_enhanced]
-        """
+        """Generate evidence-grounded rebuttal text and dispute arguments."""
+        has_codes = bool(carc_codes or rarc_codes)
+        if sufficiency_status == "INSUFFICIENT_EVIDENCE" or not has_codes:
+            return (
+                "No CARC or RARC denial/adjustment codes are available for this claim. "
+                "A04 cannot invent a denial reason or generate a payer-specific rebuttal without persisted remittance adjustment codes.",
+                [],
+                Decimal("0.00"),
+                False,
+            )
+
+        if sufficiency_status in ("LIMITED_INTERPRETATION", "NEEDS_REVIEW"):
+            return self._generate_limited_interpretation(
+                carc_codes=carc_codes,
+                rarc_codes=rarc_codes,
+                denial_category=denial_category,
+                procedure_code=procedure_code,
+                available_evidence=available_evidence or [],
+                missing_evidence=missing_evidence or [],
+                limitations=limitations or [],
+                evidence_references=evidence_references or [],
+                needs_review=(sufficiency_status == "NEEDS_REVIEW"),
+            )
+
+        has_clinical = bool(clinical_summary and len(clinical_summary.strip()) > 0)
         if self.is_available():
             try:
                 prompt_payload = {
                     "carc_codes": carc_codes,
                     "rarc_codes": rarc_codes,
                     "denial_category": denial_category,
-                    "procedure_code": procedure_code or "UNSPECIFIED",
+                    "procedure_code": procedure_code or "NOT_REPORTED",
                     "financials": {
-                        "billed": str(billed_amount) if billed_amount else "N/A",
-                        "allowed": str(allowed_amount) if allowed_amount else "N/A",
-                        "paid": str(paid_amount) if paid_amount else "N/A",
+                        "billed": str(billed_amount) if billed_amount is not None else "NOT_REPORTED",
+                        "allowed": str(allowed_amount) if allowed_amount is not None else "NOT_REPORTED",
+                        "paid": str(paid_amount) if paid_amount is not None else "NOT_REPORTED",
                     },
                     "is_downcoded": is_downcoded,
-                    "clinical_summary": clinical_summary or "No clinical text provided.",
+                    "clinical_summary": clinical_summary or "NOT_REPORTED",
+                    "available_evidence": available_evidence or [],
+                    "evidence_references": evidence_references or [],
                 }
                 prompt = json.dumps(prompt_payload, indent=2)
                 raw_response = self._call_llm(prompt)
@@ -229,7 +309,6 @@ class CarcRarcLLMRebuttalService:
                     if "confidence" in data:
                         conf_val = Decimal(str(round(float(data["confidence"]), 2)))
                 except Exception:
-                    # Robust extraction if token output ended before closing bracket
                     m_reb = re.search(r'"rebuttal_text"\s*:\s*"((?:[^"\\]|\\.)*)', clean_json)
                     if m_reb:
                         rebuttal_text = m_reb.group(1).replace(r'\"', '"').strip()
@@ -237,12 +316,21 @@ class CarcRarcLLMRebuttalService:
                         raw_args = re.findall(r'"([^"\\]+)"', clean_json.split('"dispute_arguments"')[-1])
                         dispute_arguments = [arg for arg in raw_args if len(arg) > 5 and arg != "dispute_arguments"]
 
-                if rebuttal_text and dispute_arguments:
+                if (
+                    rebuttal_text
+                    and dispute_arguments
+                    and not contains_unsupported_assertions(
+                        rebuttal_text + " " + " ".join(dispute_arguments),
+                        has_carc_or_rarc=has_codes,
+                        has_clinical_summary=has_clinical,
+                    )
+                ):
                     return rebuttal_text, dispute_arguments, conf_val, True
+                if rebuttal_text:
+                    logger.warning("A04 LLM output contained unsupported assertions; falling back to grounded deterministic output.")
             except Exception as exc:
                 logger.info(f"LLM rebuttal generation fallback to deterministic engine: {exc}")
 
-        # Deterministic Fallback Engine
         return self._generate_deterministic_rebuttal(
             carc_codes=carc_codes,
             rarc_codes=rarc_codes,
@@ -253,7 +341,47 @@ class CarcRarcLLMRebuttalService:
             paid_amount=paid_amount,
             clinical_summary=clinical_summary,
             is_downcoded=is_downcoded,
+            evidence_references=evidence_references or [],
         )
+
+    def _generate_limited_interpretation(
+        self,
+        *,
+        carc_codes: List[str],
+        rarc_codes: List[str],
+        denial_category: str,
+        procedure_code: Optional[str],
+        available_evidence: List[str],
+        missing_evidence: List[str],
+        limitations: List[str],
+        evidence_references: List[Dict[str, str]],
+        needs_review: bool,
+    ) -> Tuple[str, List[str], Decimal, bool]:
+        """Produce a strictly bounded interpretation when supporting evidence is incomplete or conflicting."""
+        code_parts = []
+        if carc_codes:
+            code_parts.append(f"CARC {carc_codes}")
+        if rarc_codes:
+            code_parts.append(f"RARC {rarc_codes}")
+        codes_label = " and ".join(code_parts)
+        proc_note = f" for procedure {procedure_code}" if procedure_code else ""
+        avail_str = "; ".join(available_evidence) if available_evidence else "Adjustment/remark codes only"
+        missing_str = "; ".join(missing_evidence) if missing_evidence else "None specified"
+        lim_str = " ".join(limitations) if limitations else ""
+
+        prefix = "Conflicting evidence requires review." if needs_review else "Limited code-level interpretation (supporting evidence incomplete)."
+        rebuttal_text = (
+            f"{prefix} Observed {codes_label}{proc_note} (category: {denial_category}). "
+            f"Available evidence: {avail_str}. Missing evidence: {missing_str}. "
+            f"{lim_str} No clinical necessity, network status, underpayment, or IDR eligibility conclusions are made without supporting records."
+        ).strip()
+        args = [
+            f"Verify claim-linked documentation for {codes_label} before asserting dispute arguments.",
+        ]
+        if evidence_references:
+            refs = ", ".join(f"{r.get('source_type')}:{r.get('source_id')}" for r in evidence_references[:4])
+            args.append(f"Evidence reviewed: {refs}.")
+        return rebuttal_text, args, Decimal("0.50") if not needs_review else Decimal("0.30"), False
 
     def _generate_deterministic_rebuttal(
         self,
@@ -267,75 +395,65 @@ class CarcRarcLLMRebuttalService:
         paid_amount: Optional[Decimal],
         clinical_summary: Optional[str],
         is_downcoded: bool,
+        evidence_references: Optional[List[Dict[str, str]]] = None,
     ) -> Tuple[str, List[str], Decimal, bool]:
-        """Craft authoritative, pre-validated dispute rebuttals based on statutory categories."""
-        cpt = procedure_code or "the submitted procedure"
-        args: List[str] = []
+        """Craft evidence-grounded dispute guidance strictly scoped to supplied claim evidence."""
+        cpt = procedure_code or "the reported procedure"
+        code_parts = []
+        if carc_codes:
+            code_parts.append(f"CARC {carc_codes}")
+        if rarc_codes:
+            code_parts.append(f"RARC {rarc_codes}")
+        codes_label = " and ".join(code_parts)
 
         if is_downcoded:
             rebuttal_text = (
-                f"The provider strongly disputes the payer's unilateral downcoding of CPT {cpt} via "
-                f"codes {carc_codes} and {rarc_codes}. Under AMA CPT coding guidelines and CMS evaluation "
-                f"criteria, code selection is governed strictly by medical decision-making (MDM) complexity "
-                f"and documented patient acuity. The contemporaneous clinical documentation substantiates "
-                f"high-complexity diagnostic evaluation and management that fully satisfies the billed code level. "
-                f"The payer's automated reduction violates statutory payment determination principles under the "
-                f"No Surprises Act (45 CFR § 149)."
+                f"The provider challenges the downcoding/level-reduction adjustment indicated by {codes_label} "
+                f"for CPT {cpt} based on the documented clinical record. Code level selection must align with "
+                f"documented medical decision-making and clinical findings in the attached record."
             )
             args = [
-                f"Contemporaneous medical records satisfy all CPT {cpt} acuity and documentation criteria.",
-                "Payer applied an improper automated downcoding algorithm without peer clinical review.",
-                "Remittance adjustment reflects unilateral discount below statutory fair market value.",
+                f"Clinical documentation for CPT {cpt} supports the billed service level against {codes_label}.",
+                "Downcoding adjustments require claim-specific clinical record review.",
             ]
         elif denial_category == "CONTRACTUAL_DISALLOWANCE":
             rebuttal_text = (
-                f"The provider disputes the contractual reduction applied under CARC {carc_codes}. "
-                f"For out-of-network emergency or non-emergency services governed by the No Surprises Act, "
-                f"reimbursement is not bound to the payer's unilateral fee schedule or median in-network rate. "
-                f"Pursuant to 45 CFR § 149.510, the independent dispute resolution entity must consider "
-                f"provider training, facility teaching status, patient acuity, and local market factors."
+                f"Adjustment {codes_label} for CPT {cpt} reflects a payer allowed-amount/fee-schedule reduction. "
+                f"Any underpayment or statutory benchmark comparison must be evaluated separately by A03 against verified contractual or regulatory benchmarks."
             )
             args = [
-                "Reimbursement must reflect statutory factors under 45 CFR § 149.510, not unilateral fee schedules.",
-                "Provider's demonstrated acuity and market standing justify full billed reimbursement.",
-                "Qualifying Payment Amount (QPA) calculated by payer under-represents true regional median rates.",
+                f"Review {codes_label} remittance calculation for CPT {cpt} against verified A03 benchmarks.",
             ]
         elif denial_category == "MEDICAL_NECESSITY":
             rebuttal_text = (
-                f"The provider disputes the medical necessity denial indicated by CARC {carc_codes}. "
-                f"The medical record demonstrates that the interventions rendered for CPT {cpt} were "
-                f"essential to evaluate and stabilize acute clinical instability. Under the prudent "
-                f"layperson standard codified in the No Surprises Act, emergency medical necessity cannot "
-                f"be retroactively denied based on post-hoc adjudication algorithms."
+                f"Payer cited medical necessity under {codes_label} for CPT {cpt}. "
+                f"The claim-linked clinical documentation should be submitted to substantiate the clinical indication for the rendered service."
             )
             args = [
-                "Care rendered satisfies the Prudent Layperson Standard under 42 U.S.C. § 300gg-111.",
-                "Contemporaneous physician documentation confirms emergent medical necessity.",
-                "Payer retroactive denial violates statutory emergency coverage mandates.",
+                f"Clinical documentation for CPT {cpt} addresses the medical-necessity basis cited by {codes_label}.",
             ]
         elif denial_category == "MISSING_DOCUMENTATION":
             rebuttal_text = (
-                f"In response to the documentation request indicated by CARC {carc_codes} and RARC {rarc_codes}, "
-                f"the complete clinical chart, operative report, and diagnostic findings for CPT {cpt} "
-                f"are attached and verified in the dispute package. All evidentiary prerequisites have been satisfied."
+                f"Payer requested or cited missing documentation under {codes_label} for CPT {cpt}. "
+                f"Submit the claim-linked clinical and supporting records to resolve the documentation hold."
             )
             args = [
-                "Complete contemporaneous medical records are attached to the dispute package.",
-                "All diagnostic and physician documentation requirements are fully satisfied.",
+                f"Attach claim-linked clinical documentation to address {codes_label} for CPT {cpt}.",
             ]
         else:
+            billed_note = f" (billed {billed_amount})" if billed_amount is not None else ""
             rebuttal_text = (
-                f"The provider submits this formal rebuttal against the adjustments indicated by codes "
-                f"{carc_codes} and {rarc_codes}. The billed charges of ${billed_amount or '0.00'} for "
-                f"CPT {cpt} accurately reflect the specialized professional resources and institutional "
-                f"standards deployed. The payer's determination fails to meet statutory reimbursement requirements."
+                f"Remittance adjustment {codes_label} was applied to CPT {cpt}{billed_note}. "
+                f"Dispute guidance is scoped to the documented claim and remittance evidence without inferring unverified underpayment or eligibility."
             )
             args = [
-                f"Adjustment codes {carc_codes} do not justify payment forfeiture under applicable regulations.",
-                "Documentation and billing comply fully with standard national coding guidelines.",
+                f"Address {codes_label} for CPT {cpt} using the documented claim and remittance evidence.",
             ]
 
-        if clinical_summary and len(clinical_summary.strip()) > 10:
-            rebuttal_text += f"\n\nClinical Documentation Evidence: {clinical_summary.strip()}"
+        if clinical_summary and len(clinical_summary.strip()) > 0:
+            rebuttal_text += f"\n\nSupporting Clinical Evidence: {clinical_summary.strip()}"
+        if evidence_references:
+            refs = ", ".join(f"{r.get('source_type')}:{r.get('source_id')}" for r in evidence_references[:5])
+            rebuttal_text += f"\n\nEvidence References: {refs}"
 
         return rebuttal_text, args, Decimal("0.90"), False

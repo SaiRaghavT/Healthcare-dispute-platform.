@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -640,7 +640,7 @@ def correction_history(batch_id: UUID, limit: int = Query(50, ge=1, le=200), off
 
 @router.get("/remittance-adjudications/{adjudication_id}/correction-history", dependencies=[Depends(require_scope("remittance:read"))])
 def cross_batch_correction_history(adjudication_id: str, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), db: Session = Depends(get_db)):
-    rows = db.scalars(select(RemittanceAdjudicationRecord).order_by(RemittanceAdjudicationRecord.batch_id, RemittanceAdjudicationRecord.adjudication_id)).all()
+    rows = _lineage_records(db, adjudication_id)
     events = []
     for record in rows:
         batch = _require_batch(db, record.batch_id)
@@ -859,13 +859,36 @@ def _load_candidates(db, record):
 
 
 def _accepted_evidence(db, source_type, source_id, limit, offset):
-    records = db.scalars(select(RemittanceAdjudicationRecord).order_by(RemittanceAdjudicationRecord.record_id)).all()
+    adjudication = RemittanceAdjudicationRecord
+    decisions = RemittanceMatchDecisionRecord
+    latest = (
+        select(decisions.decision_number)
+        .where(decisions.adjudication_record_id == adjudication.record_id)
+        .order_by(decisions.decision_number.desc())
+        .limit(1)
+        .correlate(adjudication)
+        .scalar_subquery()
+    )
+    target = func.coalesce(
+        func.nullif(
+            func.nullif(decisions.decision_payload["accepted_target"], text("'{}'::jsonb")),
+            text("'null'::jsonb"),
+        ),
+        decisions.decision_payload["result"]["target"],
+    )
+    target_key = "claim_intake_id" if source_type == "STAGED" else "dispute_claim_id"
+    matches = db.execute(
+        select(adjudication, decisions)
+        .join(decisions, (decisions.adjudication_record_id == adjudication.record_id)
+              & (decisions.decision_number == latest))
+        .where(decisions.status == "MATCHED",
+               target.op("->>")("source_type") == source_type,
+               target.op("->>")(target_key) == str(source_id))
+        .order_by(adjudication.record_id)
+    ).all()
     accepted = []
     excluded = []
-    for record in records:
-        decision = _latest_decision(db, record.record_id)
-        if decision is None or decision.status != "MATCHED":
-            continue
+    for record, decision in matches:
         target = decision.decision_payload.get("accepted_target") or decision.decision_payload.get("result", {}).get("target")
         if not target:
             continue
@@ -877,7 +900,7 @@ def _accepted_evidence(db, source_type, source_id, limit, offset):
             if not eligible:
                 excluded.append({"batch_id": str(record.batch_id), "adjudication_id": record.adjudication_id, "status": "EXCLUDED", "reason": eligibility_reason})
                 continue
-            chain = _lineage_chain_from_rows(records, record)
+            chain = _lineage_chain_for_record(db, record)
             if not active_lineage_is_valid(chain, record.adjudication_id, record.evidence_payload.get("lineage", {})):
                 excluded.append({"batch_id": str(record.batch_id), "adjudication_id": record.adjudication_id, "status": "EXCLUDED", "reason": "CORRECTION_LINEAGE_NOT_ACTIVE", "lineage": chain})
                 continue
@@ -887,8 +910,41 @@ def _accepted_evidence(db, source_type, source_id, limit, offset):
 
 
 def _lineage_chain_for_record(db, record):
-    rows = db.scalars(select(RemittanceAdjudicationRecord)).all()
+    rows = _lineage_records(db, record.adjudication_id)
     return _lineage_chain_from_rows(rows, record)
+
+
+def _lineage_records(db, adjudication_id):
+    # Traverse both directions and retain missing predecessor IDs so that
+    # sibling events sharing an unresolved predecessor are still detected.
+    statement = text("""
+        WITH RECURSIVE lineage(event_id) AS (
+            SELECT CAST(:adjudication_id AS text)
+            UNION
+            SELECT related.event_id
+            FROM lineage current_event
+            CROSS JOIN LATERAL (
+                SELECT predecessor.event_id
+                FROM public.provider_preidr_remittance_adjudication a
+                CROSS JOIN LATERAL jsonb_array_elements_text(
+                    a.evidence_payload->'lineage'->'predecessor_event_ids'
+                ) predecessor(event_id)
+                WHERE a.adjudication_id = current_event.event_id
+                UNION
+                SELECT a.adjudication_id
+                FROM public.provider_preidr_remittance_adjudication a
+                WHERE a.evidence_payload->'lineage'->'predecessor_event_ids' ? current_event.event_id
+            ) related
+        )
+        SELECT a.*
+        FROM public.provider_preidr_remittance_adjudication a
+        JOIN lineage ON lineage.event_id = a.adjudication_id
+        ORDER BY a.batch_id, a.adjudication_id, a.record_id
+    """)
+    return db.scalars(
+        select(RemittanceAdjudicationRecord).from_statement(statement),
+        {"adjudication_id": adjudication_id},
+    ).all()
 
 
 def _lineage_chain_from_rows(rows, record):

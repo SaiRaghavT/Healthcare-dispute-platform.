@@ -30,8 +30,9 @@ def test_all_required_routes_are_registered():
     assert "/api/v1/provider-preidr/organizations/{provider_id}/canonical-claims/{claim_id}/analysis/history" in route_paths
     assert "/api/v1/provider-preidr/organizations/{provider_id}/canonical-claims/{claim_id}/dispute-link" in route_paths
     assert "/api/v1/provider-preidr/organizations/{provider_id}/canonical-claims/{claim_id}/remittance-associations" in route_paths
-    assert "/api/v1/provider-preidr/organizations/{provider_id}/claim-intakes/{intake_id}/registration" in route_paths
+    assert "/api/v1/provider-preidr/organizations/{provider_id}/claim-intakes/{intake_id}/validation" in route_paths
     assert "/api/v1/provider-preidr/organizations/{provider_id}/claim-intakes/{intake_id}/duplicate-review" in route_paths
+    assert "/api/v1/provider-preidr/organizations/{provider_id}/claim-intakes/{intake_id}/registration" not in route_paths
     assert "/api/v1/provider-preidr/claims/intake" in route_paths
 
     # Remittance Processing

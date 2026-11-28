@@ -1,5 +1,6 @@
 
 from datetime import datetime, timezone
+from decimal import Decimal
 from uuid import UUID
 from typing import Literal
 
@@ -42,10 +43,6 @@ from backend.app.modules.provider_preidr.agents.a01_claim_intake.reference_direc
 )
 from backend.app.modules.provider_preidr.agents.a01_claim_intake.reference_validator import validate_claim_references
 
-from backend.app.modules.provider_preidr.agents.a01_claim_intake.claim_intake_service import (
-    process_claim_intake,
-)
-
 from backend.app.modules.provider_preidr.agents.a01_claim_intake.dispute_claim_intake_service import (
     process_existing_dispute_claim,
 )
@@ -69,12 +66,50 @@ def _authorize_intake_provider(db, principal, claim, directory):
         db, user_id=principal.user_id, provider_organization_id=provider_id,
     ):
         raise HTTPException(404, "Provider claim resource not found.")
+    return provider_id
 
 
 router = APIRouter(
     prefix="/api/v1/provider-preidr",
     tags=["A01 - Claim Intake & Validation"],
 )
+
+
+def _active_provider_ids(principal: AuthPrincipal):
+    return select(user_organization.c.organization_id).where(
+        user_organization.c.user_id == principal.user_id,
+        user_organization.c.is_active.is_(True),
+        user_organization.c.organization_type == "PROVIDER",
+    )
+
+
+def _require_dispute_read_access(db: Session, dispute_id: UUID, principal: AuthPrincipal):
+    permitted = db.scalar(text("""
+        SELECT 1
+        FROM public.dispute_case d
+        JOIN public.user_organization m ON m.organization_id = d.organization_id
+        WHERE d.dispute_id = :dispute_id AND m.user_id = :user_id
+          AND m.is_active IS TRUE AND m.organization_type = 'PROVIDER'
+        LIMIT 1
+    """), {"dispute_id": dispute_id, "user_id": principal.user_id})
+    if not permitted:
+        raise HTTPException(404, "Dispute not found.")
+
+
+@router.get("/provider-organizations")
+def list_provider_organizations(
+    principal: AuthPrincipal = Depends(require_permission("claim:view")),
+    db: Session = Depends(get_db),
+):
+    rows = db.execute(text("""
+        SELECT DISTINCT o.organization_id AS id, o.organization_name AS name
+        FROM public.organization o
+        JOIN public.user_organization m ON m.organization_id = o.organization_id
+        WHERE m.user_id = :user_id AND m.is_active IS TRUE
+          AND m.organization_type = 'PROVIDER'
+        ORDER BY name, id
+    """), {"user_id": principal.user_id}).mappings()
+    return {"items": [dict(row) for row in rows]}
 
 
 @router.get(
@@ -87,6 +122,9 @@ def list_all_claims(
     intake_status: str | None = Query(default=None),
     search: str | None = Query(default=None, min_length=1, max_length=255),
     provider_organization_id: UUID | None = Query(default=None),
+    payer_organization_id: UUID | None = Query(default=None),
+    exceptions_only: bool = Query(default=False),
+    source_id: UUID | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
@@ -128,9 +166,17 @@ def list_all_claims(
     if source_type:
         filters.append("source_type = :source_type")
         params["source_type"] = source_type
+    if source_id:
+        filters.append("source_id = :source_id")
+        params["source_id"] = str(source_id)
     if intake_status:
         filters.append("validation_status = :intake_status")
         params["intake_status"] = intake_status
+    if exceptions_only:
+        filters.append("source_type = 'STAGED' AND validation_status IN ('VALIDATION_FAILED', 'REFERENCE_FAILED', 'DUPLICATE_REVIEW')")
+    if payer_organization_id:
+        filters.append("payer_organization_id = :payer_organization_id")
+        params["payer_organization_id"] = str(payer_organization_id)
     if search:
         filters.append("claim_reference ILIKE :search")
         params["search"] = f"%{search.strip()}%"
@@ -141,6 +187,7 @@ def list_all_claims(
             SELECT
                 'STAGED'::text AS source_type,
                 ci.provider_organization_id::text AS owner_provider_id,
+                ci.payer_organization_id::text AS payer_organization_id,
                 ci.intake_id::text AS source_id,
                 ci.linked_dispute_id::text AS dispute_id,
                 staged_dc.dispute_reference AS dispute_reference,
@@ -149,7 +196,9 @@ def list_all_claims(
                 ci.provider_organization_id::text AS provider_ref,
                 ci.payer_organization_id::text AS payer_ref,
                 staged_payer.organization_name AS payer_name,
-                COALESCE(ci.date_of_service, ci.claim_created_date) AS date_of_service,
+                ci.date_of_service,
+                (SELECT count(*) FROM public.claim_intake_line il WHERE il.intake_id = ci.intake_id) AS service_line_count,
+                ci.claim_received_date AS received_at,
                 ci.billed_amount,
                 ci.allowed_amount,
                 ci.paid_amount,
@@ -172,12 +221,19 @@ def list_all_claims(
             FROM public.claim_intake ci
             LEFT JOIN public.dispute_case staged_dc ON staged_dc.dispute_id = ci.linked_dispute_id
             LEFT JOIN public.organization staged_payer ON staged_payer.organization_id = ci.payer_organization_id
+            WHERE NOT EXISTS (
+                SELECT 1 FROM public.dispute_claim linked
+                JOIN public.dispute_case linked_case ON linked_case.dispute_id = linked.dispute_id
+                WHERE linked.dispute_claim_id = ci.linked_dispute_claim_id
+                  AND linked_case.organization_id = ci.provider_organization_id
+            )
 
             UNION ALL
 
             SELECT
                 'CANONICAL'::text AS source_type,
                 dc.organization_id::text AS owner_provider_id,
+                dc.opposing_organization_id::text AS payer_organization_id,
                 c.dispute_claim_id::text AS source_id,
                 c.dispute_id::text AS dispute_id,
                 dc.dispute_reference AS dispute_reference,
@@ -186,7 +242,9 @@ def list_all_claims(
                 COALESCE(primary_org.address ->> 'source_record_id', primary_org.organization_id::text) AS provider_ref,
                 COALESCE(opposing_org.address ->> 'source_record_id', opposing_org.organization_id::text) AS payer_ref,
                 opposing_org.organization_name AS payer_name,
-                COALESCE(dc.date_of_service_start, c.claim_received_date, c.claim_created_date) AS date_of_service,
+                dc.date_of_service_start AS date_of_service,
+                COALESCE(lines.line_count, 0) AS service_line_count,
+                NULL::timestamptz AS received_at,
                 c.billed_amount,
                 c.allowed_amount,
                 c.paid_amount,
@@ -233,7 +291,7 @@ def list_all_claims(
     items = []
     for result in rows:
         item = dict(result)
-        item.pop("owner_provider_id")
+        item["provider_organization_id"] = item.pop("owner_provider_id")
         if item["source_type"] == "STAGED":
             item["reference_status"], _ = summarize_reference_validation(
                 item.pop("_validation_result"),
@@ -295,17 +353,37 @@ def get_organization_dashboard_summary(
         text("""
             SELECT 
                 COUNT(dc.dispute_claim_id) as total_claims,
-                COALESCE(SUM(dc.billed_amount), 0) as total_billed,
-                COALESCE(SUM(dc.allowed_amount), 0) as total_allowed,
-                COALESCE(SUM(dc.paid_amount), 0) as total_paid,
-                COALESCE(SUM(dc.allowed_amount - dc.paid_amount), 0) as total_allowed_shortfall,
-                COALESCE(SUM(dc.billed_amount - dc.paid_amount), 0) as total_unrecovered_charges
+                SUM(dc.billed_amount) as total_billed,
+                SUM(dc.allowed_amount) as total_allowed,
+                SUM(dc.paid_amount) as total_paid,
+                SUM(dc.allowed_amount - dc.paid_amount) as total_allowed_shortfall,
+                SUM(dc.billed_amount - dc.paid_amount) as total_unrecovered_charges,
+                COUNT(dc.allowed_amount - dc.paid_amount) as comparable_claims,
+                COUNT(DISTINCT dc.currency) as currency_count,
+                COUNT(*) FILTER (WHERE dc.currency IS NULL) as unknown_currency_claims,
+                MIN(dc.currency) as currency
             FROM dispute_case dcase
             JOIN dispute_claim dc ON dc.dispute_id = dcase.dispute_id
             WHERE dcase.organization_id = :org_id
         """),
         {"org_id": str(provider_id)},
     ).mappings().first()
+
+    currency_totals = db.execute(text("""
+        SELECT dc.currency, COUNT(*) AS claim_count,
+               COUNT(dc.allowed_amount - dc.paid_amount) AS comparable_claims,
+               SUM(dc.billed_amount) AS billed,
+               SUM(dc.allowed_amount) AS allowed,
+               SUM(dc.paid_amount) AS payer_paid,
+               SUM(dc.allowed_amount - dc.paid_amount) AS allowed_shortfall
+        FROM public.dispute_claim dc
+        JOIN public.dispute_case d ON d.dispute_id = dc.dispute_id
+        WHERE d.organization_id = :org_id
+        GROUP BY dc.currency
+        ORDER BY dc.currency
+    """), {"org_id": provider_id}).mappings().all()
+    single_currency = fin_res["currency_count"] == 1 and not fin_res["unknown_currency_claims"]
+    deadline_coverage = _critical_deadline_coverage(db, provider_id)
 
     status_rows = db.execute(
         text("""
@@ -323,6 +401,7 @@ def get_organization_dashboard_summary(
         text("""
             SELECT 
                 op.organization_name as payer_name, 
+                dc.currency,
                 count(dc.dispute_claim_id) as claim_count, 
                 sum(dc.allowed_amount - dc.paid_amount) as total_allowed_shortfall,
                 sum(dc.billed_amount - dc.paid_amount) as total_unrecovered_charges
@@ -330,7 +409,7 @@ def get_organization_dashboard_summary(
             JOIN dispute_case dcase ON dc.dispute_id = dcase.dispute_id
             LEFT JOIN organization op ON dcase.opposing_organization_id = op.organization_id
             WHERE dcase.organization_id = :org_id
-            GROUP BY op.organization_name
+            GROUP BY op.organization_id, op.organization_name, dc.currency
             ORDER BY total_allowed_shortfall DESC
         """),
         {"org_id": str(provider_id)},
@@ -347,24 +426,17 @@ def get_organization_dashboard_summary(
                 dcase.date_of_service_start as service_date,
                 dli.service_code as cpt_code,
                 dli.place_of_service,
+                dc.currency,
                 dc.billed_amount,
                 dc.allowed_amount,
                 dc.paid_amount,
                 (dc.allowed_amount - dc.paid_amount) as allowed_shortfall,
                 (dc.billed_amount - dc.paid_amount) as unrecovered_charges,
                 dcase.status as dispute_status,
-                dc.claim_status as validation_status,
-                COALESCE(de.eligibility_status, 'PENDING') as eligibility_status,
-                CASE 
-                    WHEN de.eligibility_status = 'ELIGIBLE' THEN true
-                    WHEN de.eligibility_status = 'INELIGIBLE' THEN false
-                    WHEN dli.place_of_service IN ('21', '22', '23', '24') THEN true 
-                    ELSE false 
-                END as idr_eligible
+                dc.claim_status as validation_status
             FROM dispute_claim dc
             JOIN dispute_case dcase ON dc.dispute_id = dcase.dispute_id
             LEFT JOIN organization op ON dcase.opposing_organization_id = op.organization_id
-            LEFT JOIN dispute_eligibility de ON dcase.dispute_id = de.dispute_id
             LEFT JOIN dispute_line_item dli ON dc.dispute_claim_id = dli.dispute_claim_id
             WHERE dcase.organization_id = :org_id
             ORDER BY allowed_shortfall DESC
@@ -383,9 +455,65 @@ def get_organization_dashboard_summary(
         {"user_id": str(principal.user_id)},
     ).mappings().all()
 
-    eligible_count = sum(1 for c in claims_rows if c.get("idr_eligible"))
+    determinations = _latest_a05_determinations(db, provider_id, {c["dispute_claim_id"] for c in claims_rows})
+    eligible_count = sum(item["status"] == "ELIGIBLE" for item in determinations.values())
+    inventory_rows = db.execute(text("""
+        WITH inventory AS (
+            SELECT 'STAGED' AS source, ci.intake_status AS status, ci.currency,
+                   ci.billed_amount,
+                   to_char(ci.claim_received_date AT TIME ZONE 'UTC', 'YYYY-MM') AS month,
+                   ci.payer_organization_id AS payer_id
+            FROM public.claim_intake ci
+            WHERE ci.provider_organization_id = :org_id
+              AND NOT EXISTS (
+                  SELECT 1 FROM public.dispute_claim linked
+                  JOIN public.dispute_case d ON d.dispute_id = linked.dispute_id
+                  WHERE linked.dispute_claim_id = ci.linked_dispute_claim_id
+                    AND d.organization_id = ci.provider_organization_id
+              )
+            UNION ALL
+            SELECT 'CANONICAL', NULL, NULL, NULL, NULL, d.opposing_organization_id
+            FROM public.dispute_claim c
+            JOIN public.dispute_case d ON d.dispute_id = c.dispute_id
+            WHERE d.organization_id = :org_id
+        )
+        SELECT source, status, currency, month, payer_id, o.organization_name AS payer_name,
+               count(*) AS claim_count, sum(billed_amount) AS billed_amount,
+               GROUPING(source, status, currency, month, payer_id) AS grouping_key
+        FROM inventory
+        LEFT JOIN public.organization o ON o.organization_id = inventory.payer_id
+        GROUP BY GROUPING SETS ((source), (source, status), (source, currency),
+                                (source, month), (payer_id, o.organization_name))
+        ORDER BY month, status, currency, payer_name
+    """), {"org_id": str(provider_id)}).mappings().all()
+    source_counts = {
+        row["source"]: row["claim_count"] for row in inventory_rows if row["grouping_key"] == 15
+    }
+    staged_rows = [row for row in inventory_rows if row["source"] == "STAGED"]
 
     return {
+        "claim_inventory": {
+            "total": sum(source_counts.values()),
+            "staged": source_counts.get("STAGED", 0),
+            "canonical": source_counts.get("CANONICAL", 0),
+            "staged_billed": [
+                {"currency": row["currency"], "amount": str(row["billed_amount"])}
+                for row in staged_rows
+                if row["grouping_key"] == 11 and row["billed_amount"] is not None
+            ],
+            "staged_status_counts": {
+                row["status"] or "Not reported": row["claim_count"]
+                for row in staged_rows if row["grouping_key"] == 7
+            },
+            "monthly_intake": [
+                {"month": row["month"], "count": row["claim_count"]}
+                for row in staged_rows if row["grouping_key"] == 13 and row["month"] is not None
+            ],
+            "payers": [
+                {"id": row["payer_id"], "name": row["payer_name"], "count": row["claim_count"]}
+                for row in inventory_rows if row["grouping_key"] == 30
+            ],
+        },
         "organization": {
             "organization_id": str(org_res["organization_id"]),
             "organization_name": org_res["organization_name"],
@@ -397,14 +525,26 @@ def get_organization_dashboard_summary(
         },
         "metrics": {
             "total_claims": fin_res["total_claims"] or 0,
-            "total_billed": float(fin_res["total_billed"] or 0),
-            "total_allowed": float(fin_res["total_allowed"] or 0),
-            "total_paid": float(fin_res["total_paid"] or 0),
-            "total_underpayment": float(fin_res["total_allowed_shortfall"] or 0),
-            "total_allowed_shortfall": float(fin_res["total_allowed_shortfall"] or 0),
-            "total_unrecovered_charges": float(fin_res["total_unrecovered_charges"] or 0),
+            "total_billed": _reported_amount(fin_res["total_billed"]) if single_currency else None,
+            "total_allowed": _reported_amount(fin_res["total_allowed"]) if single_currency else None,
+            "total_paid": _reported_amount(fin_res["total_paid"]) if single_currency else None,
+            "total_allowed_shortfall": _reported_amount(fin_res["total_allowed_shortfall"]) if single_currency else None,
+            "total_unrecovered_charges": _reported_amount(fin_res["total_unrecovered_charges"]) if single_currency else None,
+            "currency": fin_res["currency"] if single_currency else None,
+            "comparable_claims": fin_res["comparable_claims"],
+            "missing_comparison_claims": fin_res["total_claims"] - fin_res["comparable_claims"],
+            "currency_totals": [
+                {
+                    **{key: row[key] for key in ("currency", "claim_count", "comparable_claims")},
+                    "missing_comparison_claims": row["claim_count"] - row["comparable_claims"],
+                    **{key: str(row[key]) if row[key] is not None and row["currency"] else None
+                       for key in ("billed", "allowed", "payer_paid", "allowed_shortfall")},
+                }
+                for row in currency_totals
+            ],
             "eligible_idr_count": eligible_count,
-            "deadline_risk_count": status_counts.get("deadline_risk", 0),
+            "deadline_risk_count": deadline_coverage["critical_count"] if deadline_coverage else None,
+            "deadline_coverage": deadline_coverage,
             "missing_evidence_count": status_counts.get("missing_evidence", 0),
             "ready_for_review_count": status_counts.get("ready_for_review", 0),
         },
@@ -413,9 +553,9 @@ def get_organization_dashboard_summary(
             {
                 "payer_name": r["payer_name"] or "Unknown Payer",
                 "claim_count": r["claim_count"],
-                "total_underpayment": float(r["total_allowed_shortfall"] or 0),
-                "total_allowed_shortfall": float(r["total_allowed_shortfall"] or 0),
-                "total_unrecovered_charges": float(r["total_unrecovered_charges"] or 0),
+                "total_allowed_shortfall": _reported_amount(r["total_allowed_shortfall"]) if r["currency"] else None,
+                "currency": r["currency"],
+                "total_unrecovered_charges": _reported_amount(r["total_unrecovered_charges"]) if r["currency"] else None,
             }
             for r in payer_rows
         ],
@@ -429,16 +569,16 @@ def get_organization_dashboard_summary(
                 "service_date": c["service_date"].isoformat() if c["service_date"] else None,
                 "cpt_code": c["cpt_code"],
                 "place_of_service": c["place_of_service"],
-                "billed_amount": float(c["billed_amount"] or 0),
-                "allowed_amount": float(c["allowed_amount"] or 0),
-                "paid_amount": float(c["paid_amount"] or 0),
-                "underpayment": float(c["allowed_shortfall"] or 0),
-                "allowed_shortfall": float(c["allowed_shortfall"] or 0),
-                "unrecovered_charges": float(c["unrecovered_charges"] or 0),
+                "currency": c["currency"],
+                "billed_amount": _reported_amount(c["billed_amount"]),
+                "allowed_amount": _reported_amount(c["allowed_amount"]),
+                "paid_amount": _reported_amount(c["paid_amount"]),
+                "allowed_shortfall": _reported_amount(c["allowed_shortfall"]),
+                "unrecovered_charges": _reported_amount(c["unrecovered_charges"]),
                 "status": c["dispute_status"],
                 "validation_status": c["validation_status"] or "processed",
-                "eligibility_status": c["eligibility_status"],
-                "idr_eligible": bool(c["idr_eligible"]),
+                "eligibility_status": determinations.get(c["dispute_claim_id"], {}).get("status", "PENDING"),
+                "idr_eligible": determinations.get(c["dispute_claim_id"], {}).get("status") == "ELIGIBLE",
             }
             for c in claims_rows
         ],
@@ -452,6 +592,533 @@ def get_organization_dashboard_summary(
     }
 
 
+def _norm_token(val) -> str | None:
+    if not isinstance(val, str):
+        return None
+    stripped = val.strip().casefold()
+    return stripped or None
+
+
+def _norm_modifiers(mods) -> tuple[str, ...]:
+    if not mods:
+        return ()
+    return tuple(tok for tok in (_norm_token(m) for m in mods) if tok is not None)
+
+
+def _to_decimal_or_none(val) -> Decimal | None:
+    if val is None or val == "":
+        return None
+    try:
+        return Decimal(str(val))
+    except Exception:
+        return None
+
+
+def _adj_line_code_and_modifiers(ln: dict) -> tuple[str | None, tuple[str, ...]]:
+    svc_id = ln.get("service_identifier") if isinstance(ln.get("service_identifier"), dict) else {}
+    code = _norm_token(svc_id.get("procedure_code") or ln.get("service_code") or ln.get("procedure_code"))
+    mods = _norm_modifiers(svc_id.get("modifiers") if svc_id.get("modifiers") is not None else ln.get("modifiers"))
+    return code, mods
+
+
+def _adj_line_identifiers(ln: dict) -> set[str]:
+    ids: set[str] = set()
+    for key in ("target_line_id", "line_item_id", "intake_line_id", "source_line_identifier", "line_control_number"):
+        val = ln.get(key)
+        if val is not None and str(val).strip():
+            ids.add(str(val).strip())
+    for ref in ln.get("references") or ():
+        if isinstance(ref, dict) and ref.get("value") is not None and str(ref.get("value")).strip():
+            ids.add(str(ref["value"]).strip())
+    return ids
+
+
+def _match_remittance_service_lines(
+    raw_lines: list[dict],
+    adj_lines: list[dict],
+    service_line_matches: list[dict] | None = None,
+) -> list[dict | None]:
+    """Match each claim service line to at most one remittance service line using
+    explicit match decisions, line identifiers, or CPT/modifiers/attributes — never
+    blindly by array position.
+    """
+    adj_by_svc_id = {
+        str(ln["service_line_adjudication_id"]): idx
+        for idx, ln in enumerate(adj_lines)
+        if ln.get("service_line_adjudication_id")
+    }
+    match_by_target_id = {
+        str(m["target_line_id"]): str(m["service_line_adjudication_id"])
+        for m in (service_line_matches or [])
+        if isinstance(m, dict) and m.get("target_line_id") and m.get("service_line_adjudication_id")
+    }
+
+    used_adj_indices: set[int] = set()
+    matched: list[dict | None] = [None] * len(raw_lines)
+
+    # Pass 1: Explicit persisted match decision or exact line identifier / non-conflicting line_number
+    for r_idx, l in enumerate(raw_lines):
+        line_num = l.get("line_number") or (r_idx + 1)
+        claim_line_ids = {
+            str(l[k]).strip()
+            for k in ("intake_line_id", "line_item_id", "source_line_identifier", "line_control_number")
+            if l.get(k) is not None and str(l[k]).strip()
+        }
+        claim_code = _norm_token(l.get("service_code"))
+
+        chosen_idx: int | None = None
+        for cid in claim_line_ids:
+            svc_adj_id = match_by_target_id.get(cid)
+            if svc_adj_id and svc_adj_id in adj_by_svc_id:
+                cand = adj_by_svc_id[svc_adj_id]
+                if cand not in used_adj_indices:
+                    chosen_idx = cand
+                    break
+
+        if chosen_idx is None and claim_line_ids:
+            for a_idx, ln in enumerate(adj_lines):
+                if a_idx in used_adj_indices:
+                    continue
+                if claim_line_ids & _adj_line_identifiers(ln):
+                    adj_code, _ = _adj_line_code_and_modifiers(ln)
+                    if not (claim_code and adj_code and claim_code != adj_code):
+                        chosen_idx = a_idx
+                        break
+
+        if chosen_idx is None:
+            for a_idx, ln in enumerate(adj_lines):
+                if a_idx in used_adj_indices:
+                    continue
+                if ln.get("line_number") is not None and ln.get("line_number") == line_num:
+                    adj_code, _ = _adj_line_code_and_modifiers(ln)
+                    if not (claim_code and adj_code and claim_code != adj_code):
+                        chosen_idx = a_idx
+                        break
+
+        if chosen_idx is not None:
+            used_adj_indices.add(chosen_idx)
+            matched[r_idx] = adj_lines[chosen_idx]
+
+    # Pass 2: Match remaining lines by CPT + modifiers + corroborating attributes (billed/charge, units)
+    for r_idx, l in enumerate(raw_lines):
+        if matched[r_idx] is not None:
+            continue
+        claim_code = _norm_token(l.get("service_code"))
+        if not claim_code:
+            continue
+        claim_mods = _norm_modifiers(l.get("modifiers"))
+        claim_charge = _to_decimal_or_none(
+            l.get("source_net_amount") if l.get("source_net_amount") is not None else l.get("billed_amount")
+        )
+        claim_units = _to_decimal_or_none(l.get("units"))
+
+        candidates: list[tuple[int, int]] = []
+        for a_idx, ln in enumerate(adj_lines):
+            if a_idx in used_adj_indices:
+                continue
+            adj_code, adj_mods = _adj_line_code_and_modifiers(ln)
+            if adj_code != claim_code:
+                continue
+            if claim_mods and adj_mods and claim_mods != adj_mods:
+                continue
+
+            score = 0
+            if claim_mods and adj_mods and claim_mods == adj_mods:
+                score += 4
+            adj_charge_raw = ln.get("line_charge_amount")
+            adj_charge = _to_decimal_or_none(
+                adj_charge_raw.get("amount") if isinstance(adj_charge_raw, dict) else adj_charge_raw
+            )
+            if claim_charge is not None and adj_charge is not None:
+                if claim_charge == adj_charge:
+                    score += 2
+                else:
+                    score -= 1
+            adj_units = _to_decimal_or_none(
+                ln.get("service_units") if ln.get("service_units") is not None else ln.get("units")
+            )
+            if claim_units is not None and adj_units is not None:
+                if claim_units == adj_units:
+                    score += 1
+                else:
+                    score -= 1
+            candidates.append((score, -a_idx))
+
+        if candidates:
+            candidates.sort(reverse=True)
+            best_idx = -candidates[0][1]
+            used_adj_indices.add(best_idx)
+            matched[r_idx] = adj_lines[best_idx]
+
+    return matched
+
+
+def _latest_a05_determinations(db, provider_id, claim_ids):
+    if not claim_ids or not db.scalar(text("SELECT to_regclass('public.idr_eligibility_determinations')")):
+        return {}
+    rows = db.execute(text("""
+        SELECT DISTINCT ON (claim_id) claim_id, determination_id, status, statutory_regime,
+               rule_version, created_at, unresolved_facts, eligibility_rationale, exclusion_reasons,
+               missing_evidence_required, coverage_type, service_type, evaluated_facts
+        FROM public.idr_eligibility_determinations
+        WHERE provider_organization_id = :provider_id AND claim_id = ANY(CAST(:claim_ids AS uuid[]))
+        ORDER BY claim_id, created_at DESC, determination_id DESC
+    """), {"provider_id": provider_id, "claim_ids": list(claim_ids)}).mappings().all()
+    return {row["claim_id"]: row for row in rows}
+
+
+def _workspace_eligibility(determination=None):
+    row = determination or {}
+    facts = row.get("evaluated_facts") or {}
+    network = facts.get("network_status")
+    if network == "OUT_OF_NETWORK":
+        out_of_network = True
+    elif network == "IN_NETWORK":
+        out_of_network = False
+    else:
+        out_of_network = None
+    reasons = row.get("eligibility_rationale") or row.get("exclusion_reasons") or []
+    return {
+        "eligibility_id": str(row["determination_id"]) if row else None,
+        "eligibility_status": row.get("status", "PENDING"),
+        "determination_reason": " ".join(reasons) if reasons else "Awaiting a recorded A05 determination.",
+        "ruleset_version": row.get("rule_version"),
+        "statutory_regime": row.get("statutory_regime"),
+        "coverage_type": row.get("coverage_type"),
+        "service_category": row.get("service_type"),
+        "emergency_service": facts.get("emergency_service"),
+        "out_of_network": out_of_network,
+        "open_negotiation_required": None,
+        "statutory_framework": row.get("statutory_regime"),
+        "assessed_at": row["created_at"].isoformat() if row else None,
+        "unresolved_facts": row.get("unresolved_facts") or [],
+        "missing_evidence_required": row.get("missing_evidence_required") or [],
+        "is_versioned": bool(row),
+    }
+
+
+def _critical_deadline_coverage(db, provider_id):
+    if not db.scalar(text("""
+        SELECT to_regclass('public.a06_deadline_assessment') IS NOT NULL
+           AND to_regclass('public.a06_deadline_event') IS NOT NULL
+    """)):
+        return None
+    return dict(db.execute(text("""
+        WITH inventory AS (
+            SELECT canonical_claim_id FROM public.canonical_claim
+            WHERE provider_organization_id = :provider_id
+        ), latest AS (
+            SELECT DISTINCT ON (a.canonical_claim_id)
+                   a.canonical_claim_id, a.created_at, a.result
+            FROM public.a06_deadline_assessment a
+            JOIN inventory USING (canonical_claim_id)
+            ORDER BY a.canonical_claim_id, a.created_at DESC, a.assessment_id DESC
+        ), freshness AS (
+            SELECT *, result->>'as_of_date' IS DISTINCT FROM
+                to_char(now() AT TIME ZONE 'America/New_York', 'YYYY-MM-DD')
+                OR EXISTS (
+              SELECT 1 FROM public.a06_deadline_event newer
+              WHERE newer.canonical_claim_id = latest.canonical_claim_id
+                AND newer.created_at > latest.created_at
+                ) AS stale
+            FROM latest
+        ), usable AS (
+            SELECT * FROM freshness
+            WHERE NOT stale AND result->>'assessment_status' = 'CALCULATED'
+              AND EXISTS (
+              SELECT 1 FROM jsonb_array_elements(result->'milestones') milestone
+              JOIN public.a06_deadline_event event
+                ON event.event_id::text = milestone->'trigger_evidence'->>'event_id'
+               AND event.canonical_claim_id = freshness.canonical_claim_id
+              WHERE milestone->>'milestone_name' = result->>'next_deadline_name'
+                AND milestone->>'due_date' = result->>'next_deadline_date'
+                AND milestone->>'is_projected' = 'false'
+              )
+        )
+        SELECT CASE WHEN COUNT(*) > 0 THEN
+                   COUNT(*) FILTER (WHERE result->>'overall_urgency' = 'CRITICAL') END AS critical_count,
+               COUNT(*) AS assessed_count,
+               (SELECT COUNT(*) FROM freshness WHERE stale) AS stale_count,
+               (SELECT COUNT(*) FROM inventory) - COUNT(*)
+                 - (SELECT COUNT(*) FROM freshness WHERE stale) AS unavailable_count
+        FROM usable
+    """), {"provider_id": provider_id}).mappings().one())
+
+
+def _reported_amount(value):
+    return float(value) if value is not None else None
+
+
+def _reported_difference(reference, paid):
+    return float(max(Decimal(0), Decimal(str(reference)) - Decimal(str(paid)))) if reference is not None and paid is not None else None
+
+
+def _accepted_adjudication_facts(db, claim_id, source_type, *, snapshot=None):
+    from backend.app.modules.provider_preidr.services.A02_claim_analysis.a02_remittance_snapshot import accepted_remittance_snapshot
+
+    if snapshot is None:
+        snapshot = (
+            accepted_remittance_snapshot(db, source_id=claim_id, source_type=source_type)
+            if db.scalar(text("SELECT to_regclass('public.provider_preidr_remittance_adjudication')"))
+            else {}
+        )
+    active = snapshot.get("active_adjudications") or []
+    status = "UNVERIFIED"
+    patient_amount = None
+    adjustments = []
+    if len(active) == 1:
+        item = active[0]
+        reconciliation = [record.get("status") for record in item.get("reconciliations", [])]
+        if reconciliation and all(result == "BALANCED" for result in reconciliation):
+            status = "RECONCILED"
+        evidence = (item.get("adjudication") or {}).get("evidence") or {}
+        amount = evidence.get("patient_responsibility_amount")
+        if isinstance(amount, dict):
+            patient_amount = _reported_amount(amount.get("amount"))
+        for line in [evidence, *evidence.get("service_lines", [])]:
+            remark_codes = [
+                remark.get("code") if isinstance(remark, dict) else remark
+                for remark in line.get("rarcs", [])
+            ]
+            for adjustment in line.get("adjustments", []):
+                money = adjustment.get("amount") or {}
+                adjustments.append({
+                    "group_code": adjustment.get("group_code"),
+                    "reason_code": adjustment.get("carc"),
+                    "adjustment_amount": _reported_amount(money.get("amount")),
+                    "currency": money.get("currency"),
+                    "rarcs": [code for code in remark_codes if isinstance(code, str) and code],
+                    "service_line_adjudication_id": line.get("service_line_adjudication_id"),
+                    "procedure_code": (line.get("service_identifier") or {}).get("procedure_code"),
+                })
+    return {"status": status, "patient_responsibility_amount": patient_amount,
+            "has_evidence": bool(active), "adjustments": adjustments,
+            "payment_date": (active[0].get("transaction") or {}).get("payment_date") if len(active) == 1 else None}
+
+
+def _canonical_claim_workspace_detail(db: Session, *, claim_id: UUID, viewer_id: UUID) -> dict:
+    """Return workspace detail for a standalone CanonicalClaim (not yet linked to a dispute_claim)."""
+    from backend.app.modules.provider_preidr.models import CanonicalClaim, CanonicalClaimAnalysis
+    from backend.app.modules.provider_preidr.services.A02_claim_analysis.a02_remittance_snapshot import (
+        accepted_remittance_snapshot,
+    )
+
+    canonical_row = db.execute(
+        text("""
+            SELECT cc.canonical_claim_id, cc.intake_id, cc.provider_organization_id,
+                   cc.source_system, cc.source_claim_id, cc.normalized_claim,
+                   cc.registration_version, cc.registered_at,
+                   payer.organization_name AS payer_name
+            FROM public.canonical_claim cc
+            LEFT JOIN public.organization payer
+              ON payer.organization_id = NULLIF(cc.normalized_claim->>'payer_organization_id', '')::uuid
+            WHERE cc.canonical_claim_id = :claim_id
+              AND EXISTS (
+                  SELECT 1 FROM public.user_organization membership
+                  WHERE membership.organization_id = cc.provider_organization_id
+                    AND membership.user_id = :viewer_id
+                    AND membership.organization_type = 'PROVIDER'
+                    AND membership.is_active
+              )
+        """),
+        {"claim_id": str(claim_id), "viewer_id": str(viewer_id)},
+    ).mappings().first()
+    if not canonical_row:
+        raise HTTPException(404, "Claim not found.")
+
+    norm = canonical_row["normalized_claim"] or {}
+    raw_lines = norm.get("lines") or []
+    remittance = accepted_remittance_snapshot(
+        db,
+        source_type="CANONICAL_CLAIM",
+        source_id=canonical_row["canonical_claim_id"],
+    )
+    remittance_facts = _accepted_adjudication_facts(db, claim_id, "CANONICAL_CLAIM", snapshot=remittance)
+    active_adjs = remittance.get("active_adjudications") or []
+    latest_item = active_adjs[-1] if active_adjs else None
+    has_remittance = latest_item is not None
+
+    # Support both real accepted_remittance_snapshot shape (item["adjudication"]["evidence"]) and flat dicts
+    adj_evidence = (
+        latest_item.get("adjudication", {}).get("evidence")
+        if latest_item and isinstance(latest_item.get("adjudication"), dict)
+        else latest_item
+    ) if latest_item else None
+    tx_info = latest_item.get("transaction", {}) if latest_item and isinstance(latest_item.get("transaction"), dict) else {}
+
+    def _money_val(val):
+        if isinstance(val, dict):
+            return val.get("amount")
+        return val
+
+    adj_allowed = _money_val(adj_evidence.get("payer_reported_allowed_amount")) if adj_evidence else None
+    if adj_allowed is None and adj_evidence:
+        adj_allowed = adj_evidence.get("allowed_amount")
+    adj_paid = _money_val(adj_evidence.get("payer_paid_amount")) if adj_evidence else None
+    if adj_paid is None and adj_evidence:
+        adj_paid = adj_evidence.get("paid_amount")
+    adj_date = adj_evidence.get("adjudication_date") if adj_evidence else None
+    adj_control = adj_evidence.get("payer_claim_control_number") if adj_evidence else None
+
+    # Map line-level remittance amounts by explicit match, line identifier, or CPT/modifiers/attributes
+    adj_lines = adj_evidence.get("service_lines") or [] if adj_evidence else []
+    svc_matches = (
+        latest_item.get("matching", {}).get("service_line_matches")
+        if latest_item and isinstance(latest_item.get("matching"), dict)
+        else None
+    )
+    matched_adj_lines = _match_remittance_service_lines(raw_lines, adj_lines, svc_matches)
+
+    analysis_row = db.scalar(
+        select(CanonicalClaimAnalysis)
+        .where(CanonicalClaimAnalysis.canonical_claim_id == canonical_row["canonical_claim_id"])
+        .order_by(CanonicalClaimAnalysis.analysis_version.desc())
+        .limit(1)
+    )
+    analysis_result = analysis_row.result if analysis_row and isinstance(analysis_row.result, dict) else {}
+    analysis_fin = analysis_result.get("financial") or {}
+
+    total_billed = float(
+        analysis_fin.get("billed_amount_effective")
+        if analysis_fin.get("billed_amount_effective") is not None
+        else (norm.get("billed_amount") or 0)
+    )
+    total_allowed = (
+        float(analysis_fin["allowed_amount_effective"])
+        if analysis_fin.get("allowed_amount_effective") is not None
+        else (float(adj_allowed) if adj_allowed is not None else None)
+    )
+    total_paid = (
+        float(analysis_fin["paid_amount_effective"])
+        if analysis_fin.get("paid_amount_effective") is not None
+        else (float(adj_paid) if adj_paid is not None else None)
+    )
+
+    lines_payload = []
+    for idx, l in enumerate(raw_lines, start=1):
+        line_num = l.get("line_number") or idx
+        adj_ln = matched_adj_lines[idx - 1]
+        ln_allowed = _money_val(adj_ln.get("payer_reported_allowed_amount")) if adj_ln else None
+        if ln_allowed is None and adj_ln:
+            ln_allowed = adj_ln.get("allowed_amount")
+        ln_paid = _money_val(adj_ln.get("payer_paid_amount")) if adj_ln else None
+        if ln_paid is None and adj_ln:
+            ln_paid = adj_ln.get("paid_amount")
+        lines_payload.append({
+            "line_item_id": str(l.get("intake_line_id") or l.get("line_item_id") or f"{canonical_row['canonical_claim_id']}-L{line_num}"),
+            "line_number": line_num,
+            "service_code": l.get("service_code") or "",
+            "service_description": l.get("service_description"),
+            "place_of_service": l.get("place_of_service"),
+            "modifiers": l.get("modifiers") or [],
+            "units": float(l.get("units") or 1),
+            "billed_amount": float(l.get("source_net_amount") if l.get("source_net_amount") is not None else (l.get("billed_amount") or 0)),
+            "allowed_amount": float(ln_allowed) if ln_allowed is not None else None,
+            "paid_amount": float(ln_paid) if ln_paid is not None else None,
+            "qpa_amount": None,
+            "qpa_methodology": None,
+            "qpa_source_type": None,
+            "qpa_source_reference": None,
+        })
+
+    a05 = _workspace_eligibility(_latest_a05_determinations(
+        db, canonical_row["provider_organization_id"], [claim_id],
+    ).get(claim_id))
+    status_dimensions = {
+        "ingestion_status": "APPROVED",
+        "remittance_status": remittance_facts["status"],
+        "regulatory_status": a05["eligibility_status"],
+        "dispute_status": "CANONICAL_REGISTERED",
+    }
+
+    adjudication_provenance = {
+        "adjudication_date": adj_date,
+        "remittance_payment_date": tx_info.get("payment_date"),
+        "claim_control_number": adj_control or "Not reported",
+        "transaction_type": "ERA / 835 Electronic Remittance Advice" if has_remittance else "No accepted remittance",
+        "source_system": canonical_row["source_system"] or "FHIR_R4",
+        "payer_identifier": str(norm.get("payer_organization_id") or ""),
+        "provider_identifier": str(canonical_row["provider_organization_id"]),
+        "coverage_identifier": "",
+        "reconciliation_status": remittance_facts["status"],
+        "reconciliation_notes": (
+            "Accepted active payer remittance persisted and bound to canonical claim."
+            if has_remittance
+            else "No accepted payer remittance persisted for this canonical claim yet."
+        ),
+        "effective_sources": {
+            "billed": "CANONICAL_CLAIM",
+            "allowed": "REMITTANCE_835" if total_allowed is not None else "NOT_REPORTED",
+            "paid": "REMITTANCE_835" if total_paid is not None else "NOT_REPORTED",
+        },
+    }
+
+    a02_snapshot = {
+        "analysis_id": str(analysis_row.analysis_id) if analysis_row else None,
+        "analysis_kind": "CANONICAL_CLAIM",
+        "analysis_version": analysis_row.analysis_version if analysis_row else 0,
+        "analysis_status": analysis_result.get("analysis_status", "COMPLETED") if analysis_row else "NOT_ANALYZED",
+        "source_snapshot_hash": analysis_result.get("source_snapshot_hash") if analysis_row else "",
+        "created_at": analysis_row.created_at.isoformat() if analysis_row and analysis_row.created_at else None,
+        "canonical_integrity": "PERSISTED" if analysis_row else "NOT_ANALYZED",
+        "currency_consistent": bool(analysis_result.get("consistency", {}).get("currency_consistent", True)) if analysis_row else True,
+        "effective_billed_source": adjudication_provenance["effective_sources"]["billed"],
+        "effective_allowed_source": adjudication_provenance["effective_sources"]["allowed"],
+        "effective_paid_source": adjudication_provenance["effective_sources"]["paid"],
+    }
+
+    return {
+        "claim": {
+            "dispute_claim_id": str(canonical_row["canonical_claim_id"]),
+            "claim_number": canonical_row["source_claim_id"],
+            "claim_status": "APPROVED",
+            "dispute_status": "CANONICAL_REGISTERED",
+            "patient_reference": norm.get("patient_reference") or str(norm.get("patient_id") or ""),
+            "dispute_id": "",
+            "dispute_reference": "CANONICAL",
+            "service_date": norm.get("date_of_service"),
+            "coverage_type": norm.get("coverage_type"),
+            "network_status": norm.get("network_status"),
+            "place_of_service": norm.get("place_of_service"),
+            "payer_name": canonical_row["payer_name"] or "Canonical Payer",
+            "currency": norm.get("currency") or "USD",
+            "status_dimensions": status_dimensions,
+        },
+        "financials": {
+            "billed_amount": total_billed,
+            "allowed_amount": total_allowed,
+            "paid_amount": total_paid,
+            "patient_responsibility_amount": remittance_facts["patient_responsibility_amount"],
+            "qpa_amount": None,
+            "allowed_shortfall": max(0.0, total_allowed - total_paid) if (total_allowed is not None and total_paid is not None) else 0.0,
+            "qpa_underpayment": 0.0,
+            "qpa_allowed_variance": 0.0,
+            "contractual_underpayment": 0.0,
+            "contractual_status": "NO_CONTRACTUAL_BENCHMARK",
+            "total_unrecovered_charges": _reported_difference(total_billed, total_paid),
+            "unrecovered_charges_notice": "Chargemaster billed charges represent provider standard list prices and do not constitute a contractual entitlement or statutory proof of underpayment under 45 CFR § 149.",
+        },
+        "lines": lines_payload,
+        "qpa_verification": {
+            "qpa_amount": None,
+            "methodology": "No QPA calculated for standalone canonical claim.",
+            "is_verified_regulatory": False,
+            "benchmark_type": "Not Calculated",
+            "source_type": "CANONICAL_CLAIM",
+            "source_reference": None,
+            "geographic_region": None,
+            "qpa_year": 2026,
+            "statutory_applicability": "QPA statutory evaluation has not been run.",
+            "applicability_status": "NO_QPA_CALCULATED",
+        },
+        "adjudication_provenance": adjudication_provenance,
+        "a02_snapshot": a02_snapshot,
+        "a05_eligibility": a05,
+        "status_dimensions": status_dimensions,
+        "adjustments": remittance_facts["adjustments"],
+    }
+
+
 @router.get(
     "/claims/{claim_id}/workspace-detail",
     summary="Get complete workspace detail for a claim",
@@ -462,28 +1129,32 @@ def get_claim_workspace_detail(
     db: Session = Depends(get_db),
 ):
     """Returns granular claim line items, QPA benchmarks, A02 snapshot provenance, and persisted A05 eligibility."""
-    import hashlib
-    import uuid
 
     claim_statement = text("""
         SELECT 
             dc.dispute_claim_id, dc.claim_number, dc.claim_status, dc.patient_reference,
             dc.billed_amount, dc.allowed_amount, dc.paid_amount, dc.currency,
             dc.raw_source, dc.source_system, dc.payer_claim_identifier,
-            dcase.dispute_id, dcase.dispute_reference, dcase.status as dispute_status, 
-            COALESCE(dcase.date_of_service_start, dc.claim_received_date, dc.claim_created_date) as service_date,
-            op.organization_name as payer_name,
-            de.eligibility_id, de.eligibility_status, de.determination_reason, de.coverage_type, 
-            de.service_category, de.emergency_service, de.out_of_network, de.open_negotiation_required, de.assessed_at
+            dcase.dispute_id, dcase.dispute_reference, dcase.status as dispute_status, dcase.organization_id,
+            dcase.date_of_service_start as service_date,
+            op.organization_name as payer_name
         FROM public.dispute_claim dc
         JOIN public.dispute_case dcase ON dc.dispute_id = dcase.dispute_id
         LEFT JOIN public.organization op ON dcase.opposing_organization_id = op.organization_id
-        LEFT JOIN public.dispute_eligibility de ON dcase.dispute_id = de.dispute_id
         WHERE dc.dispute_claim_id = :claim_id
+          AND EXISTS (
+              SELECT 1 FROM public.user_organization membership
+              WHERE membership.organization_id = dcase.organization_id
+                AND membership.user_id = :viewer_id
+                AND membership.organization_type = 'PROVIDER'
+                AND membership.is_active
+          )
     """)
-    row = db.execute(claim_statement, {"claim_id": str(claim_id)}).mappings().first()
+    row = db.execute(claim_statement, {
+        "claim_id": str(claim_id), "viewer_id": str(principal.user_id),
+    }).mappings().first()
     if not row:
-        raise HTTPException(404, "Claim not found.")
+        return _canonical_claim_workspace_detail(db, claim_id=claim_id, viewer_id=principal.user_id)
 
     lines_statement = text("""
         SELECT 
@@ -494,7 +1165,12 @@ def get_claim_workspace_detail(
             qpa.source_type as qpa_source_type, qpa.source_reference as qpa_source_reference,
             qpa.geographic_region as qpa_geographic_region, qpa.qpa_year, qpa.calculated_at as qpa_calculated_at
         FROM public.dispute_line_item dli
-        LEFT JOIN public.qpa_calculation qpa ON dli.line_item_id = qpa.line_item_id
+        LEFT JOIN LATERAL (
+            SELECT candidate.* FROM (
+                SELECT q.*, count(*) OVER () AS candidate_count
+                FROM public.qpa_calculation q WHERE q.line_item_id = dli.line_item_id
+            ) candidate WHERE candidate_count = 1
+        ) qpa ON true
         WHERE dli.dispute_claim_id = :claim_id
         ORDER BY dli.line_number
     """)
@@ -517,117 +1193,68 @@ def get_claim_workspace_detail(
     """)
     analysis_row = db.execute(analysis_statement, {"claim_id": str(claim_id)}).mappings().first()
 
-    raw_sig = f"{row['dispute_claim_id']}|{row['billed_amount']}|{row['allowed_amount']}|{row['paid_amount']}|{row['currency']}"
-    calc_hash = hashlib.sha256(raw_sig.encode()).hexdigest()
-
-    total_billed = float(row["billed_amount"] or 0)
-    total_allowed = float(row["allowed_amount"] or 0)
-    total_paid = float(row["paid_amount"] or 0)
-    total_qpa = sum(float(l["qpa_amount"]) for l in lines_rows if l.get("qpa_amount") is not None)
-
-    # QPA Primary Verification Info
-    primary_qpa = next((l for l in lines_rows if l.get("qpa_amount") is not None), None)
-    is_qpa_synthetic = (
-        "synthetic" in (primary_qpa["qpa_methodology"] or "").lower()
-        if primary_qpa and primary_qpa.get("qpa_methodology")
-        else False
+    total_billed = _reported_amount(row["billed_amount"])
+    total_allowed = _reported_amount(row["allowed_amount"])
+    total_paid = _reported_amount(row["paid_amount"])
+    # A claim aggregate is meaningful only when each submitted line has a single reported QPA.
+    line_ids = {line["line_item_id"] for line in lines_rows}
+    total_qpa = (
+        float(sum(line["qpa_amount"] for line in lines_rows))
+        if lines_rows and len(line_ids) == len(lines_rows) and all(line["qpa_amount"] is not None for line in lines_rows)
+        else None
     )
-
+    primary_qpa = lines_rows[0] if len(lines_rows) == 1 and total_qpa is not None else {}
     qpa_verification = {
-        "qpa_amount": total_qpa if total_qpa > 0 else None,
-        "methodology": primary_qpa["qpa_methodology"] if primary_qpa else "synthetic illustrative benchmark; not a regulatory calculation",
-        "is_verified_regulatory": False if is_qpa_synthetic else (True if total_qpa > 0 else False),
-        "benchmark_type": "Synthetic Illustrative Benchmark" if is_qpa_synthetic else "Statutory Median In-Network Rate",
-        "source_type": primary_qpa["qpa_source_type"] if primary_qpa and primary_qpa.get("qpa_source_type") else "E2E_DATASET",
-        "source_reference": primary_qpa["qpa_source_reference"] if primary_qpa else None,
-        "geographic_region": primary_qpa["qpa_geographic_region"] if primary_qpa else None,
-        "qpa_year": primary_qpa["qpa_year"] if primary_qpa and primary_qpa.get("qpa_year") else 2026,
-        "statutory_applicability": (
-            "Pursuant to 45 CFR § 149.140, the Qualifying Payment Amount (QPA) serves as the statutory median in-network reference benchmark for Federal IDR consideration. "
-            "It represents a statutory baseline and not an automatic contractual entitlement or guaranteed payment amount."
-        ),
-        "applicability_status": "APPLICABLE_STATUTORY_BASELINE" if total_qpa > 0 else "NO_QPA_CALCULATED",
+        "qpa_amount": total_qpa,
+        "methodology": primary_qpa.get("qpa_methodology"),
+        "is_verified_regulatory": False,
+        "benchmark_type": "Recorded QPA reference",
+        "source_type": primary_qpa.get("qpa_source_type"),
+        "source_reference": primary_qpa.get("qpa_source_reference"),
+        "geographic_region": primary_qpa.get("qpa_geographic_region"),
+        "qpa_year": primary_qpa.get("qpa_year"),
+        "statutory_applicability": "Applicability requires source verification.",
+        "applicability_status": "UNVERIFIED" if total_qpa is not None else "CLAIM_LEVEL_QPA_UNAVAILABLE",
     }
 
-    # Raw Adjudication & Remittance Provenance (ERA / 835)
-    raw_source = row.get("raw_source") or {}
-    adjudication_data = raw_source.get("adjudication") or {}
-    adj_date = (
-        adjudication_data.get("adjudication_date")
-        or (row["service_date"].isoformat() if row["service_date"] else None)
-    )
-
+    remittance_facts = _accepted_adjudication_facts(db, claim_id, "CANONICAL")
     adjudication_provenance = {
-        "adjudication_date": adj_date,
-        "claim_control_number": row.get("payer_claim_identifier") or adjudication_data.get("claim_id") or row["claim_number"],
-        "transaction_type": "ERA / 835 Electronic Remittance Advice",
-        "source_system": row.get("source_system") or "HAPI_FHIR",
-        "payer_identifier": raw_source.get("payer_id") or "PAY-005",
-        "provider_identifier": raw_source.get("provider_id") or "PRV-0005",
-        "coverage_identifier": raw_source.get("coverage_id") or "COV-000172",
-        "reconciliation_status": "RECONCILED",
-        "reconciliation_notes": "Remittance payment and adjustments reconcile to the primary adjudication total.",
+        "adjudication_date": ((row.get("raw_source") or {}).get("adjudication") or {}).get("adjudication_date"),
+        "remittance_payment_date": remittance_facts["payment_date"],
+        "claim_control_number": row.get("payer_claim_identifier"),
+        "transaction_type": "ERA / 835 Electronic Remittance Advice" if remittance_facts["has_evidence"] else None,
+        "source_system": row.get("source_system"),
+        "reconciliation_status": remittance_facts["status"],
+        "reconciliation_notes": None,
         "effective_sources": {
-            "billed": analysis_row["effective_billed_source"] if analysis_row and analysis_row.get("effective_billed_source") else "DISPUTE_CLAIM_HEADER",
-            "allowed": analysis_row["effective_allowed_source"] if analysis_row and analysis_row.get("effective_allowed_source") else "PRIMARY_ADJUDICATION",
-            "paid": analysis_row["effective_paid_source"] if analysis_row and analysis_row.get("effective_paid_source") else "REMITTANCE_835",
+            "billed": analysis_row.get("effective_billed_source") if analysis_row else None,
+            "allowed": analysis_row.get("effective_allowed_source") if analysis_row else None,
+            "paid": analysis_row.get("effective_paid_source") if analysis_row else None,
         },
     }
-
-    # A02 Snapshot Provenance
-    if analysis_row:
-        snap_id = str(analysis_row["analysis_id"])
-        snap_version = analysis_row["analysis_version"]
-        snap_status = analysis_row["analysis_status"]
-        snap_hash = analysis_row["source_snapshot_hash"]
-        snap_created = analysis_row["created_at"].isoformat() if analysis_row.get("created_at") else None
-    else:
-        snap_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"preidr-a02-{row['dispute_claim_id']}-v1"))
-        snap_version = 1
-        snap_status = "CANONICAL_PREVIEW"
-        snap_hash = f"sha256:{calc_hash}"
-        snap_created = datetime.now(timezone.utc).isoformat()
-
     a02_snapshot = {
-        "analysis_id": snap_id,
-        "analysis_version": snap_version,
-        "analysis_status": snap_status,
-        "source_snapshot_hash": snap_hash,
-        "created_at": snap_created,
-        "canonical_integrity": "VERIFIED_CANONICAL",
-        "currency_consistent": True,
+        "analysis_id": str(analysis_row["analysis_id"]) if analysis_row else None,
+        "analysis_kind": "CANONICAL",
+        "analysis_version": analysis_row["analysis_version"] if analysis_row else None,
+        "analysis_status": analysis_row["analysis_status"] if analysis_row else "NOT_ANALYZED",
+        "source_snapshot_hash": analysis_row["source_snapshot_hash"] if analysis_row else None,
+        "created_at": analysis_row["created_at"].isoformat() if analysis_row and analysis_row["created_at"] else None,
+        "canonical_integrity": "PERSISTED" if analysis_row else "NOT_ANALYZED",
+        "currency_consistent": None,
         "effective_billed_source": adjudication_provenance["effective_sources"]["billed"],
         "effective_allowed_source": adjudication_provenance["effective_sources"]["allowed"],
         "effective_paid_source": adjudication_provenance["effective_sources"]["paid"],
     }
 
-    # A05 Deterministic, Versioned Determination
-    a05_det_id = (
-        str(row["eligibility_id"])
-        if row.get("eligibility_id")
-        else str(uuid.uuid5(uuid.NAMESPACE_DNS, f"preidr-a05-{row['dispute_id']}-v1"))
-    )
-    a05_eligibility = {
-        "eligibility_id": a05_det_id,
-        "eligibility_status": row["eligibility_status"] or "PENDING",
-        "determination_reason": row["determination_reason"] or "Awaiting eligibility assessment under 45 CFR § 149.",
-        "ruleset_version": "45CFR149_2026_V1",
-        "statutory_regime": "FEDERAL_NSA",
-        "coverage_type": row["coverage_type"],
-        "service_category": row["service_category"],
-        "emergency_service": bool(row["emergency_service"]) if row.get("emergency_service") is not None else None,
-        "out_of_network": bool(row["out_of_network"]) if row.get("out_of_network") is not None else True,
-        "open_negotiation_required": bool(row["open_negotiation_required"]) if row.get("open_negotiation_required") is not None else True,
-        "statutory_framework": "No Surprises Act (45 CFR § 149)",
-        "assessed_at": row["assessed_at"].isoformat() if row.get("assessed_at") else None,
-        "is_versioned": True,
-    }
+    a05_eligibility = _workspace_eligibility(_latest_a05_determinations(
+        db, row["organization_id"], [claim_id],
+    ).get(claim_id))
 
     # 4 Status Dimensions
     status_dimensions = {
         "ingestion_status": row["claim_status"] or "processed",
-        "remittance_status": "reconciled",
-        "regulatory_status": row["eligibility_status"] or "pending",
+        "remittance_status": remittance_facts["status"].lower(),
+        "regulatory_status": a05_eligibility["eligibility_status"],
         "dispute_status": row["dispute_status"] or "ready_for_review",
     }
 
@@ -637,11 +1264,11 @@ def get_claim_workspace_detail(
             "claim_number": row["claim_number"],
             "claim_status": row["claim_status"] or "processed",
             "dispute_status": row["dispute_status"] or "ready_for_review",
-            "patient_reference": row["patient_reference"] or "MBR-001",
+            "patient_reference": row["patient_reference"],
             "dispute_id": str(row["dispute_id"]),
             "dispute_reference": row["dispute_reference"],
             "service_date": row["service_date"].isoformat() if row["service_date"] else None,
-            "payer_name": row["payer_name"] or "Commercial Payer",
+            "payer_name": row["payer_name"],
             "currency": row["currency"] or "USD",
             "status_dimensions": status_dimensions,
         },
@@ -649,13 +1276,14 @@ def get_claim_workspace_detail(
             "billed_amount": total_billed,
             "allowed_amount": total_allowed,
             "paid_amount": total_paid,
-            "qpa_amount": total_qpa if total_qpa > 0 else None,
-            "allowed_shortfall": max(0.0, total_allowed - total_paid),
-            "qpa_underpayment": max(0.0, total_qpa - total_paid) if total_qpa > 0 else 0.0,
-            "qpa_allowed_variance": max(0.0, total_qpa - total_allowed) if total_qpa > 0 else 0.0,
-            "contractual_underpayment": 0.0,
-            "contractual_status": "OUT_OF_NETWORK_STATUTORY_BASELINE",
-            "total_unrecovered_charges": max(0.0, total_billed - total_paid),
+            "patient_responsibility_amount": remittance_facts["patient_responsibility_amount"],
+            "qpa_amount": total_qpa,
+            "allowed_shortfall": _reported_difference(total_allowed, total_paid),
+            "qpa_underpayment": _reported_difference(total_qpa, total_paid),
+            "qpa_allowed_variance": _reported_difference(total_qpa, total_allowed),
+            "contractual_underpayment": None,
+            "contractual_status": "NO_VERIFIED_CONTRACTUAL_ASSESSMENT",
+            "total_unrecovered_charges": _reported_difference(total_billed, total_paid),
             "unrecovered_charges_notice": "Chargemaster billed charges represent provider standard list prices and do not constitute a contractual entitlement or statutory proof of underpayment under 45 CFR § 149.",
         },
         "lines": [
@@ -667,9 +1295,9 @@ def get_claim_workspace_detail(
                 "place_of_service": l["place_of_service"],
                 "modifiers": l["modifiers"] or [],
                 "units": float(l["units"] or 1),
-                "billed_amount": float(l["billed_amount"] or 0),
-                "allowed_amount": float(l["allowed_amount"] or 0),
-                "paid_amount": float(l["paid_amount"] or 0),
+                "billed_amount": _reported_amount(l["billed_amount"]),
+                "allowed_amount": _reported_amount(l["allowed_amount"]),
+                "paid_amount": _reported_amount(l["paid_amount"]),
                 "qpa_amount": float(l["qpa_amount"]) if l["qpa_amount"] is not None else None,
                 "qpa_methodology": l["qpa_methodology"],
                 "qpa_source_type": l["qpa_source_type"],
@@ -682,11 +1310,11 @@ def get_claim_workspace_detail(
         "a02_snapshot": a02_snapshot,
         "a05_eligibility": a05_eligibility,
         "status_dimensions": status_dimensions,
-        "adjustments": [
+        "adjustments": remittance_facts["adjustments"] if remittance_facts["has_evidence"] else [
             {
                 "group_code": a["group_code"],
                 "reason_code": a["reason_code"],
-                "adjustment_amount": float(a["adjustment_amount"] or 0),
+                "adjustment_amount": _reported_amount(a["adjustment_amount"]),
             }
             for a in adj_rows
         ],
@@ -734,24 +1362,30 @@ async def intake_claim(
         db=db,
         claim=normalized_claim,
     )
-    _authorize_intake_provider(db, principal, normalized_claim, reference_directory)
+    provider_id = _authorize_intake_provider(db, principal, normalized_claim, reference_directory)
+    from backend.app.modules.provider_preidr.api.canonical_storage import require_storage
+    from backend.app.modules.provider_preidr.models.canonical_claim import CanonicalClaim
+    from backend.app.modules.provider_preidr.services.A01_claim_intake import canonical_claim_service
 
-    result = process_claim_intake(
-        db=db,
-        payload=payload,
-        source_system=request.source_system,
-        reference_directory=reference_directory,
-        original_body=original_body,
+    require_storage(db)
+    intake = canonical_claim_service.import_external_claim(
+        db, provider_id=provider_id, user_id=principal.user_id, payload=payload,
+        source_system=request.source_system, original_body=original_body, request=http_request, strict_r4=False,
     )
+    validation = intake.validation_result or {}
+    canonical_id = db.scalar(select(CanonicalClaim.canonical_claim_id).where(
+        CanonicalClaim.intake_id == intake.intake_id, CanonicalClaim.provider_organization_id == provider_id,
+    )) if intake.intake_status == "APPROVED" else None
 
     return ClaimIntakeProcessingResponse(
-        intake=ClaimIntakeDetailResponse.model_validate(result.intake),
+        intake=ClaimIntakeDetailResponse.model_validate(intake),
         normalized_claim=NormalizedClaimResponse.model_validate(
-            result.normalized_claim.model_dump(exclude={"raw_source"})
+            validation.get("normalized_claim") or normalized_claim.model_dump(exclude={"raw_source"})
         ),
-        business_validation=result.business_validation,
-        reference_validation=result.reference_validation,
-        duplicate_detection=result.duplicate_detection,
+        business_validation=validation["business_validation"],
+        reference_validation=validation["reference_validation"],
+        duplicate_detection=intake.duplicate_result,
+        canonical_claim_id=canonical_id,
     )
 
 
@@ -882,8 +1516,9 @@ def list_claim_intakes(
         description="Number of records to skip.",
     ),
     db: Session = Depends(get_db),
+    principal: AuthPrincipal = Depends(require_permission("claim:view")),
 ):
-    filters = []
+    filters = [ClaimIntake.provider_organization_id.in_(_active_provider_ids(principal))]
 
     if intake_status:
         filters.append(
@@ -955,6 +1590,7 @@ def list_claim_intakes(
 def get_claim_intake(
     intake_id: UUID,
     db: Session = Depends(get_db),
+    principal: AuthPrincipal = Depends(require_permission("claim:view")),
 ):
     statement = (
         select(ClaimIntake)
@@ -962,7 +1598,8 @@ def get_claim_intake(
             selectinload(ClaimIntake.lines)
         )
         .where(
-            ClaimIntake.intake_id == intake_id
+            ClaimIntake.intake_id == intake_id,
+            ClaimIntake.provider_organization_id.in_(_active_provider_ids(principal)),
         )
     )
 
@@ -1056,7 +1693,9 @@ def list_dispute_claims(
         description="Number of claims to skip.",
     ),
     db: Session = Depends(get_db),
+    principal: AuthPrincipal = Depends(require_permission("claim:view")),
 ):
+    _require_dispute_read_access(db, dispute_id, principal)
     total_statement = text(
         """
         SELECT COUNT(*)
@@ -1154,7 +1793,9 @@ def get_dispute_claim(
     dispute_id: UUID,
     dispute_claim_id: UUID,
     db: Session = Depends(get_db),
+    principal: AuthPrincipal = Depends(require_permission("claim:view")),
 ):
+    _require_dispute_read_access(db, dispute_id, principal)
     claim_statement = text(
         """
         SELECT

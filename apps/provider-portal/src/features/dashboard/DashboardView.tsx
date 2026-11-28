@@ -19,20 +19,34 @@ import type { NavTab } from '../../components/layout/AppShell';
 import { request } from '../../services/api';
 
 const base = '/api/v1/provider-preidr';
-const DEFAULT_HOSPITAL_ID = 'cfaf21d0-b6cf-5646-ab0c-e10f92b57cdd'; // Metro Health Center 5
+
+interface ClaimInventory {
+  total: number;
+  staged: number;
+  canonical: number;
+  staged_billed: { currency: string | null; amount: string }[];
+  staged_status_counts: Record<string, number>;
+  monthly_intake: { month: string; count: number }[];
+  payers: { id: string | null; name: string | null; count: number }[];
+}
 
 export interface HospitalMetrics {
+  currency: string | null;
+  comparable_claims: number;
+  missing_comparison_claims: number;
   total_claims: number;
-  total_billed: number;
-  total_allowed: number;
-  total_paid: number;
-  total_underpayment: number;
-  deadline_risk_count: number;
+  total_billed: number | null;
+  total_allowed: number | null;
+  total_paid: number | null;
+  total_allowed_shortfall: number | null;
+  deadline_risk_count: number | null;
+  deadline_coverage?: { assessed_count: number; stale_count: number; unavailable_count: number } | null;
   missing_evidence_count: number;
   ready_for_review_count: number;
 }
 
 export interface HospitalClaim {
+  currency: string | null;
   dispute_claim_id: string;
   claim_number: string;
   dispute_id: string | null;
@@ -41,18 +55,19 @@ export interface HospitalClaim {
   service_date: string | null;
   cpt_code: string | null;
   place_of_service: string | null;
-  billed_amount: number;
-  allowed_amount: number;
-  paid_amount: number;
-  underpayment: number;
+  billed_amount: number | null;
+  allowed_amount: number | null;
+  paid_amount: number | null;
+  allowed_shortfall: number | null;
   status: string;
   eligibility_status?: string | null;
 }
 
 export interface PayerDistribution {
+  currency: string | null;
   payer_name: string;
   claim_count: number;
-  total_underpayment: number;
+  total_allowed_shortfall: number | null;
 }
 
 export interface OrganizationInfo {
@@ -66,6 +81,7 @@ export interface OrganizationInfo {
 }
 
 export interface HospitalDashboardData {
+  claim_inventory?: ClaimInventory;
   organization: OrganizationInfo;
   metrics: HospitalMetrics;
   status_counts: Record<string, number>;
@@ -74,18 +90,20 @@ export interface HospitalDashboardData {
   available_organizations: { organization_id: string; organization_name: string }[];
 }
 
-function formatCurrency(amount: number): string {
+function formatCurrency(amount: number | null, currency: string | null): string {
+  if (amount == null || !currency || !/^[A-Z]{3}$/.test(currency)) return 'Unavailable';
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
-    currency: 'USD',
+    currency,
     maximumFractionDigits: 0,
   }).format(amount);
 }
 
-function formatCurrencyExact(amount: number): string {
+function formatCurrencyExact(amount: number | null, currency: string | null): string {
+  if (amount == null || !currency || !/^[A-Z]{3}$/.test(currency)) return 'Unavailable';
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
-    currency: 'USD',
+    currency,
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(amount);
@@ -119,7 +137,7 @@ function getStatusBadge(status: string) {
       };
     case 'deadline_risk':
       return {
-        label: 'Deadline Risk (<30d)',
+        label: 'Deadline review flagged',
         className: 'bg-rose-50 text-rose-700 border-rose-200',
         dot: 'bg-rose-500',
       };
@@ -188,8 +206,24 @@ function getCptDescription(cpt: string | null) {
   }
 }
 
-export function DashboardView({ onNavigate }: { onNavigate: (tab: NavTab) => void }) {
-  const [selectedHospitalId, setSelectedHospitalId] = useState<string>(DEFAULT_HOSPITAL_ID);
+function ClaimCountChart({ title, rows }: { title: string; rows: { id: string; label: string; count: number }[] }) {
+  const max = Math.max(1, ...rows.map(row => row.count));
+  return <section aria-label={title} className="rounded-2xl bg-white border border-slate-200 p-4">
+    <h3 className="font-semibold text-[#0c2340] mb-3">{title}</h3>
+    {rows.length === 0 ? <p className="text-sm text-slate-500">No data available.</p> :
+      <ul className="space-y-2">{rows.map(row => <li key={row.id}>
+        <div className="flex justify-between gap-2 text-xs"><span>{row.label}</span><strong>{row.count}</strong></div>
+        <div aria-hidden="true" className="h-1.5 rounded-full bg-slate-100">
+          <div className="h-full rounded-full bg-[#003883]" style={{ width: `${row.count / max * 100}%` }} />
+        </div>
+      </li>)}</ul>}
+  </section>;
+}
+
+export function DashboardView({ onNavigate, selectedHospitalId }: {
+  onNavigate: (tab: NavTab, claimId?: string) => void;
+  selectedHospitalId: string;
+}) {
   const [data, setData] = useState<HospitalDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -228,9 +262,8 @@ export function DashboardView({ onNavigate }: { onNavigate: (tab: NavTab) => voi
   const currentData = !loading && !error && data?.organization.organization_id === selectedHospitalId
     ? data
     : null;
-  const { metrics, payer_breakdown, claims } = currentData ?? {};
+  const { metrics, payer_breakdown, claims, claim_inventory: inventory } = currentData ?? {};
   const organization = data?.organization.organization_id === selectedHospitalId ? data.organization : undefined;
-  const available_organizations = data?.available_organizations;
   const linkedClaimCount = new Set(claims?.map(claim => claim.dispute_claim_id)).size;
   const disputes = new Map<string, string>();
   for (const claim of claims ?? []) {
@@ -277,7 +310,7 @@ export function DashboardView({ onNavigate }: { onNavigate: (tab: NavTab) => voi
             <div>
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-xl sm:text-2xl font-extrabold text-[#0c2340] tracking-tight">
-                  {organization?.organization_name || 'Metro Health Center 5'}
+                  {organization?.organization_name ?? 'Provider organization'}
                 </h1>
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
                   {organization?.organization_type || 'PROVIDER'} Facility Node
@@ -288,40 +321,15 @@ export function DashboardView({ onNavigate }: { onNavigate: (tab: NavTab) => voi
                 </span>
               </div>
               <p className="mt-1 text-xs sm:text-sm text-slate-500 font-medium">
-                Facility NPI: <span className="font-semibold text-slate-700">{organization?.npi || '1260582740'}</span> • System ID:{' '}
+                Facility NPI: <span className="font-semibold text-slate-700">{organization?.npi ?? 'Not reported'}</span> • System ID:{' '}
                 <span className="font-mono text-slate-600 text-xs">
-                  {organization?.organization_id || DEFAULT_HOSPITAL_ID}
+                  {selectedHospitalId}
                 </span>
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {/* Hospital Switcher dropdown */}
-            {available_organizations && available_organizations.length > 1 && (
-              <div className="relative">
-                <label htmlFor="hospital-select" className="sr-only">
-                  Switch Hospital
-                </label>
-                <select
-                  id="hospital-select"
-                  value={selectedHospitalId}
-                  onChange={(e) => setSelectedHospitalId(e.target.value)}
-                  className="text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-medium text-slate-700 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#003883]/20"
-                >
-                  {available_organizations
-                    .filter((org) => org.organization_name.includes('Metro'))
-                    .concat(available_organizations.filter((org) => !org.organization_name.includes('Metro')))
-                    .slice(0, 15)
-                    .map((org) => (
-                      <option key={org.organization_id} value={org.organization_id}>
-                        {org.organization_name}
-                      </option>
-                    ))}
-                </select>
-              </div>
-            )}
-
             <button
               type="button"
               onClick={() => setRevision((v) => v + 1)}
@@ -351,22 +359,51 @@ export function DashboardView({ onNavigate }: { onNavigate: (tab: NavTab) => voi
           Hospital Performance & Opportunity Metrics
         </h2>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4" aria-label="Claim inventory totals">
+          {[
+            ['Total Claims', inventory?.total],
+            ['Received / Staged Claims', inventory?.staged],
+            ['Canonical Claims Linked to Disputes', inventory?.canonical],
+            ['Staged Billed Amount', inventory?.staged_billed.map(({ amount, currency }) =>
+              currency ? new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(Number(amount)) : `${amount} (currency not reported)`
+            ).join(' · ') || undefined],
+          ].map(([label, value]) => (
+            <div key={label} className="rounded-2xl border border-slate-200 bg-white p-4">
+              <h3 className="text-xs font-bold text-slate-500 uppercase">{label}</h3>
+              <p className="text-xl font-black text-[#0c2340]">{value ?? (loading ? 'Loading…' : 'Unavailable')}</p>
+            </div>
+          ))}
+        </div>
+        {inventory && <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 mb-4">
+          <ClaimCountChart title="Claims by source" rows={[
+            { id: 'staged', label: 'Staged intake', count: inventory.staged },
+            { id: 'canonical', label: 'Canonical · linked to disputes', count: inventory.canonical },
+          ]} />
+          <ClaimCountChart title="Staged claim processing status" rows={Object.entries(inventory.staged_status_counts)
+            .map(([status, count]) => ({ id: status, label: status.replaceAll('_', ' '), count }))} />
+          <ClaimCountChart title="Claims by payer" rows={inventory.payers.map(({ id, name, count }) =>
+            ({ id: id ?? 'unknown', label: name ?? 'Payer not reported', count })).sort((a, b) => b.count - a.count)} />
+          <ClaimCountChart title="Monthly claim intake (UTC)" rows={inventory.monthly_intake
+            .map(({ month, count }) => ({ id: month, label: month, count }))} />
+        </div>}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5" aria-label="Dispute-linked claim metrics">
           {/* Card 1: Total Underpayment Variance */}
           <div className="rounded-2xl border border-blue-200/70 bg-gradient-to-br from-white to-blue-50/40 p-4 shadow-xs relative overflow-hidden">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-tight">Underpayment Opportunity</span>
+              <span className="text-xs font-bold text-slate-500 uppercase tracking-tight">Allowed-to-Paid Difference</span>
               <div className="w-8 h-8 rounded-lg bg-blue-100 text-[#003883] flex items-center justify-center">
                 <DollarSign className="w-4 h-4" />
               </div>
             </div>
             <div className="mt-2.5">
               <div className="text-2xl font-black text-[#0c2340] tracking-tight">
-                {metrics ? formatCurrency(metrics.total_underpayment) : '...'}
+                {metrics ? formatCurrency(metrics.total_allowed_shortfall, metrics.currency) : '...'}
               </div>
               <p className="mt-1 text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
                 <ArrowUpRight className="w-3.5 h-3.5" />
-                Across claims linked to disputes
+                {metrics
+                  ? `${metrics.comparable_claims} comparable · ${metrics.missing_comparison_claims} missing amounts`
+                  : 'Across claims linked to disputes'}
               </p>
             </div>
           </div>
@@ -399,10 +436,10 @@ export function DashboardView({ onNavigate }: { onNavigate: (tab: NavTab) => voi
             </div>
             <div className="mt-2.5">
               <div className="text-2xl font-black text-[#0c2340] tracking-tight">
-                {metrics ? formatCurrency(metrics.total_paid) : '...'}
+                {metrics ? formatCurrency(metrics.total_paid, metrics.currency) : '...'}
               </div>
               <p className="mt-1 text-[11px] font-medium text-slate-500">
-                Allowed: {metrics ? formatCurrency(metrics.total_allowed) : '$0'}
+                Allowed: {metrics ? formatCurrency(metrics.total_allowed, metrics.currency) : 'Unavailable'}
               </p>
             </div>
           </div>
@@ -435,10 +472,12 @@ export function DashboardView({ onNavigate }: { onNavigate: (tab: NavTab) => voi
             </div>
             <div className="mt-2.5">
               <div className="text-2xl font-black text-rose-700 tracking-tight">
-                {metrics ? `${metrics.deadline_risk_count} Urgent` : '...'}
+                {metrics?.deadline_risk_count == null ? 'Unavailable' : `${metrics.deadline_risk_count} critical`}
               </div>
               <p className="mt-1 text-[11px] font-semibold text-rose-600">
-                &lt; 30 Days in Open Negotiation
+                {metrics?.deadline_coverage
+                  ? `${metrics.deadline_coverage.assessed_count} assessed · ${metrics.deadline_coverage.stale_count} stale · ${metrics.deadline_coverage.unavailable_count} unavailable`
+                  : 'Assessment coverage unavailable'}
               </p>
             </div>
           </div>
@@ -530,10 +569,10 @@ export function DashboardView({ onNavigate }: { onNavigate: (tab: NavTab) => voi
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 className="font-bold text-[#0c2340] text-sm sm:text-base">Payer Exposure Breakdown</h3>
-                <p className="text-xs text-slate-500">Underpayment concentration for {organization?.organization_name || 'Metro Health Center 5'}</p>
+                <p className="text-xs text-slate-500">Allowed-to-paid differences on dispute-linked claims</p>
               </div>
               <span className="text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full border border-blue-100">
-                {payer_breakdown?.length || 6} Commercial Payers
+                {payer_breakdown ? `${payer_breakdown.length} payers` : 'Payer count unavailable'}
               </span>
             </div>
 
@@ -543,17 +582,17 @@ export function DashboardView({ onNavigate }: { onNavigate: (tab: NavTab) => voi
                   <tr>
                     <th className="py-2.5 px-3">Commercial Payer</th>
                     <th className="py-2.5 px-3 text-center">Claims</th>
-                    <th className="py-2.5 px-3 text-right">Identified Underpayment</th>
+                    <th className="py-2.5 px-3 text-right">Allowed-to-Paid Difference</th>
                     <th className="py-2.5 px-3 text-right">% of Variance</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {payer_breakdown &&
                     payer_breakdown.slice(0, 6).map((payer) => {
-                      const totalUnderpayment = metrics?.total_underpayment || 46180.69;
-                      const share = Math.round((payer.total_underpayment / totalUnderpayment) * 100);
+                      const totalDifference = metrics?.total_allowed_shortfall;
+                      const share = totalDifference && payer.total_allowed_shortfall != null ? Math.round(payer.total_allowed_shortfall / totalDifference * 100) : null;
                       return (
-                        <tr key={payer.payer_name} className="hover:bg-slate-50/80 transition-colors">
+                        <tr key={`${payer.payer_name}-${payer.currency}`} className="hover:bg-slate-50/80 transition-colors">
                           <td className="py-2.5 px-3 font-semibold text-slate-800">
                             {payer.payer_name}
                           </td>
@@ -561,11 +600,11 @@ export function DashboardView({ onNavigate }: { onNavigate: (tab: NavTab) => voi
                             {payer.claim_count}
                           </td>
                           <td className="py-2.5 px-3 text-right font-bold text-[#0c2340] tabular-nums">
-                            {formatCurrencyExact(payer.total_underpayment)}
+                            {formatCurrencyExact(payer.total_allowed_shortfall, payer.currency)}
                           </td>
                           <td className="py-2.5 px-3 text-right">
                             <span className="inline-block px-2 py-0.5 rounded-full font-bold text-[10px] bg-slate-100 text-slate-700">
-                              {share}%
+                              {share === null ? '—' : `${share}%`}
                             </span>
                           </td>
                         </tr>
@@ -577,9 +616,6 @@ export function DashboardView({ onNavigate }: { onNavigate: (tab: NavTab) => voi
           </div>
 
           <div className="mt-5 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs text-slate-500 font-medium">
-              Top underpaying payer: <strong className="text-slate-800">Unity Health Plan</strong> ($16,072.17 across 4 claims)
-            </span>
             <button
               type="button"
               onClick={() => onNavigate('claims')}
@@ -657,7 +693,7 @@ export function DashboardView({ onNavigate }: { onNavigate: (tab: NavTab) => voi
                   <th className="py-3 px-4">Service Date</th>
                   <th className="py-3 px-4 text-right">Billed</th>
                   <th className="py-3 px-4 text-right">Payer Paid</th>
-                  <th className="py-3 px-4 text-right">Underpayment</th>
+                  <th className="py-3 px-4 text-right">Allowed-to-Paid Difference</th>
                   <th className="py-3 px-4 text-center">Status</th>
                   <th className="py-3 px-4 text-center">Federal IDR Eligibility</th>
                   <th className="py-3 px-4 text-right">Action</th>
@@ -704,17 +740,17 @@ export function DashboardView({ onNavigate }: { onNavigate: (tab: NavTab) => voi
 
                       {/* Billed */}
                       <td className="py-3 px-4 text-right text-slate-600 tabular-nums">
-                        {formatCurrencyExact(claim.billed_amount)}
+                        {formatCurrencyExact(claim.billed_amount, claim.currency)}
                       </td>
 
                       {/* Paid */}
                       <td className="py-3 px-4 text-right text-emerald-700 font-semibold tabular-nums">
-                        {formatCurrencyExact(claim.paid_amount)}
+                        {formatCurrencyExact(claim.paid_amount, claim.currency)}
                       </td>
 
                       {/* Underpayment */}
                       <td className="py-3 px-4 text-right font-bold text-[#0c2340] tabular-nums">
-                        {formatCurrencyExact(claim.underpayment)}
+                        {formatCurrencyExact(claim.allowed_shortfall, claim.currency)}
                       </td>
 
                       {/* Status Badge */}
@@ -745,7 +781,7 @@ export function DashboardView({ onNavigate }: { onNavigate: (tab: NavTab) => voi
                       <td className="py-3 px-4 text-right">
                         <button
                           type="button"
-                          onClick={() => onNavigate('claims')}
+                          onClick={() => onNavigate('claims', claim.dispute_claim_id)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-[#003883] hover:text-white text-slate-700 font-semibold text-[11px] transition-colors shadow-2xs"
                         >
                           <span>Analyze</span>
@@ -806,19 +842,6 @@ export function DashboardView({ onNavigate }: { onNavigate: (tab: NavTab) => voi
           </p>
         </div>
 
-        <div
-          onClick={() => onNavigate('negotiation')}
-          className="cursor-pointer rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs hover:border-[#003883] hover:shadow-sm transition-all group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-emerald-700 uppercase tracking-tight">Negotiation Strategy</span>
-            <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 transition-transform group-hover:translate-x-1" />
-          </div>
-          <h4 className="font-bold text-[#0c2340] text-sm mt-1">A13 BATNA & A15 IDR Preparation Packets</h4>
-          <p className="text-xs text-slate-500 mt-1">
-            Produce confidential settlement ranges, QPA discrepancy exhibits, and provider CRM handoff packages.
-          </p>
-        </div>
       </div>
     </div>
   );

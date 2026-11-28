@@ -42,8 +42,9 @@ def associate_adjudication(db, *, provider_id, canonical_claim_id, adjudication_
                 str(party.get("resolved_organization_id")) != str(expected) for party in available):
                 raise ValueError("Verified remittance parties do not match the claim owner and payer")
         selected = claim.normalized_claim.get("selected_business_identifier") or {}
+        expected_claim_identifier = selected.get("value") or claim.source_claim_id
         # CLP01 is a billing claim identifier, never a guessed FHIR resource ID.
-        if not selected.get("value") or evidence.get("provider_claim_identifier") != selected["value"]:
+        if not expected_claim_identifier or evidence.get("provider_claim_identifier") != expected_claim_identifier:
             raise ValueError("Stored remittance claim identifier does not match")
         events = [{"batch_id": str(item.batch_id), "adjudication_id": item.adjudication_id,
             "lineage": item.evidence_payload.get("lineage", {})}

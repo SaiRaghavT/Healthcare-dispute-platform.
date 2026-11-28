@@ -9,6 +9,13 @@ function App() {
   const [sessionError, setSessionError] = useState('');
   const [sessionAttempt, setSessionAttempt] = useState(0);
   const [logoutError, setLogoutError] = useState('');
+  const [sessionExpired, setSessionExpired] = useState(false);
+
+  useEffect(() => {
+    const expire = () => { setCurrentUser(null); setSessionExpired(true); };
+    window.addEventListener('preidr:session-expired', expire);
+    return () => window.removeEventListener('preidr:session-expired', expire);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -46,7 +53,8 @@ function App() {
     <AppShell user={currentUser} onLogout={() => { void logout(); }} />
   </>;
   return <div className="min-h-screen w-full bg-[#f4f8fe]">
-    <LoginPage onLoginSuccess={setCurrentUser} />
+    {sessionExpired && <p role="status" className="bg-blue-50 px-4 py-3 text-center text-sm text-blue-900">Your session ended. Sign in to return to your workspace.</p>}
+    <LoginPage onLoginSuccess={user => { setSessionExpired(false); setCurrentUser(user); }} />
   </div>;
 }
 

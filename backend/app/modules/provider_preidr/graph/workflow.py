@@ -28,8 +28,8 @@ def route_after_a01(state: ProviderPreIdrState) -> str:
 
 
 def route_after_remittance_bridge(state: ProviderPreIdrState) -> str:
-    """A02 requires accepted active payer remittance evidence."""
-    if state.get("has_active_remittance"):
+    """A02 requires explicit invocation (run_claim_analysis=True) and accepted active payer remittance evidence."""
+    if state.get("has_active_remittance") and state.get("run_claim_analysis", False):
         return "a02_claim_analysis"
     if state.get("run_deadline_intelligence") and state.get("verified_payment_receipt_date"):
         return "a05_federal_idr_eligibility"

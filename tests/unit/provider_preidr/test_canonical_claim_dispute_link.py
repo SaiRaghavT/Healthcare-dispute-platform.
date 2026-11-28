@@ -48,7 +48,7 @@ def base_context(monkeypatch):
         location={"coding": [{"code": "11"}]},
     )
     normalized = normalize_fhir_claim(payload, "HOSPITAL_EHR")
-    business = SimpleNamespace(errors=[], model_dump=lambda **kw: {"errors": []})
+    business = SimpleNamespace(errors=[], warnings=[], model_dump=lambda **kw: {"errors": []})
     references = SimpleNamespace(
         errors=[],
         patient_id=patient_id,
@@ -358,14 +358,8 @@ def test_ordinary_operations_never_create_disputes(base_context):
     assert intake.linked_dispute_claim_id is None
     assert intake.target_dispute_id is None
 
-    # 2. Registration
-    ctx.db.scalar.side_effect = [intake, None]
-    canonical = service.register_canonical_claim(
-        ctx.db,
-        intake_id=intake.intake_id,
-        provider_id=ctx.provider_id,
-        user_id=ctx.user_id,
-    )
+    # Intake creates the canonical record without a separate operation.
+    canonical = next(row for row in ctx.added if isinstance(row, CanonicalClaim))
     assert intake.linked_dispute_id is None
     assert intake.linked_dispute_claim_id is None
     assert not hasattr(canonical, "dispute_id")

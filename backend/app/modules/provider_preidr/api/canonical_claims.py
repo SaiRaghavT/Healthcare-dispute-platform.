@@ -3,7 +3,7 @@ from datetime import date
 from typing import Literal
 from uuid import UUID
 from subprocess import SubprocessError
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import case, false, func, select, text, true
 from sqlalchemy.orm import Session, selectinload
@@ -12,7 +12,10 @@ from backend.app.core.database import get_db
 from backend.app.core.human_auth import AuthPrincipal, require_permission
 from backend.app.modules.provider_preidr.models import AppAuthAuditEvent, CanonicalClaim, CanonicalClaimAnalysis, ClaimIntake
 from backend.app.modules.provider_preidr.schemas.api import (
-    ClaimIntakeRequest, ClaimIntakeDetailResponse, ClaimIntakeSummaryResponse,
+    ClaimIntakeRequest, ClaimIntakeDetailResponse, ClaimIntakeSummaryResponse, NormalizedClaimResponse,
+)
+from backend.app.modules.provider_preidr.schemas.validation import (
+    BusinessValidationResult, DuplicateDetectionResult, ResolvedClaimReferences, ReferenceIssue,
 )
 from backend.app.modules.provider_preidr.models.organization_membership import organization_role, user_organization
 from backend.app.modules.provider_preidr.services.A01_claim_intake.a01_deployment import configured_sources
@@ -47,6 +50,8 @@ def _intake_provider_ids(principal):
 @router.get("/registered-claims")
 def registered_claims(
     search: str = Query("", max_length=255),
+    provider_organization_id: UUID | None = None,
+    canonical_claim_id: UUID | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
     analysis_status: Literal["COMPLETED", "FAILED", "NOT_ANALYZED"] | None = None,
@@ -83,7 +88,9 @@ def registered_claims(
         latest.c.normalized_claim["selected_business_identifier"]["value"].astext,
         latest.c.source_claim_id,
     )
-    filters = [latest.c.revision_rank == 1]
+    filters = [latest.c.canonical_claim_id == canonical_claim_id] if canonical_claim_id else [latest.c.revision_rank == 1]
+    if provider_organization_id:
+        filters.append(latest.c.provider_organization_id == provider_organization_id)
     if search.strip():
         filters.append(external_id.icontains(search.strip(), autoescape=True)
                        | latest.c.source_claim_id.icontains(search.strip(), autoescape=True))
@@ -227,6 +234,13 @@ def intake_monitor_detail(intake_id: UUID,
          ("adjudication_id", "active_for_payment", "evidence")}
         for item in evidence["adjudications"]
     ]
+    adjudicated_service_line_count = (
+        sum(len(item["adjudication"]["evidence"]["service_lines"]) for item in evidence["active_adjudications"])
+        if evidence["active_adjudications"] and all(
+            isinstance(item["adjudication"].get("evidence", {}).get("service_lines"), list)
+            for item in evidence["active_adjudications"]
+        ) else None
+    )
     review_events = db.execute(select(AppAuthAuditEvent.event_type, AppAuthAuditEvent.occurred_at,
                                      AppAuthAuditEvent.outcome,
                                      AppAuthAuditEvent.details["automatic_registration"].as_boolean().label(
@@ -237,6 +251,9 @@ def intake_monitor_detail(intake_id: UUID,
     ).order_by(AppAuthAuditEvent.occurred_at, AppAuthAuditEvent.event_id)).mappings().all()
     return {
         "intake": ClaimIntakeDetailResponse.model_validate(intake),
+        "review": service.review_state(intake),
+        "saved_validation": _saved_intake_validation(intake, registration),
+        "processing_history": ((intake.validation_result or {}).get("_a01_workflow") or {}).get("validation_history", []),
         "source_claim": source_claim,
         "related_receipts": [dict(row) for row in related],
         "review_events": [dict(row) for row in review_events],
@@ -246,6 +263,7 @@ def intake_monitor_detail(intake_id: UUID,
             "registered_at": row.registered_at, "supersedes_canonical_claim_id": row.supersedes_canonical_claim_id,
         } for row in registrations],
         "adjudications": adjudications,
+        "adjudicated_service_line_count": adjudicated_service_line_count,
         "a02_ready": bool(registration and evidence["active_adjudications"]),
     }
 
@@ -253,7 +271,7 @@ def intake_monitor_detail(intake_id: UUID,
 @router.post("/organizations/{provider_id}/claim-submissions", status_code=201)
 async def submit_claim(provider_id: UUID, source_system: str, request: Request,
                        principal: AuthPrincipal = Depends(require_permission("claim:import")), db: Session = Depends(get_db)):
-    """Authenticate a provider submission, then register eligible receipts atomically."""
+    """Authenticate a provider submission and stage it for human review."""
     authorize(db, principal, provider_id, "claim:import")
     try:
         allowed = source_is_authorized(principal.user_id, source_system, provider_id)
@@ -285,7 +303,7 @@ def _persist_provider_submission(db, principal, provider_id, source_system, enve
     try:
         intake = service.import_external_claim(
             db, provider_id=provider_id, user_id=principal.user_id, source_system=source_system.strip(),
-            payload=envelope["claim"], original_body=body, request=request, auto_register=True,
+            payload=envelope["claim"], original_body=body, request=request,
         )
     except ValueError:
         raise HTTPException(422, "The source claim cannot be registered for this provider.") from None
@@ -294,7 +312,7 @@ def _persist_provider_submission(db, principal, provider_id, source_system, enve
         CanonicalClaim.provider_organization_id == provider_id,
     )) if intake.intake_status == "APPROVED" else None
     return {"intake_id": intake.intake_id, "intake_status": intake.intake_status,
-            "registration_required": canonical_id is None, "canonical_claim_id": canonical_id}
+            "canonical_claim_id": canonical_id}
 
 
 class RemittanceAssociationRequest(BaseModel):
@@ -339,19 +357,11 @@ def associate_remittance(provider_id: UUID, claim_id: UUID, payload: RemittanceA
         raise HTTPException(409, "Adjudication must have accepted provenance and matching provider, payer and claim identity.") from None
 
 
-class RegistrationRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    comments: str | None = Field(default=None, max_length=2000)
-
-
 class DuplicateReviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    decision: str
+    decision: Literal["REJECT", "RETURN_FOR_CORRECTION", "ACCEPT_REVISION"]
     reason: str = Field(min_length=1, max_length=2000)
-
-
-class RevisionRegistrationRequest(RegistrationRequest):
-    expected_previous_claim_id: UUID
+    expected_previous_claim_id: UUID | None = None
 
 
 def authorize(db, principal, provider_id, action):
@@ -380,6 +390,7 @@ async def import_claim(provider_id: UUID, payload: ClaimIntakeRequest, request: 
                  principal: AuthPrincipal = Depends(require_permission("claim:import")), db: Session = Depends(get_db)):
     """FHIR API and JSON-file imports share this A01 contract; no direct DB writes by connectors."""
     authorize(db, principal, provider_id, "claim:import")
+    require_storage(db)
     try:
         source_allowed = source_is_authorized(principal.user_id, payload.source_system, provider_id)
     except (ValueError, OSError):
@@ -396,51 +407,82 @@ async def import_claim(provider_id: UUID, payload: ClaimIntakeRequest, request: 
     return _persist_provider_submission(db, principal, provider_id, payload.source_system, envelope, original_body, request)
 
 
+class StagedClaimValidationResponse(BaseModel):
+    intake_id: UUID
+    intake_status: str
+    validation_profile: Literal["legacy-compatible", "R4_A01_V1"]
+    validation_status: Literal["VALIDATION_FAILED", "REFERENCE_FAILED", "DUPLICATE_REVIEW", "PENDING_REVIEW", "APPROVED"]
+    business_validation: BusinessValidationResult
+    reference_validation: ResolvedClaimReferences | None = None
+    duplicate_detection: DuplicateDetectionResult | None = None
+    normalized_claim: NormalizedClaimResponse | None = None
+    findings: dict[str, list[ReferenceIssue]]
+    review: dict
+    canonical_claim_id: UUID | None = None
+
+
+def _saved_intake_validation(intake, canonical=None):
+    validation = intake.validation_result or {}
+    workflow = validation.get("_a01_workflow") or {}
+    history = workflow.get("validation_history") or []
+    if not history:
+        return None
+    business = BusinessValidationResult.model_validate(validation["business_validation"])
+    reference = validation.get("reference_validation")
+    references = ResolvedClaimReferences.model_validate(reference) if reference is not None else None
+    status = history[-1]["status"]
+    if canonical is not None and status == "PENDING_REVIEW":
+        status = "APPROVED"
+    return StagedClaimValidationResponse(
+        intake_id=intake.intake_id, intake_status=intake.intake_status,
+        validation_profile=workflow["validation_profile"], validation_status=status,
+        business_validation=business, reference_validation=references,
+        duplicate_detection=intake.duplicate_result, normalized_claim=validation.get("normalized_claim"),
+        findings=service.validation_findings(business, references), review=service.review_state(intake),
+        canonical_claim_id=canonical.canonical_claim_id if canonical is not None else None,
+    )
+
+
+@router.post("/organizations/{provider_id}/claim-intakes/{intake_id}/validation",
+             response_model=StagedClaimValidationResponse)
+@router.post("/organizations/{provider_id}/claim-intakes/{intake_id}/revalidation",
+             response_model=StagedClaimValidationResponse)
+def validate_staged_claim(provider_id: UUID, intake_id: UUID,
+                          principal: AuthPrincipal = Depends(require_permission("claim:import")),
+                          db: Session = Depends(get_db)):
+    """Revalidate an exception receipt; automatically creates canonical claim if clean."""
+    authorize(db, principal, provider_id, "claim:import")
+    require_storage(db)
+    try:
+        result = service.validate_and_save_intake(db, intake_id=intake_id, provider_id=provider_id,
+                                                 user_id=principal.user_id)
+        result["findings"] = service.validation_findings(result["business_validation"], result.get("reference_validation"))
+        return result
+    except LookupError:
+        raise HTTPException(404, "Claim intake not found.") from None
+    except service.RegistrationConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
 @router.post("/organizations/{provider_id}/claim-intakes/{intake_id}/duplicate-review")
+@router.post("/organizations/{provider_id}/claim-intakes/{intake_id}/exception-review")
 def review_duplicate(provider_id: UUID, intake_id: UUID, payload: DuplicateReviewRequest, request: Request,
                      principal: AuthPrincipal = Depends(require_permission("claim:import")), db: Session = Depends(get_db)):
     authorize(db, principal, provider_id, "claim:import")
     require_storage(db)
     try:
         intake = service.resolve_duplicate_review(db, intake_id=intake_id, provider_id=provider_id,
-            user_id=principal.user_id, decision=payload.decision, reason=payload.reason, request=request)
-        return {"intake_id": intake.intake_id, "intake_status": intake.intake_status}
+            user_id=principal.user_id, decision=payload.decision, reason=payload.reason, request=request,
+            expected_previous_claim_id=payload.expected_previous_claim_id)
+        canonical = db.scalar(select(CanonicalClaim).where(
+            CanonicalClaim.intake_id == intake.intake_id, CanonicalClaim.provider_organization_id == provider_id,
+        )) if intake.intake_status == "APPROVED" else None
+        return {"intake_id": intake.intake_id, "intake_status": intake.intake_status,
+                "canonical_claim_id": canonical.canonical_claim_id if canonical else None}
     except LookupError:
         raise HTTPException(404, "Claim intake not found.") from None
-    except ValueError:
-        raise HTTPException(409, "Duplicate review requires a supported decision and an eligible receipt.") from None
-
-
-@router.post("/organizations/{provider_id}/claim-intakes/{intake_id}/registration")
-def register_claim(provider_id: UUID, intake_id: UUID, request: Request,
-                   payload: RegistrationRequest = Body(default_factory=RegistrationRequest),
-                   principal: AuthPrincipal = Depends(require_permission("claim:import")), db: Session = Depends(get_db)):
-    authorize(db, principal, provider_id, "claim:import")
-    require_storage(db)
-    try:
-        return serialize_claim(service.register_canonical_claim(
-            db, intake_id=intake_id, provider_id=provider_id, user_id=principal.user_id,
-            request=request, comments=payload.comments,
-        ))
-    except LookupError:
-        raise HTTPException(404, "Claim intake not found.") from None
-    except ValueError:
-        raise HTTPException(409, "Registration requires a pending, validated claim without unresolved duplicates.") from None
-
-
-@router.post("/organizations/{provider_id}/claim-intakes/{intake_id}/revision-registration")
-def register_revision(provider_id: UUID, intake_id: UUID, payload: RevisionRegistrationRequest, request: Request,
-                      principal: AuthPrincipal = Depends(require_permission("claim:import")), db: Session = Depends(get_db)):
-    authorize(db, principal, provider_id, "claim:import")
-    require_storage(db)
-    try:
-        return serialize_claim(service.register_canonical_claim(db, intake_id=intake_id, provider_id=provider_id,
-            user_id=principal.user_id, request=request, comments=payload.comments,
-            expected_previous_claim_id=payload.expected_previous_claim_id))
-    except LookupError:
-        raise HTTPException(404, "Claim intake not found.") from None
-    except ValueError:
-        raise HTTPException(409, "Revision approval requires the exact latest registration and a distinct validated resource version.") from None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
 
 
 @router.get("/organizations/{provider_id}/claim-intakes/duplicate-review")
@@ -460,7 +502,47 @@ def list_claims(provider_id: UUID, principal: AuthPrincipal = Depends(require_pe
     require_storage(db)
     rows = db.scalars(select(CanonicalClaim).where(CanonicalClaim.provider_organization_id == provider_id)
                       .order_by(CanonicalClaim.registered_at.desc(), CanonicalClaim.registration_version.desc(), CanonicalClaim.canonical_claim_id).limit(100)).all()
-    return {"items": [serialize_claim(row) for row in rows]}
+    if not rows:
+        return {"items": []}
+
+    claim_ids = [row.canonical_claim_id for row in rows]
+    accepted_ids = accepted_canonical_remittance_claim_ids(db, claim_ids)
+    analyses = db.scalars(
+        select(CanonicalClaimAnalysis)
+        .where(CanonicalClaimAnalysis.canonical_claim_id.in_(claim_ids))
+        .order_by(CanonicalClaimAnalysis.canonical_claim_id, CanonicalClaimAnalysis.analysis_version.desc())
+    ).all()
+    latest_analysis_by_claim: dict[UUID, CanonicalClaimAnalysis] = {}
+    for analysis in analyses:
+        latest_analysis_by_claim.setdefault(analysis.canonical_claim_id, analysis)
+
+    items = []
+    for row in rows:
+        item = serialize_claim(row)
+        norm = row.normalized_claim or {}
+        analysis = latest_analysis_by_claim.get(row.canonical_claim_id)
+        fin = (analysis.result or {}).get("financial", {}) if analysis and isinstance(analysis.result, dict) else {}
+        allowed = fin.get("allowed_amount_effective")
+        paid = fin.get("paid_amount_effective")
+        billed = fin.get("billed_amount_effective") if fin.get("billed_amount_effective") is not None else norm.get("billed_amount")
+        has_accepted = row.canonical_claim_id in accepted_ids
+        if has_accepted and (allowed is None or paid is None):
+            snap = accepted_remittance_snapshot(db, source_type="CANONICAL_CLAIM", source_id=row.canonical_claim_id)
+            active = snap.get("active_adjudications") or []
+            if active:
+                ev = active[-1].get("adjudication", {}).get("evidence") or {}
+                if allowed is None:
+                    val = ev.get("payer_reported_allowed_amount")
+                    allowed = val.get("amount") if isinstance(val, dict) else val
+                if paid is None:
+                    val = ev.get("payer_paid_amount")
+                    paid = val.get("amount") if isinstance(val, dict) else val
+        item["billed_amount"] = float(billed) if billed is not None else None
+        item["allowed_amount"] = float(allowed) if allowed is not None else None
+        item["paid_amount"] = float(paid) if paid is not None else None
+        item["remittance_status"] = "RECONCILED" if has_accepted else "UNVERIFIED"
+        items.append(item)
+    return {"items": items}
 
 
 @router.get("/organizations/{provider_id}/claim-intakes/{intake_id}/history")

@@ -71,6 +71,38 @@ class EvidenceReadinessService:
         finally:
             retrieval_service.close()
 
+    def assess_claim(
+        self,
+        *,
+        claim_id: UUID,
+        organization_id: UUID,
+        stage: Any,
+        service_type: str | None = None,
+        include_optional: bool = True,
+        document_records: list[dict] | None = None,
+    ) -> EvidenceReadinessResponse:
+        """Retrieve claim-scoped A09 evidence and perform an A10 assessment."""
+        retrieval_service = EvidenceRetrievalService()
+        try:
+            documents, chunks = retrieval_service.retrieve_claim_evidence(
+                claim_id=claim_id,
+                organization_id=organization_id,
+                document_records=document_records,
+            )
+            request = EvidenceReadinessRequest(
+                dispute_id=claim_id,
+                stage=stage,
+                service_type=service_type,
+                include_optional_requirements=include_optional,
+            )
+            return self.assess(
+                request=request,
+                documents=documents,
+                chunks=chunks,
+            )
+        finally:
+            retrieval_service.close()
+
 
     def assess(
         self,

@@ -177,12 +177,13 @@ def test_legacy_http_intake_preserves_original_request(monkeypatch):
     app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[get_current_principal] = lambda: SimpleNamespace(user_id=uuid4(), permissions={"claim:import"})
     monkeypatch.setattr(api, "build_reference_directory", lambda **kwargs: object())
-    monkeypatch.setattr(api, "_authorize_intake_provider", lambda *args: None)
+    monkeypatch.setattr(api, "_authorize_intake_provider", lambda *args: uuid4())
+    monkeypatch.setattr("backend.app.modules.provider_preidr.api.canonical_storage.require_storage", lambda db: None)
     # Stop at the service boundary after inspecting capture, before any storage.
-    def process(**kwargs):
+    def process(*args, **kwargs):
         captured.update(kwargs)
         raise ValueError("synthetic boundary")
-    monkeypatch.setattr(api, "process_claim_intake", process)
+    monkeypatch.setattr(service, "import_external_claim", process)
     body = policy.lossless_json({"source_system": SOURCE, "claim": fixture()}).encode()
     try:
         with TestClient(app) as client, pytest.raises(ValueError, match="synthetic boundary"):
@@ -208,7 +209,7 @@ def test_policy_version_change_requires_renewed_review(monkeypatch):
     monkeypatch.setitem(policy.CONNECTOR_POLICIES, SOURCE, replace(policy.SelectionPolicy(), version="changed-policy"))
     db = MagicMock(); db.scalar.side_effect = [receipt, None]
     with pytest.raises(service.RegistrationConflict):
-        service.register_canonical_claim(db, intake_id=receipt.intake_id, provider_id=directory.provider_organization_id, user_id=uuid4())
+        service.validate_and_save_intake(db, intake_id=receipt.intake_id, provider_id=directory.provider_organization_id, user_id=uuid4())
     db.add.assert_not_called()
     db.rollback.assert_called_once()
 

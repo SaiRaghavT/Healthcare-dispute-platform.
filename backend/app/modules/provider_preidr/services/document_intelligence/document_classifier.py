@@ -17,10 +17,14 @@ class DocumentClassifier:
 
         "ERA": [
             "electronic remittance advice",
+            "payer remittance advice",
+            "remittance advice",
             "835",
             "claim adjustment reason code",
             "provider level adjustment",
             "service payment information",
+            "claim-level service adjudication",
+            "payer control",
         ],
 
         "MEDICAL_RECORD": [

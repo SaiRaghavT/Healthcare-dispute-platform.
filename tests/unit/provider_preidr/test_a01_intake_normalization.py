@@ -1,4 +1,8 @@
+from copy import deepcopy
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import uuid4
 import pytest
 
 from backend.app.modules.provider_preidr.agents.a01_claim_intake.business_validator import (
@@ -7,6 +11,10 @@ from backend.app.modules.provider_preidr.agents.a01_claim_intake.business_valida
 from backend.app.modules.provider_preidr.agents.a01_claim_intake.claim_normalizer import (
     normalize_fhir_claim,
 )
+from backend.app.modules.provider_preidr.agents.a01_claim_intake.reference_directory import (
+    build_saved_intake_reference_directory,
+)
+from backend.app.modules.provider_preidr.agents.a01_claim_intake.reference_validator import validate_claim_references
 from backend.app.modules.provider_preidr.agents.a02_claim_analysis.consistency_checker import (
     check_claim_consistency,
 )
@@ -17,6 +25,8 @@ from backend.app.modules.provider_preidr.schemas.analysis import (
     ClaimFinancialInput,
     LineFinancialInput,
 )
+from backend.app.modules.provider_preidr.schemas.validation import ReferenceCandidate, ReferenceDirectory
+from backend.app.modules.provider_preidr.services.A01_claim_intake import canonical_claim_service
 
 
 def _base_fhir_claim(
@@ -72,6 +82,186 @@ def _to_fin_input(norm) -> ClaimFinancialInput:
             for line in norm.lines
         ],
     )
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected_status"),
+    [("valid", "PENDING_REVIEW"), ("invalid", "VALIDATION_FAILED"),
+     ("missing_reference", "REFERENCE_FAILED"), ("duplicate", "DUPLICATE_REVIEW")],
+)
+def test_a01_staged_validation_preview(monkeypatch, scenario, expected_status):
+    provider_id = uuid4()
+    intake_id = uuid4()
+    payload = _base_fhir_claim(
+        total={"value": 145, "currency": "USD"},
+    )
+    source_system = "METRO_HOSPITAL_BILLING"
+    payload.update({
+        "sourceMetadata": {"sourceSystem": source_system, "recordGeneration": "generated_test_dataset"},
+        "type": "PROFESSIONAL",
+        "patient": {"reference": "Patient/patient-one"},
+        "provider": {"reference": "Organization/provider-one"},
+        "insurer": {"reference": "Organization/payer-one"},
+        "item": [
+            {"sequence": 1, "serviceCode": "99213", "serviceCodeSystem": "http://www.ama-assn.org/go/cpt",
+             "serviceDate": "2026-11-01", "quantity": 2, "unitPrice": 50, "netAmount": 100, "currency": "USD"},
+            {"sequence": 2, "serviceCode": "99214", "serviceCodeSystem": "http://www.ama-assn.org/go/cpt",
+             "serviceDate": "2026-11-01", "quantity": {"value": 1, "unit": "minute", "system": "http://unitsofmeasure.org", "code": "min"},
+             "unitPrice": 45, "netAmount": 45, "currency": "USD"},
+        ],
+    })
+    directory = ReferenceDirectory(
+        patients={"patient-one": [ReferenceCandidate(entity_id=uuid4(), is_active=True)]},
+        organizations={
+            "provider-one": [ReferenceCandidate(entity_id=provider_id, organization_type="PROVIDER", is_active=True)],
+            "payer-one": [ReferenceCandidate(entity_id=uuid4(), organization_type="PAYER", is_active=True)],
+        },
+    )
+    monkeypatch.setattr(canonical_claim_service, "build_saved_intake_reference_directory", lambda *_: directory)
+    if scenario == "invalid":
+        del payload["id"]
+        payload["item"][0]["quantity"] = "invalid"
+    if scenario == "missing_reference":
+        del payload["insurer"]
+    original = deepcopy(payload)
+    receipt = SimpleNamespace(
+        intake_id=intake_id, intake_status="RECEIVED", source_system=source_system,
+        raw_source=payload, validation_result=None,
+    )
+    duplicate = SimpleNamespace(
+        intake_id=uuid4(), intake_status="RECEIVED", source_system=source_system,
+        raw_source=payload, validation_result=None,
+    )
+    db = Mock()
+    db.scalar.return_value = receipt
+    db.scalars.return_value.all.return_value = [duplicate] if scenario == "duplicate" else []
+    result = canonical_claim_service.preview_intake_validation(db, intake_id=intake_id, provider_id=provider_id)
+
+    assert result["intake_status"] == receipt.intake_status == "RECEIVED"
+    assert receipt.raw_source == original
+    assert result["validation_status"] == expected_status
+    if scenario == "invalid":
+        assert {issue.code for issue in result["business_validation"].errors} == {
+            "MISSING_REQUIRED_FIELD", "INVALID_SOURCE_FORMAT",
+        }
+        db.scalars.assert_not_called()
+    else:
+        assert result["business_validation"].is_valid
+        assert result["reference_validation"].is_valid is (scenario != "missing_reference")
+        normalized = result["normalized_claim"]
+        assert normalized.source_claim_id == payload["id"]
+        assert normalized.claim_type == "professional"
+        assert normalized.type_concept.coding[0].system == "http://terminology.hl7.org/CodeSystem/claim-type"
+        assert [(line.service_code, line.units, line.source_unit_price, line.source_net_amount,
+                 line.currency, line.unit_price_currency) for line in normalized.lines] == [
+            ("99213", Decimal(2), Decimal(50), Decimal(100), "USD", "USD"),
+            ("99214", Decimal(1), Decimal(45), Decimal(45), "USD", "USD"),
+        ]
+        assert normalized.lines[1].quantity_details == original["item"][1]["quantity"]
+        assert normalized.allowed_amount is None and normalized.paid_amount is None
+        assert result["duplicate_detection"].is_duplicate is (scenario == "duplicate")
+        assert intake_id in db.scalars.call_args.args[0].compile().params.values()
+    db.add.assert_not_called()
+    db.commit.assert_not_called()
+    db.flush.assert_not_called()
+    receipt.linked_dispute_claim_id = None
+    db.scalar.side_effect = [receipt, None]
+    canonical_id = uuid4()
+    with monkeypatch.context() as persistence:
+        def canonicalize(db, *, intake, **_):
+            intake.intake_status = "APPROVED"
+            return SimpleNamespace(canonical_claim_id=canonical_id)
+        persistence.setattr(canonical_claim_service, "_persist_registration", canonicalize)
+        saved = canonical_claim_service.validate_and_save_intake(db, intake_id=intake_id, provider_id=provider_id, user_id=uuid4())
+    expected_intake_status = "APPROVED" if scenario == "valid" else expected_status
+    assert saved["intake_status"] == receipt.intake_status == expected_intake_status
+    assert saved["review"]["is_exception"] is (scenario != "valid")
+    assert saved.get("canonical_claim_id") == (canonical_id if scenario == "valid" else None)
+    assert receipt.validation_result["_a01_workflow"]["validation_history"][-1]["status"] == expected_intake_status
+    assert receipt.raw_source == original
+    db.commit.assert_called_once()
+
+
+def test_a01_saved_metro_mapping_does_not_relax_fhir_submissions():
+    from pydantic import ValidationError
+
+    source = _base_fhir_claim(extra_item_fields={"quantity": 1, "unitPrice": 50})
+    source["type"] = "INSTITUTIONAL"
+    with pytest.raises(ValidationError):
+        canonical_claim_service._normalize_saved_intake(source, "METRO_HOSPITAL_BILLING")
+    source["sourceMetadata"] = {"sourceSystem": "METRO_HOSPITAL_BILLING", "recordGeneration": "generated_test_dataset"}
+    with pytest.raises(ValidationError):
+        canonical_claim_service._normalize_saved_intake(source, "METRO_HOSPITAL_BILLING", strict_r4=True)
+    with pytest.raises(ValidationError):
+        normalize_fhir_claim(source, "METRO_HOSPITAL_BILLING")
+    assert canonical_claim_service._normalize_saved_intake(source, "METRO_HOSPITAL_BILLING").claim_type == "institutional"
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_code"),
+    [
+        ("linked", None),
+        ("unknown_patient", "PATIENT_NOT_FOUND"),
+        ("unknown_payer", "ORGANIZATION_NOT_FOUND"),
+        ("unlinked_provider", "ORGANIZATION_NOT_FOUND"),
+        ("provider_reused_as_payer", "ORGANIZATION_TYPE_MISMATCH"),
+        ("ambiguous_payer", "AMBIGUOUS_ORGANIZATION"),
+    ],
+)
+def test_saved_intake_uuid_reference_resolution(case, expected_code):
+    patient_id, provider_id, payer_id = uuid4(), uuid4(), uuid4()
+    intake = SimpleNamespace(
+        patient_id=patient_id, provider_organization_id=provider_id, payer_organization_id=payer_id,
+    )
+    raw = _base_fhir_claim()
+    raw.update({
+        "patient": {"reference": f"Patient/{patient_id}"},
+        "provider": {"reference": f"Organization/{provider_id}"},
+        "insurer": {"reference": f"Organization/{payer_id}"},
+    })
+    if case == "unlinked_provider":
+        raw["provider"]["reference"] = f"Organization/{uuid4()}"
+    if case == "provider_reused_as_payer":
+        raw["insurer"]["reference"] = raw["provider"]["reference"]
+        intake.payer_organization_id = provider_id
+    claim = normalize_fhir_claim(raw, "METRO_HOSPITAL_BILLING")
+    db = Mock()
+
+    def query(statement, params):
+        result = Mock()
+        if "patient_id" in params:
+            assert "WHERE patient_id = :patient_id" in str(statement)
+            assert params == {"patient_id": patient_id, "provider_id": provider_id}
+            rows = [] if case == "unknown_patient" else [{"patient_id": patient_id, "is_active": True}]
+        else:
+            assert "WHERE organization_id = :organization_id" in str(statement)
+            identity = params["organization_id"]
+            assert identity in {provider_id, payer_id}
+            rows = [{
+                "organization_id": identity, "is_active": True,
+                "organization_type": "PROVIDER" if identity == provider_id else "PAYER",
+            }]
+            if identity == payer_id and case == "unknown_payer":
+                rows = []
+            if identity == payer_id and case == "ambiguous_payer":
+                rows.append({**rows[0], "organization_id": uuid4()})
+        result.mappings.return_value.all.return_value = rows
+        return result
+
+    db.execute.side_effect = query
+    directory = build_saved_intake_reference_directory(db, claim, intake)
+    resolved = validate_claim_references(claim, directory)
+    if expected_code is None:
+        assert resolved.is_valid
+        assert (resolved.patient_id, resolved.provider_organization_id, resolved.payer_organization_id) == (
+            patient_id, provider_id, payer_id,
+        )
+    else:
+        assert not resolved.is_valid
+        assert [issue.code for issue in resolved.errors] == [expected_code]
+    if case == "provider_reused_as_payer":
+        assert db.execute.call_count == 2
+    assert claim.raw_source == raw
 
 
 def test_a01_total_and_line_match_preserves_currency():

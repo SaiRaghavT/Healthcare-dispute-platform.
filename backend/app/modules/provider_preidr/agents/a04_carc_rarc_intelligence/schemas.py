@@ -69,7 +69,12 @@ class A04Output(BaseModel):
     source_artifacts: Dict[str, str] = Field(default_factory=dict, description="Artifact references and hashes")
     rule_or_model_version: str = Field(default="X12_835_CMS_2026_V1", description="Catalog or model version")
     executed_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="Timestamp of execution")
-    execution_status: Literal["COMPLETED", "FAILED", "BLOCKED"] = Field(default="COMPLETED")
+    execution_status: Literal["COMPLETED", "FAILED", "BLOCKED", "INSUFFICIENT_EVIDENCE", "NEEDS_REVIEW", "STALE"] = Field(default="COMPLETED")
+    assessment_status: Literal["EVIDENCE_GROUNDED", "LIMITED_INTERPRETATION", "INSUFFICIENT_EVIDENCE", "NEEDS_REVIEW", "STALE_UNSUPPORTED"] = Field(default="EVIDENCE_GROUNDED")
+    evidence_references: List[Dict[str, Any]] = Field(default_factory=list, description="Claim-scoped evidence sources cited")
+    available_evidence: List[str] = Field(default_factory=list, description="Evidence attributes available for assessment")
+    missing_evidence: List[str] = Field(default_factory=list, description="Evidence attributes missing for assessment")
+    limitations: List[str] = Field(default_factory=list, description="Explicit evidence limitations or conflicts")
 
     claim_level_codes: List[A04CodeInterpretation] = Field(default_factory=list, description="Interpreted claim-level codes")
     line_level_codes: Dict[str, List[A04CodeInterpretation]] = Field(default_factory=dict, description="Interpreted line-level codes")

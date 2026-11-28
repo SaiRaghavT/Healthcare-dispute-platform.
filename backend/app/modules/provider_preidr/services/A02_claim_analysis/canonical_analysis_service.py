@@ -1,5 +1,6 @@
 """A02 execution over persisted canonical claims and payer remittance."""
 from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 from uuid import uuid4
 
@@ -16,7 +17,7 @@ from backend.app.modules.provider_preidr.agents.a02_claim_analysis.consistency_c
 from backend.app.modules.provider_preidr.agents.a02_claim_analysis.remittance_reconciler import reconcile_claim_remittance
 from backend.app.modules.provider_preidr.agents.a02_claim_analysis.claim_segmenter import segment_claim
 from backend.app.modules.provider_preidr.agents.a02_claim_analysis.anomaly_detector import PaymentAnomalyDetector
-from backend.app.modules.provider_preidr.schemas.analysis import ClaimFinancialInput, LineFinancialInput
+from backend.app.modules.provider_preidr.schemas.analysis import ClaimAdjustmentItem, ClaimFinancialInput, LineFinancialInput
 from backend.app.modules.provider_preidr.schemas.segmentation import ClaimSegmentationInput, SegmentLineInput
 from backend.app.modules.provider_preidr.schemas.anomaly import AnomalyInput, AnomalyLineInput
 
@@ -78,9 +79,26 @@ def compute_canonical_analysis(canonical, db, *, require_remittance=True):
                                billed_amount=line.billed_amount, currency=line.currency)
                for line, source in zip(financial_lines, data["lines"])],
     ))
+    adj_bucket = projection.details.get("adjustments") or {}
+    raw_adjs = adj_bucket.get("claim") or adj_bucket.get("service_lines") or []
+    reconcile_adjustments = [
+        ClaimAdjustmentItem(
+            group_code=str(item["group_code"]),
+            reason_code=str(item["carc"]),
+            adjustment_amount=Decimal(str(item["amount"]["amount"])),
+            source_system="ERA_835",
+            source_reference=str(item.get("adjustment_id") or "") or None,
+        )
+        for item in raw_adjs
+        if item.get("group_code")
+        and item.get("carc")
+        and isinstance(item.get("amount"), dict)
+        and item["amount"].get("amount") is not None
+        and item.get("calculation_status") != "DUPLICATE_IDENTITY_NOT_APPLIED"
+    ]
     remittance = reconcile_claim_remittance(
         claim_id, financial.billed_amount_effective if consistency.currency_consistent else None,
-        financial.paid_amount_effective if consistency.currency_consistent else None, [],
+        financial.paid_amount_effective if consistency.currency_consistent else None, reconcile_adjustments,
     )
     return {
         "analysis_status": "COMPLETED",

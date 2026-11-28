@@ -286,20 +286,15 @@ class FederalIdrEligibilityAgent:
         # ---------------------------------------------------------------------
         # Fee Structure (CMS statutory fee schedule with effective date gating)
         # ---------------------------------------------------------------------
-        dispute_dt: Optional[date] = None
-        if request.dispute_filing_date:
-            dispute_dt = request.dispute_filing_date
-        elif request.date_of_service:
-            try:
-                dispute_dt = date.fromisoformat(str(request.date_of_service)[:10])
-            except (ValueError, TypeError):
-                dispute_dt = None
+        dispute_dt = request.dispute_filing_date
 
         admin_fee = calculate_federal_admin_fee(dispute_dt)
         if is_eligible:
             rationale.append(
-                f"Statutory Administrative Fee: ${admin_fee} per party per 45 CFR § 149.510(d)(2) "
-                f"(fee schedule for dispute date: {dispute_dt or 'effective June 11, 2026 onwards'})."
+                f"Administrative fee based on dispute initiation date {dispute_dt}: ${admin_fee} per party."
+                if dispute_dt else
+                f"Estimated administrative fee: ${admin_fee} per party for initiation on or after June 11, 2026. "
+                "No dispute initiation date is on file."
             )
 
         entity_fees = {

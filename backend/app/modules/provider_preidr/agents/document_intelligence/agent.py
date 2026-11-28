@@ -113,7 +113,7 @@ class DocumentIntelligenceAgent:
         entities: list[ExtractedEntity] = []
         financial_validation: dict[str, Any] | None = None
 
-        if doc_type == "EOB":
+        if doc_type in {"EOB", "ERA"}:
             try:
                 metadata_result = self.service.extract_metadata(extracted_docs, doc_type)
                 meta = metadata_result.get("metadata", {})

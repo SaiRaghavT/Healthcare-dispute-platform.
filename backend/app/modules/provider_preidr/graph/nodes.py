@@ -359,6 +359,12 @@ def node_a02_claim_analysis(state: ProviderPreIdrState) -> Dict[str, Any]:
             "financial_analysis": state.get("financial_analysis"),
         }
 
+    if not state.get("run_claim_analysis", False):
+        return {
+            "current_step": "a02_claim_analysis",
+            "halt_reason": "A02_EXPLICIT_OPT_IN_REQUIRED",
+        }
+
     # Connect to real A02 service orchestrator
     from backend.app.modules.provider_preidr.services.A02_claim_analysis import canonical_analysis_service
     from backend.app.modules.provider_preidr.models import CanonicalClaim

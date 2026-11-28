@@ -85,6 +85,7 @@ class ProviderPreIdrState(TypedDict, total=False):
     analysis_version: Optional[int]
     snapshot_hash: Optional[str]
     financial_analysis: Optional[Dict[str, Any]]
+    run_claim_analysis: bool
 
     # -------------------------------------------------------------------------
     # A03: Underpayment Detection

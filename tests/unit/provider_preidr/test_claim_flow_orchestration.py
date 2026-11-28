@@ -111,6 +111,7 @@ def test_workflow_executes_full_spine_to_underpayment(test_org_id, test_claim_id
             }
         ],
         "has_active_remittance": True,
+        "run_claim_analysis": True,
         "analysis_id": analysis_id,
         "snapshot_hash": snapshot_hash,
         "financial_analysis": {
@@ -328,6 +329,40 @@ def test_a03_workflow_requires_explicit_opt_in():
         "contractual_benchmark": {"rate_amount": "5000.00"},
         "run_underpayment_detection": True,
     }) == "a03_underpayment_detection"
+
+
+def test_a02_workflow_requires_explicit_opt_in(test_org_id, test_claim_id, monkeypatch):
+    """A01 -> A08 -> A09 -> bridge_remittance must NOT invoke A02 unless run_claim_analysis=True."""
+    graph = build_provider_preidr_graph()
+    fake_pdf = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF"
+
+    from tests.unit.provider_preidr.test_a08_document_intake import FakeDocumentService
+    from backend.app.modules.provider_preidr.agents.document_intake import agent as a08_mod
+    from backend.app.modules.provider_preidr.agents.document_intelligence import agent as a09_mod
+    from backend.app.modules.provider_preidr.services.A02_claim_analysis import canonical_analysis_service
+
+    fake_service = FakeDocumentService()
+    monkeypatch.setattr(a08_mod, "DocumentService", lambda: fake_service)
+    monkeypatch.setattr(a09_mod, "DocumentService", lambda: fake_service)
+
+    called = []
+    monkeypatch.setattr(
+        canonical_analysis_service,
+        "analyze_registered_claim",
+        lambda *args, **kwargs: called.append(True),
+    )
+
+    result = graph.invoke({
+        "organization_id": test_org_id,
+        "claim_id": test_claim_id,
+        "is_claim_registered": True,
+        "input_files": [{"content": fake_pdf, "file_name": "eob.pdf", "category": "EOB"}],
+        "has_active_remittance": True,
+    })
+
+    assert result["current_step"] == "bridge_remittance"
+    assert called == []
+    assert "analysis_id" not in result
 
 
 def test_a07_partitions_ineligible_claims_with_statutory_citation():

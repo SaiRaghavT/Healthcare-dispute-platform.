@@ -1,8 +1,10 @@
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from backend.app.modules.provider_preidr.models.claim_intake import ClaimIntake
 from backend.app.modules.provider_preidr.schemas.claim import NormalizedClaim
 from backend.app.modules.provider_preidr.schemas.validation import (
     ReferenceCandidate,
@@ -39,6 +41,57 @@ def _extract_external_id(
         return None
 
     return resource_id
+
+
+def build_saved_intake_reference_directory(
+    db: Session, claim: NormalizedClaim, intake: ClaimIntake,
+) -> ReferenceDirectory:
+    """Resolve generated Metro references against the receipt's linked master IDs."""
+    directory = ReferenceDirectory()
+
+    def linked_resource_id(reference, resource_type, linked_id):
+        if not linked_id or not reference or not reference.startswith(f"{resource_type}/"):
+            return None
+        resource_id = reference.split("/", 1)[1]
+        try:
+            return resource_id if UUID(resource_id) == linked_id else None
+        except ValueError:
+            return None
+
+    patient_key = linked_resource_id(claim.patient_reference, "Patient", intake.patient_id)
+    if patient_key:
+        rows = db.execute(text("""
+            SELECT patient_id, is_active FROM public.patient
+            WHERE patient_id = :patient_id
+              AND (organization_id IS NULL OR organization_id = :provider_id)
+        """), {"patient_id": intake.patient_id, "provider_id": intake.provider_organization_id}).mappings().all()
+        directory.patients[patient_key] = [
+            ReferenceCandidate(entity_id=row["patient_id"], is_active=row["is_active"])
+            for row in rows
+        ]
+
+    organization_ids = {
+        key: linked_id
+        for reference, linked_id in (
+            (claim.provider_reference, intake.provider_organization_id),
+            (claim.payer_reference, intake.payer_organization_id),
+        )
+        if (key := linked_resource_id(reference, "Organization", linked_id))
+    }
+    for key, linked_id in organization_ids.items():
+        rows = db.execute(text("""
+            SELECT organization_id, organization_type, is_active FROM public.organization
+            WHERE organization_id = :organization_id
+        """), {"organization_id": linked_id}).mappings().all()
+        directory.organizations[key] = [
+            ReferenceCandidate(
+                entity_id=row["organization_id"],
+                organization_type=row["organization_type"],
+                is_active=row["is_active"],
+            )
+            for row in rows
+        ]
+    return directory
 
 
 def build_reference_directory(
