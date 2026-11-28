@@ -26,13 +26,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.app.modules.provider_preidr.agents.document_intake.agent import (
+from backend.app.modules.provider_preidr.agents.a08_document_intake.agent import (
     DocumentIntakeAgent,
     a08_intake_node,
     run_a08_document_intake,
 )
-from backend.app.modules.provider_preidr.agents.document_intake.router import router as doc_router
-from backend.app.modules.provider_preidr.agents.document_intake.schemas import (
+from backend.app.modules.provider_preidr.agents.a08_document_intake.router import router as doc_router
+from backend.app.modules.provider_preidr.agents.a08_document_intake.schemas import (
     A08DocumentRecord,
     A08IntakeOutput,
     DocumentCategory,
@@ -603,7 +603,7 @@ def test_api_upload_and_claim_retrieval(test_app, monkeypatch):
     claim_id = uuid4()
 
     monkeypatch.setattr(
-        "backend.app.modules.provider_preidr.agents.document_intake.router.DocumentIntakeAgent",
+        "backend.app.modules.provider_preidr.agents.a08_document_intake.router.DocumentIntakeAgent",
         lambda: DocumentIntakeAgent(service=fake_service),
     )
 

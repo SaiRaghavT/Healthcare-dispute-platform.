@@ -50,9 +50,9 @@ def test_workflow_halts_before_a02_when_remittance_absent(test_org_id, test_clai
     from tests.unit.provider_preidr.test_a08_document_intake import FakeDocumentService
 
     fake_service = FakeDocumentService()
-    from backend.app.modules.provider_preidr.agents.document_intake import agent as a08_mod
-    from backend.app.modules.provider_preidr.agents.document_intelligence import agent as a09_mod
-    from backend.app.modules.provider_preidr.agents.evidence_readiness import agent as a10_mod
+    from backend.app.modules.provider_preidr.agents.a08_document_intake import agent as a08_mod
+    from backend.app.modules.provider_preidr.agents.a09_document_intelligence import agent as a09_mod
+    from backend.app.modules.provider_preidr.agents.a10_evidence_readiness import agent as a10_mod
     monkeypatch.setattr(a08_mod, "DocumentService", lambda: fake_service)
     monkeypatch.setattr(a09_mod, "DocumentService", lambda: fake_service)
     monkeypatch.setattr(a10_mod, "DocumentService", lambda: fake_service)
@@ -88,9 +88,9 @@ def test_workflow_executes_full_spine_to_underpayment(test_org_id, test_claim_id
     from tests.unit.provider_preidr.test_a08_document_intake import FakeDocumentService
 
     fake_service = FakeDocumentService()
-    from backend.app.modules.provider_preidr.agents.document_intake import agent as a08_mod
-    from backend.app.modules.provider_preidr.agents.document_intelligence import agent as a09_mod
-    from backend.app.modules.provider_preidr.agents.evidence_readiness import agent as a10_mod
+    from backend.app.modules.provider_preidr.agents.a08_document_intake import agent as a08_mod
+    from backend.app.modules.provider_preidr.agents.a09_document_intelligence import agent as a09_mod
+    from backend.app.modules.provider_preidr.agents.a10_evidence_readiness import agent as a10_mod
     monkeypatch.setattr(a08_mod, "DocumentService", lambda: fake_service)
     monkeypatch.setattr(a09_mod, "DocumentService", lambda: fake_service)
     monkeypatch.setattr(a10_mod, "DocumentService", lambda: fake_service)

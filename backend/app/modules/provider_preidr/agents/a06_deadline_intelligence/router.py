@@ -18,7 +18,7 @@ from backend.app.modules.provider_preidr.models.deadline_assessment import Deadl
 
 from .assessment_repository import EVENT_INPUT_FIELDS, resolve_workflow_events, save_assessment
 from backend.app.modules.provider_preidr.services.provider_context import ProviderContext, get_provider_context, require_active_dispute_party
-from backend.app.modules.provider_preidr.services.document_processing.repository import DocumentRepository
+from backend.app.modules.provider_preidr.services.A08_document_processing.repository import DocumentRepository
 
 from backend.app.modules.provider_preidr.agents.a06_deadline_intelligence.agent import (
     DeadlineIntelligenceAgent,

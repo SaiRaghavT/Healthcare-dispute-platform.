@@ -339,6 +339,17 @@ class VerifiedContractBenchmark(UnderpaymentBaseSchema):
     benchmark_id: UUID
     benchmark_version: int = Field(ge=1)
 
+    # Tenant and reviewer provenance are optional for reading legacy records.
+    # Production A03 retrieval scopes by organization and requires reviewer
+    # provenance before a record can be used as a verified benchmark.
+    organization_id: UUID | None = None
+    verified_by: UUID | None = None
+    verified_at: datetime | None = None
+
+    source_page: int | None = Field(default=None, ge=1)
+    source_chunk_id: str | None = Field(default=None, max_length=256)
+    source_text: str | None = None
+
     source_type: BenchmarkSourceType
     verification_status: BenchmarkVerificationStatus
 

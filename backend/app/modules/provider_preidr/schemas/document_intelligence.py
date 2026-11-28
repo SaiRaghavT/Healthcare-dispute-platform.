@@ -1,6 +1,6 @@
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend.app.modules.provider_preidr.services.document_intelligence.retrieval_scope import (
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.retrieval_scope import (
     validate_retrieval_scope,
 )
 
