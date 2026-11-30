@@ -668,69 +668,13 @@ def test_60_agent_full_pipeline_eligible():
     assert batch.qualified_line_item_count == 2
 
 
-def test_61_api_generate_and_review_workflow():
-    payload = {
-        "tenant_id": "tenant-test-api",
-        "use_llm_assist": False,
-        "claims": [
-            {
-                "claim_id": "clm-api-1",
-                "provider_npi": "1992837465",
-                "payer_id": "PAYER-BCBS",
-                "patient_id": "p1",
-                "encounter_id": "e1",
-                "open_negotiation_start_date": "2026-11-10",
-                "open_negotiation_end_date": "2026-12-23",
-                "is_idr_eligible": True,
-                "statutory_regime": "FEDERAL_NSA",
-                "lines": [
-                    {
-                        "line_id": "l-api-1",
-                        "claim_id": "clm-api-1",
-                        "line_number": 1,
-                        "service_code": "99285",
-                        "service_date": "2026-11-05",
-                    }
-                ],
-            }
-        ],
-    }
-
-    # 1. POST /generate
-    res = client.post(
+def test_61_batch_api_does_not_trust_the_tenant_header():
+    response = client.post(
         "/api/v1/provider-preidr/batching/generate",
-        json=payload,
+        json={"tenant_id": "tenant-test-api", "claims": []},
         headers={"X-Tenant-ID": "tenant-test-api"},
     )
-    assert res.status_code == 200
-    data = res.json()
-    assessment_id = data["assessment_id"]
-    assert len(data["proposed_batches"]) == 1
-    assert data["proposed_batches"][0]["status"] == "ELIGIBLE"
-
-    # 2. GET /{assessment_id}
-    res_get = client.get(
-        f"/api/v1/provider-preidr/batching/{assessment_id}",
-        headers={"X-Tenant-ID": "tenant-test-api"},
-    )
-    assert res_get.status_code == 200
-    assert res_get.json()["assessment_id"] == assessment_id
-
-    # 3. Tenant Isolation Check: accessing from different tenant returns 404
-    res_iso = client.get(
-        f"/api/v1/provider-preidr/batching/{assessment_id}",
-        headers={"X-Tenant-ID": "different-tenant"},
-    )
-    assert res_iso.status_code == 404
-
-    # 4. POST /{assessment_id}/review
-    res_rev = client.post(
-        f"/api/v1/provider-preidr/batching/{assessment_id}/review",
-        json={"reviewer_decision": "APPROVED", "reviewer_notes": "Reviewed and confirmed compliant."},
-        headers={"X-Tenant-ID": "tenant-test-api"},
-    )
-    assert res_rev.status_code == 200
-    assert res_rev.json()["proposed_batches"][0]["human_review_status"] == "APPROVED"
+    assert response.status_code == 401
 
 
 def test_62_langgraph_invocation_only_when_explicitly_requested():
@@ -755,100 +699,16 @@ def test_62_langgraph_invocation_only_when_explicitly_requested():
     assert next_step_active == "a07_batching_intelligence"
 
 
-def test_64_langgraph_node_invokes_ollama_when_enabled(monkeypatch):
-    """Verify that setting use_ollama_batching=True in workflow state actually invokes Ollama."""
+def test_64_single_claim_graph_does_not_generate_batches():
     from backend.app.modules.provider_preidr.graph.nodes import node_a07_batching_intelligence
-    from backend.app.modules.provider_preidr.agents.a07_batching_intelligence.agent import a07_agent
 
-    captured = {}
-
-    def mock_generate_batches(req):
-        captured["use_llm_assist"] = req.use_llm_assist
-        captured["tenant_id"] = req.tenant_id
-        # Call underlying service with a mocked grouper caller
-        return a07_agent.service.generate_and_validate_batches(req)
-
-    monkeypatch.setattr(a07_agent, "generate_batches", mock_generate_batches)
-
-    # 1. Deterministic mode (use_ollama_batching=False)
-    state_det = {
-        "organization_id": "org-test",
-        "claim_id": "claim-001",
+    result = node_a07_batching_intelligence({
         "run_batching_intelligence": True,
-        "is_idr_eligible": True,
-        "idr_statutory_regime": "FEDERAL_NSA",
-        "use_ollama_batching": False,
-        "canonical_claim": {
-            "billing_npi": "1992837465",
-            "payer_id": "PAYER-001",
-            "lines": [{"line_id": "l1", "service_code": "99285", "service_date": "2026-11-10"}],
-        },
-    }
-    res_det = node_a07_batching_intelligence(state_det)
-    assert captured.get("use_llm_assist") is False
-    assert res_det["batching_llm_metadata"]["used_ai"] is False
-
-    # 2. Ollama mode (use_ollama_batching=True)
-    state_ollama = dict(state_det)
-    state_ollama["use_ollama_batching"] = True
-
-    # Mock Ollama custom caller to verify invocation
-    def mock_ollama_caller(sys_prompt, user_prompt):
-        captured["ollama_called"] = True
-        return json.dumps({
-            "proposed_groups": [
-                {
-                    "candidate_group_id": "cg-node-1",
-                    "claim_ids": ["claim-001"],
-                    "line_ids": ["l1"],
-                    "proposed_similarity_pathway": "SAME_OR_COMPARABLE_SERVICE_CODE",
-                    "explanation": "Grouped by Ollama via LangGraph node",
-                }
-            ],
-            "unassigned_claim_ids": [],
-            "review_required_items": [],
-        })
-
-    monkeypatch.setattr(a07_agent.service.grouper, "custom_caller", mock_ollama_caller)
-    res_ollama = node_a07_batching_intelligence(state_ollama)
-
-    assert captured.get("use_llm_assist") is True
-    assert captured.get("ollama_called") is True
-    assert res_ollama["batching_llm_metadata"]["used_ai"] is True
-    assert res_ollama["proposed_batches_count"] == 1
-
-
-def test_65_langgraph_node_ollama_failure_fallback(monkeypatch):
-    """Verify that if Ollama raises an error or times out, LangGraph node falls back deterministically."""
-    from backend.app.modules.provider_preidr.graph.nodes import node_a07_batching_intelligence
-    from backend.app.modules.provider_preidr.agents.a07_batching_intelligence.agent import a07_agent
-
-    def failing_ollama_caller(sys_prompt, user_prompt):
-        raise TimeoutError("Ollama service timed out after 30s")
-
-    monkeypatch.setattr(a07_agent.service.grouper, "custom_caller", failing_ollama_caller)
-
-    state = {
-        "organization_id": "org-fallback-test",
-        "claim_id": "claim-fallback-1",
-        "run_batching_intelligence": True,
-        "is_idr_eligible": True,
-        "idr_statutory_regime": "FEDERAL_NSA",
         "use_ollama_batching": True,
-        "canonical_claim": {
-            "billing_npi": "1992837465",
-            "payer_id": "PAYER-001",
-            "lines": [{"line_id": "l1", "service_code": "99285", "service_date": "2026-11-10"}],
-        },
-    }
-
-    res = node_a07_batching_intelligence(state)
-    assert res["current_step"] == "a07_batching_intelligence"
-    assert res["proposed_batches_count"] == 1
-    assert res["batching_llm_metadata"]["used_ai"] is False
-    assert res["batching_llm_metadata"]["fallback_used"] is True
-    assert "error" in res["batching_llm_metadata"]
-
+        "claim_id": "synthetic-claim",
+    })
+    assert result["batching_status"] == "UNRESOLVED"
+    assert result["batching_assessment_id"] is None
 
 
 def test_63_batch_persistence_roundtrip():
