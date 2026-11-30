@@ -394,7 +394,7 @@ def node_a02_claim_analysis(state: ProviderPreIdrState) -> Dict[str, Any]:
                     db,
                     canonical_claim_id=claim_id,
                     provider_id=org_id,
-                    user_id=None,
+                    user_id=state.get("actor_user_id"),
                 )
                 res_dict = analysis_row.result or {}
                 fin_dict = res_dict.get("financial", {})
@@ -446,7 +446,7 @@ def node_a03_underpayment_detection(state: ProviderPreIdrState) -> Dict[str, Any
     Performs deterministic Decimal calculation without recalculating A02 financials.
     Persists UnderpaymentAssessment atomically when database is available.
     """
-    if state.get("run_underpayment_detection") is False:
+    if not state.get("run_underpayment_detection"):
         return {
             "current_step": "a03_underpayment_detection",
             "underpayment_status": "SKIPPED",
@@ -454,7 +454,6 @@ def node_a03_underpayment_detection(state: ProviderPreIdrState) -> Dict[str, Any
 
     snapshot_hash = state.get("snapshot_hash")
     analysis_id = state.get("analysis_id")
-    benchmark = state.get("contractual_benchmark")
     org_id = state.get("organization_id")
 
     if not analysis_id or not snapshot_hash:
@@ -492,28 +491,36 @@ def node_a03_underpayment_detection(state: ProviderPreIdrState) -> Dict[str, Any
                 UnderpaymentAssessmentStatus,
             )
             from decimal import Decimal
+            from backend.app.modules.provider_preidr.models.canonical_claim import CanonicalClaim, CanonicalClaimAnalysis
+            from sqlalchemy import select
+
+            analysis = db.scalar(
+                select(CanonicalClaimAnalysis).join(
+                    CanonicalClaim,
+                    CanonicalClaim.canonical_claim_id == CanonicalClaimAnalysis.canonical_claim_id,
+                ).where(
+                    CanonicalClaim.provider_organization_id == org_id,
+                    CanonicalClaim.canonical_claim_id == state.get("claim_id"),
+                    CanonicalClaimAnalysis.analysis_id == analysis_id,
+                    CanonicalClaimAnalysis.analysis_version == state.get("analysis_version"),
+                    CanonicalClaimAnalysis.source_snapshot_hash == snapshot_hash,
+                )
+            )
+            if analysis is None or analysis.result.get("analysis_status") != "COMPLETED":
+                return {
+                    "current_step": "a03_underpayment_detection",
+                    "underpayment_status": "BLOCKED",
+                    "halt_reason": "MATCHING_COMPLETED_A02_SNAPSHOT_REQUIRED",
+                    "underpayment_findings": [],
+                }
 
             benchmark_repo = DatabaseContractualBenchmarkRepository(db)
             service = UnderpaymentService(benchmark_repository=benchmark_repo)
             
-            assessment_response = None
             analysis_kind = "CANONICAL_CLAIM"
-            try:
-                assessment_response = service.assess_by_analysis_id(
-                    db,
-                    analysis_id=analysis_id,
-                    analysis_kind="CANONICAL_CLAIM",
-                )
-            except Exception:
-                try:
-                    assessment_response = service.assess_by_analysis_id(
-                        db,
-                        analysis_id=analysis_id,
-                        analysis_kind="LEGACY",
-                    )
-                    analysis_kind = "LEGACY"
-                except Exception:
-                    assessment_response = None
+            assessment_response = service.assess_by_analysis_id(
+                db, analysis_id=analysis_id, analysis_kind=analysis_kind,
+            )
 
             if assessment_response is not None:
                 persisted, _ = persist_underpayment_assessment(
@@ -522,6 +529,8 @@ def node_a03_underpayment_detection(state: ProviderPreIdrState) -> Dict[str, Any
                     provider_organization_id=org_id,
                     analysis_kind=analysis_kind,
                 )
+                if managed_session:
+                    db.commit()
                 has_underpayment = any(
                     getattr(f, "finding_type", None) == UnderpaymentFindingType.POTENTIAL_UNDERPAYMENT
                     for f in assessment_response.findings
@@ -533,6 +542,7 @@ def node_a03_underpayment_detection(state: ProviderPreIdrState) -> Dict[str, Any
                 return {
                     "current_step": "a03_underpayment_detection",
                     "underpayment_assessment_id": persisted.assessment_id,
+                    "underpayment_assessment_version": persisted.assessment_version,
                     "underpayment_status": "POTENTIAL_UNDERPAYMENT_DETECTED" if has_underpayment else (
                         "NO_UNDERPAYMENT" if assessment_response.status == UnderpaymentAssessmentStatus.COMPLETED else str(assessment_response.status.value)
                     ),
@@ -550,65 +560,18 @@ def node_a03_underpayment_detection(state: ProviderPreIdrState) -> Dict[str, Any
                     ],
                     "underpayment_assessment_response": assessment_response.model_dump(mode="json"),
                 }
-        except Exception as exc:
-            logger.info(f"A03 database assessment fell back to state calculation: {exc}")
+        except Exception:
+            logger.exception("A03 persisted assessment failed")
         finally:
             if managed_session and db is not None:
                 db.close()
 
-    if not benchmark:
-        return {
-            "current_step": "a03_underpayment_detection",
-            "underpayment_status": "INSUFFICIENT_DATA",
-            "halt_reason": "CONTRACTUAL_BENCHMARK_REQUIRED",
-            "underpayment_findings": [],
-        }
-
-    # Deterministic Decimal math check
-    from decimal import Decimal
-    try:
-        benchmark_source = benchmark.get("source", "CONTRACT_FEE_SCHEDULE")
-        # CMS PUF and peer averages are strictly reference signals, not proof of contractual underpayment
-        if benchmark_source in ("CMS_PUF", "PEER_AVERAGE", "HISTORICAL_REFERENCE"):
-            return {
-                "current_step": "a03_underpayment_detection",
-                "underpayment_status": "REFERENCE_SIGNAL_ONLY",
-                "potential_underpayment_amount": "0.00",
-                "underpayment_findings": [
-                    {
-                        "finding_type": "REFERENCE_SIGNAL",
-                        "source": benchmark_source,
-                        "rate_amount": str(benchmark.get("rate_amount", "0.00")),
-                        "provenance_snapshot_hash": snapshot_hash,
-                        "note": "CMS PUF and peer averages are reference signals, not proof of underpayment.",
-                    }
-                ],
-            }
-
-        benchmark_amount = Decimal(str(benchmark.get("rate_amount", "0.00")))
-        allowed_amount = Decimal(str(state.get("financial_analysis", {}).get("total_allowed", "0.00")))
-        diff = benchmark_amount - allowed_amount
-        underpaid = diff if diff > Decimal("0.00") else Decimal("0.00")
-
-        return {
-            "current_step": "a03_underpayment_detection",
-            "underpayment_status": "POTENTIAL_UNDERPAYMENT_DETECTED" if underpaid > 0 else "NO_UNDERPAYMENT",
-            "potential_underpayment_amount": str(underpaid),
-            "underpayment_findings": [
-                {
-                    "finding_type": "CONTRACTUAL_DIFFERENCE",
-                    "benchmark_amount": str(benchmark_amount),
-                    "allowed_amount": str(allowed_amount),
-                    "underpayment_amount": str(underpaid),
-                    "provenance_snapshot_hash": snapshot_hash,
-                }
-            ],
-        }
-    except Exception as exc:
-        return {
-            "current_step": "a03_underpayment_detection",
-            "errors": state.get("errors", []) + [f"A03 Detection error: {exc}"],
-        }
+    return {
+        "current_step": "a03_underpayment_detection",
+        "underpayment_status": "BLOCKED",
+        "halt_reason": "PERSISTED_A03_ASSESSMENT_REQUIRED",
+        "underpayment_findings": [],
+    }
 
 
 def node_a04_carc_rarc(state: ProviderPreIdrState) -> Dict[str, Any]:
@@ -920,175 +883,18 @@ def node_a06_deadline_intelligence(state: ProviderPreIdrState) -> Dict[str, Any]
 
 
 def node_a07_batching_intelligence(state: ProviderPreIdrState) -> Dict[str, Any]:
-    """
-    Agent A07: Batching Intelligence Node.
-    
-    Evaluates claims for batched dispute eligibility under 45 CFR § 149.510(c)(3)
-    and CMS FY2026 Batching Guidance (50 line item ceiling, 3 similar-condition pathways).
-    Only executes when explicitly requested via run_batching_intelligence=True.
-    """
-    if not state.get("run_batching_intelligence"):
-        return {
-            "current_step": "a07_batching_intelligence",
-            "batching_status": "SKIPPED",
-            "proposed_batches_count": 0,
-            "batched_groups": [],
-            "incompatible_batch_claims": [],
-        }
-
-    from datetime import date
-    from backend.app.modules.provider_preidr.agents.a07_batching_intelligence.agent import a07_agent
-    from backend.app.modules.provider_preidr.agents.a07_batching_intelligence.schemas import (
-        BatchCandidateClaim,
-        BatchCandidateClaimLine,
-        BatchGenerationRequest,
-    )
-
-    org_id = state.get("organization_id")
-    claim_id = state.get("claim_id")
-    tenant_str = str(org_id) if org_id else "default-tenant"
-
-    canonical = state.get("canonical_claim") or {}
-    lines_data = canonical.get("lines", []) or (state.get("raw_payload", {}) or {}).get("lines", [])
-    
-    candidate_lines = []
-    for idx, l in enumerate(lines_data, start=1):
-        s_date = l.get("service_date")
-        parsed_date = date.fromisoformat(str(s_date)) if s_date else date.today()
-        candidate_lines.append(
-            BatchCandidateClaimLine(
-                line_id=str(l.get("line_id", f"line-{idx}")),
-                claim_id=str(claim_id or "claim-001"),
-                line_number=l.get("line_number", idx),
-                service_code=str(l.get("service_code", "99285")),
-                service_description=str(l.get("service_description", "")),
-                service_date=parsed_date,
-                modifiers=l.get("modifiers", []),
-            )
-        )
-
-    if not candidate_lines:
-        candidate_lines.append(
-            BatchCandidateClaimLine(
-                line_id=f"line-{claim_id or '001'}-1",
-                claim_id=str(claim_id or "claim-001"),
-                line_number=1,
-                service_code="99285",
-                service_description="Emergency department visit",
-                service_date=date.today(),
-            )
-        )
-
-    # Extract A05 Federal IDR Eligibility (ISSUE-07: 3 Distinct States: ELIGIBLE, INELIGIBLE, UNASSESSED)
-    is_idr_eligible = state.get("is_idr_eligible")
-    statutory_regime = state.get("idr_statutory_regime")
-    ineligibility_reason = None
-    if is_idr_eligible is True:
-        eligibility_status = "ELIGIBLE"
-    elif is_idr_eligible is False:
-        eligibility_status = "INELIGIBLE"
-        elig_analysis = state.get("idr_eligibility_analysis") or {}
-        ineligibility_reason = elig_analysis.get("unresolved_reason") or "Claim confirmed ineligible for Federal IDR"
-    else:
-        eligibility_status = "UNASSESSED"
-
-    # Extract A06 Deadline & Timing Assessment (ISSUE-10)
-    deadline_analysis = state.get("deadline_analysis") or {}
-    a06_assessment_id = deadline_analysis.get("agent_id") or str(claim_id)
-
-    # Resolve open negotiation milestone dates from A06 milestones
-    on_start = None
-    on_end = None
-    milestones = state.get("deadline_milestones") or deadline_analysis.get("milestones") or []
-    for m in milestones:
-        m_name = (m.get("milestone_name") or "").upper()
-        m_stage = (m.get("stage") or "").upper()
-        if "OPEN_NEGOTIATION" in m_name or m_stage == "OPEN_NEGOTIATION":
-            try:
-                if m.get("trigger_date"):
-                    on_start = date.fromisoformat(str(m["trigger_date"]))
-                if m.get("due_date"):
-                    on_end = date.fromisoformat(str(m["due_date"]))
-            except (ValueError, TypeError):
-                pass
-            break
-
-    # If open negotiation is explicitly in state, respect it
-    if not on_start and state.get("open_negotiation_start_date"):
-        try:
-            on_start = date.fromisoformat(str(state.get("open_negotiation_start_date")))
-        except (ValueError, TypeError):
-            pass
-    if not on_end and state.get("open_negotiation_end_date"):
-        try:
-            on_end = date.fromisoformat(str(state.get("open_negotiation_end_date")))
-        except (ValueError, TypeError):
-            pass
-
-    # Extract cooling-off assessment from A06
-    cooling_off = deadline_analysis.get("cooling_off_assessment") or {}
-    is_cooling_off_active = cooling_off.get("is_prohibited")
-    cooling_start = None
-    cooling_end = None
-    cooling_basis = cooling_off.get("prohibition_basis")
-    cooling_rule = cooling_off.get("statutory_citation")
-    if cooling_off.get("determination_date"):
-        try:
-            cooling_start = date.fromisoformat(str(cooling_off["determination_date"]))
-        except (ValueError, TypeError):
-            pass
-    if cooling_off.get("prohibition_end_date"):
-        try:
-            cooling_end = date.fromisoformat(str(cooling_off["prohibition_end_date"]))
-        except (ValueError, TypeError):
-            pass
-
-    claim = BatchCandidateClaim(
-        claim_id=str(claim_id or "claim-001"),
-        provider_npi=str(canonical.get("billing_npi", "1992837465")),
-        payer_id=str(canonical.get("payer_id", "PAYER-001")),
-        plan_id=canonical.get("plan_id"),
-        patient_id=str(canonical.get("patient_id", "patient-001")),
-        encounter_id=str(canonical.get("encounter_id", "enc-001")),
-        open_negotiation_start_date=on_start,
-        open_negotiation_end_date=on_end,
-        a06_assessment_id=a06_assessment_id,
-        is_idr_eligible=is_idr_eligible,
-        eligibility_status=eligibility_status,
-        statutory_regime=statutory_regime,
-        ineligibility_reason=ineligibility_reason,
-        is_cooling_off_active=is_cooling_off_active,
-        cooling_off_start_date=cooling_start,
-        cooling_off_end_date=cooling_end,
-        cooling_off_statutory_basis=cooling_basis,
-        cooling_off_rule_id=cooling_rule,
-        lines=candidate_lines,
-    )
-
-    use_ollama = bool(state.get("use_ollama_batching", False))
-    req = BatchGenerationRequest(
-        tenant_id=tenant_str,
-        claims=[claim],
-        use_llm_assist=use_ollama,
-    )
-
-    try:
-        assessment = a07_agent.generate_batches(req)
-        return {
-            "current_step": "a07_batching_intelligence",
-            "batching_assessment_id": assessment.assessment_id,
-            "batching_status": assessment.proposed_batches[0].status.value if assessment.proposed_batches else (
-                "UNRESOLVED" if assessment.unresolved_claims else ("INELIGIBLE" if assessment.incompatible_claims else "SKIPPED")
-            ),
-            "proposed_batches_count": len(assessment.proposed_batches),
-            "batched_groups": [b.model_dump(mode="json") for b in assessment.proposed_batches],
-            "incompatible_batch_claims": [c.model_dump(mode="json") for c in assessment.incompatible_claims],
-            "unresolved_batch_claims": [c.model_dump(mode="json") for c in assessment.unresolved_claims],
-            "batching_llm_metadata": assessment.llm_metadata,
-        }
-    except Exception as e:
-        logger.warning(f"A07 batching node failed: {e}")
-        return {
-            "current_step": "a07_batching_intelligence",
-            "errors": state.get("errors", []) + [f"A07 Error: {e}"],
-        }
+    """Fail closed until authorized, persisted batching candidates are available."""
+    requested = state.get("run_batching_intelligence", False)
+    return {
+        "current_step": "a07_batching_intelligence",
+        "batching_assessment_id": None,
+        "batching_status": "UNRESOLVED" if requested else "SKIPPED",
+        "proposed_batches_count": 0,
+        "batched_groups": [],
+        "incompatible_batch_claims": [],
+        "unresolved_batch_claims": ([{
+            "claim_id": str(state["claim_id"]),
+            "status": "UNASSESSED",
+            "reason": "Authorized persisted batching candidates are required.",
+        }] if requested and state.get("claim_id") else []),
+    }

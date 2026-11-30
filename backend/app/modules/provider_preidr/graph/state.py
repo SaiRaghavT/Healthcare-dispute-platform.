@@ -18,6 +18,7 @@ class ProviderPreIdrState(TypedDict, total=False):
     claim_version: int
     raw_payload: Optional[Dict[str, Any]]
     db_session: Optional[Any]
+    actor_user_id: Optional[UUID]
     
     # -------------------------------------------------------------------------
     # A01: Claim Intake & Validation
@@ -92,6 +93,8 @@ class ProviderPreIdrState(TypedDict, total=False):
     # -------------------------------------------------------------------------
     contractual_benchmark: Optional[Dict[str, Any]]
     underpayment_status: Optional[str]
+    underpayment_assessment_id: Optional[UUID]
+    underpayment_assessment_version: Optional[int]
     potential_underpayment_amount: Optional[str]
     underpayment_findings: List[Dict[str, Any]]
     run_underpayment_detection: bool
@@ -139,6 +142,7 @@ class ProviderPreIdrState(TypedDict, total=False):
     proposed_batches_count: Optional[int]
     batched_groups: List[Dict[str, Any]]
     incompatible_batch_claims: List[Dict[str, Any]]
+    unresolved_batch_claims: List[Dict[str, Any]]
     batching_llm_metadata: Optional[Dict[str, Any]]
     run_batching_intelligence: bool
     use_ollama_batching: Optional[bool]
