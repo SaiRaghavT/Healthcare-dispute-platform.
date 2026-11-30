@@ -20,7 +20,7 @@ from backend.app.modules.provider_preidr.agents.a01_claim_intake.duplicate_detec
 from backend.app.modules.provider_preidr.agents.a01_claim_intake import r4_policy as policy
 from backend.app.modules.provider_preidr.schemas.api import ClaimIntakeRequest, NormalizedClaimResponse
 from backend.app.modules.provider_preidr.schemas.validation import ReferenceCandidate, ReferenceDirectory, RelatedResourceCandidate
-from backend.app.modules.provider_preidr.models import ClaimIntake
+from backend.app.modules.provider_preidr.models import CanonicalClaim, ClaimIntake
 from backend.app.modules.provider_preidr.services.A01_claim_intake import canonical_claim_service as service
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures/provider_preidr/a01_fhir_r4_synthetic"
@@ -232,7 +232,7 @@ def test_import_endpoint_captures_original_body_and_does_not_create_dispute(monk
         assert response.status_code == 201
         assert captured["original_body"] == body
         assert captured["payload"] == policy.parse_original_request(body)["claim"]
-        assert captured["auto_register"] is True
+        assert "auto_register" not in captured
         db.add.assert_not_called()
     finally:
         app.dependency_overrides.clear(); app.dependency_overrides.update(original)
@@ -252,12 +252,22 @@ def test_real_a01_import_to_registration_with_mocked_storage_and_trusted_referen
     db.add.side_effect = add
     intake = service.import_external_claim(db, provider_id=provider, user_id=uuid4(),
         source_system=SOURCE, payload=payload, original_body=body)
-    assert intake.intake_status == "PENDING_REVIEW"
+    assert intake.intake_status == "APPROVED"
     assert intake.target_dispute_id is None and intake.linked_dispute_id is None
     assert intake.validation_result["_a01_source"]["original_request"].encode() == body
     assert service._original_source(intake) == payload
-    db.scalar.side_effect = [intake, None]
-    canonical = service.register_canonical_claim(db, provider_id=provider, user_id=uuid4(), intake_id=intake.intake_id)
+    # Clean claim is automatically registered as CanonicalClaim in the same transaction
+    canonical_candidates = [row for row in added if isinstance(row, CanonicalClaim)]
+    assert len(canonical_candidates) == 1
+    canonical = canonical_candidates[0]
+    assert canonical.source_claim_id == payload["id"]
+    assert canonical.source_payload_sha256 == policy.source_digest(payload)
+    assert canonical.normalized_claim["provenance"]["original_request_sha256"] == hashlib.sha256(body).hexdigest()
+    assert canonical.normalized_claim["allowed_amount"] is None and canonical.normalized_claim["paid_amount"] is None
+    db.scalars.return_value.all.return_value = [intake]
+    assert service.import_external_claim(db, provider_id=provider, user_id=uuid4(),
+        source_system=SOURCE, payload=payload, original_body=body) is intake
+    assert len([row for row in added if isinstance(row, CanonicalClaim)]) == 1
     assert canonical.source_claim_id == payload["id"]
     assert canonical.source_payload_sha256 == policy.source_digest(payload)
     assert canonical.normalized_claim["provenance"]["original_request_sha256"] == hashlib.sha256(body).hexdigest()

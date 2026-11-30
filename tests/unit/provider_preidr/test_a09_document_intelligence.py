@@ -367,3 +367,96 @@ def test_a09_with_llm_semantic_extraction():
     assert fields.get("carc") == "45"
     assert fields.get("rarc") == "N56"
 
+
+def test_classifier_recognizes_era_remittance_advice_documents():
+    from backend.app.modules.provider_preidr.services.document_intelligence.document_classifier import (
+        DocumentClassifier,
+    )
+
+    classifier = DocumentClassifier()
+    docs = [
+        Document(
+            page_content=(
+                "Payer Remittance Advice\n"
+                "Claim-level service adjudication\n"
+                "Payer control PCLM-12345\n"
+                "Billed $685.00 Allowed $548.00 Paid $438.40"
+            ),
+            metadata={"page": 1},
+        )
+    ]
+    result = classifier.classify(docs)
+    assert result["document_type"] == "ERA"
+    assert result["confidence"] >= 0.75
+    assert result["requires_review"] is False
+
+
+def test_classifier_keeps_ordinary_contract_distinct_from_eob_and_era():
+    from backend.app.modules.provider_preidr.services.document_intelligence.document_classifier import (
+        DocumentClassifier,
+    )
+
+    classifier = DocumentClassifier()
+    docs = [
+        Document(
+            page_content=(
+                "Participating Provider Agreement and Fee Schedule.\n"
+                "Reimbursement rate is 110% of Medicare.\n"
+                "Contract effective date: 2026-01-01."
+            ),
+            metadata={"page": 1},
+        )
+    ]
+    result = classifier.classify(docs)
+    assert result["document_type"] == "CONTRACT"
+    assert result["document_type"] not in {"EOB", "ERA"}
+    assert result["requires_review"] is False
+
+
+def test_classifier_flags_low_confidence_or_ambiguous_documents():
+    from backend.app.modules.provider_preidr.services.document_intelligence.document_classifier import (
+        DocumentClassifier,
+    )
+
+    classifier = DocumentClassifier()
+    # Low-confidence single match
+    low_conf = classifier.classify([Document(page_content="Fee schedule addendum only.", metadata={"page": 1})])
+    assert low_conf["confidence"] < 0.5
+    assert low_conf["requires_review"] is True
+
+    # Ambiguous tie between CONTRACT (1) and CLAIM_FORM (1)
+    ambiguous = classifier.classify([Document(page_content="Fee schedule with place of service details.", metadata={"page": 1})])
+    assert ambiguous["document_type"] == "OTHER"
+    assert ambiguous["confidence"] == 0.0
+    assert ambiguous["requires_review"] is True
+
+    # Unknown content
+    unknown = classifier.classify([Document(page_content="Unstructured scanned memo with no taxonomy terms.", metadata={"page": 1})])
+    assert unknown["document_type"] == "OTHER"
+    assert unknown["requires_review"] is True
+
+
+def test_metadata_extraction_runs_only_for_valid_eob_or_era_classification():
+    from backend.app.modules.provider_preidr.services.document_intelligence.document_intelligence_service import (
+        DocumentIntelligenceService,
+    )
+
+    service = DocumentIntelligenceService()
+    docs = [
+        Document(
+            page_content="Payer Remittance Advice\nClaim Number: MHC5-CLM-100\nBilled Amount: $500.00\nAllowed Amount: $400.00\nPaid Amount: $320.00\nPatient Responsibility: $80.00",
+            metadata={"page": 1},
+        )
+    ]
+    era_meta = service.extract_metadata(docs, "ERA")
+    assert era_meta["document_type"] == "EOB"
+    assert era_meta["metadata"]["claim_number"] == "MHC5-CLM-100"
+    assert era_meta["metadata"]["paid_amount"] == Decimal("320.00")
+
+    with pytest.raises(ValueError, match="not yet supported"):
+        service.extract_metadata(docs, "CONTRACT")
+
+    with pytest.raises(ValueError, match="not yet supported"):
+        service.extract_metadata(docs, "OTHER")
+
+

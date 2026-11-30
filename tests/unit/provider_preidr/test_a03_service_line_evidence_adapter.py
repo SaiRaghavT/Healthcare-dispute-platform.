@@ -897,3 +897,79 @@ def test_does_not_use_claim_level_financial_totals_as_line_evidence():
     assert result.payment_evidence[0].actual_allowed_amount == (
         Decimal("150.00")
     )
+
+
+def test_accepts_omitted_472_date_across_multiple_claims_when_unique_source_line_has_date():
+    """When X12 SVC omits DTM*472, unique CPT lines with verified A02 dates resolve."""
+    for idx, (code, amt_allowed, amt_paid) in enumerate(
+        [("80053", "116.00", "92.80"), ("99223", "520.00", "416.00")], start=1
+    ):
+        analysis = _analysis(
+            lines=[
+                {
+                    "line_number": 1,
+                    "service_code": code,
+                    "service_date": SERVICE_DATE,
+                    "currency": "USD",
+                }
+            ]
+        )
+        svc_line = _service_line(
+            procedure_code=code,
+            allowed_amount=amt_allowed,
+            paid_amount=amt_paid,
+        )
+        svc_line["service_line_adjudication_id"] = f"svc-no-date-{idx}"
+        svc_line["dates"] = []
+        adj = _accepted_adjudication(service_lines=[svc_line])
+
+        result = adapt_service_line_evidence(
+            analysis,
+            _validation(accepted_adjudications=[adj]),
+        )
+
+        assert result.evidence_count == 1
+        assert result.payment_evidence[0].service_code == code
+        assert result.payment_evidence[0].service_date == date.fromisoformat(SERVICE_DATE)
+        assert result.payment_evidence[0].actual_allowed_amount == Decimal(amt_allowed)
+
+
+def test_rejects_omitted_472_date_when_duplicate_procedure_codes_on_claim():
+    """Duplicate CPT lines on the same claim cannot be disambiguated without DTM*472."""
+    analysis = _analysis(
+        lines=[
+            {"line_number": 1, "service_code": "99213", "service_date": SERVICE_DATE, "currency": "USD"},
+            {"line_number": 2, "service_code": "99213", "service_date": SERVICE_DATE, "currency": "USD"},
+        ]
+    )
+    svc_line = _service_line(procedure_code="99213")
+    svc_line["dates"] = []
+    adj = _accepted_adjudication(service_lines=[svc_line])
+
+    result = adapt_service_line_evidence(
+        analysis,
+        _validation(accepted_adjudications=[adj]),
+    )
+
+    assert result.evidence_count == 0
+    assert any("AMBIGUOUS_SERVICE_LINE_MATCH" in lim for lim in result.limitations)
+
+
+def test_rejects_omitted_472_date_when_source_line_also_lacks_service_date():
+    """If both remittance DTM*472 and A02 source service_date are missing, reject."""
+    analysis = _analysis(
+        lines=[
+            {"line_number": 1, "service_code": "99213", "service_date": None, "currency": "USD"},
+        ]
+    )
+    svc_line = _service_line(procedure_code="99213")
+    svc_line["dates"] = []
+    adj = _accepted_adjudication(service_lines=[svc_line])
+
+    result = adapt_service_line_evidence(
+        analysis,
+        _validation(accepted_adjudications=[adj]),
+    )
+
+    assert result.evidence_count == 0
+    assert result.errors

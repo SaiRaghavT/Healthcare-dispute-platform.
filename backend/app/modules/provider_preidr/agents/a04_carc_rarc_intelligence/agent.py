@@ -7,6 +7,7 @@ rebuttals for No Surprises Act (NSA) Independent Dispute Resolution (IDR).
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
@@ -22,6 +23,10 @@ from backend.app.modules.provider_preidr.agents.a04_carc_rarc_intelligence.code_
     lookup_carc,
     lookup_rarc,
     normalize_code,
+)
+from backend.app.modules.provider_preidr.agents.a04_carc_rarc_intelligence.evidence_gating import (
+    build_claim_evidence_bundle,
+    evaluate_evidence_sufficiency,
 )
 from backend.app.modules.provider_preidr.agents.a04_carc_rarc_intelligence.llm_rebuttal import (
     CarcRarcLLMRebuttalService,
@@ -52,12 +57,24 @@ class CarcRarcIntelligenceAgent:
         db: Optional[Any] = None,
         persist: bool = False,
     ) -> A04Output:
-        """Interpret CARC and RARC codes and generate actionable dispute intelligence."""
+        """Interpret CARC and RARC codes with claim-scoped evidence retrieval and gating."""
+        bundle = build_claim_evidence_bundle(
+            request.claim_id,
+            request.organization_id,
+            request=request,
+            db=db,
+        )
+        assessment_status, limitations = evaluate_evidence_sufficiency(bundle)
+        effective_carcs = bundle.carc_codes
+        effective_rarcs = bundle.rarc_codes
+        effective_proc = bundle.procedure_codes[0] if bundle.procedure_codes else request.procedure_code
+        effective_lines = bundle.line_items or request.line_items
+
         interpreted_codes: List[A04CodeInterpretation] = []
         carc_categories: List[str] = []
 
         # 1. Interpret CARC codes
-        for code in request.carc_codes:
+        for code in effective_carcs:
             norm = normalize_code(code)
             defn = lookup_carc(norm)
             if defn:
@@ -90,7 +107,7 @@ class CarcRarcIntelligenceAgent:
                 carc_categories.append(DenialCategory.OTHER.value)
 
         # 2. Interpret RARC codes
-        for code in request.rarc_codes:
+        for code in effective_rarcs:
             norm = normalize_code(code)
             defn = lookup_rarc(norm)
             if defn:
@@ -113,7 +130,7 @@ class CarcRarcIntelligenceAgent:
                         code=norm,
                         code_type="RARC",
                         official_description=f"Standard RARC remark code {norm}",
-                        plain_language_meaning=f"Payer remark remarking on adjustment under code {norm}.",
+                        plain_language_meaning=f"Payer remarking on adjustment under code {norm}.",
                         denial_category=DenialCategory.OTHER.value,
                         actionable_next_step="Inspect remittance advice context.",
                         confidence=Decimal("0.70"),
@@ -124,12 +141,15 @@ class CarcRarcIntelligenceAgent:
 
         # 3. Detect downcoding patterns
         is_downcoded, downcode_reason = detect_downcoding(
-            carc_codes=request.carc_codes,
-            rarc_codes=request.rarc_codes,
+            carc_codes=effective_carcs,
+            rarc_codes=effective_rarcs,
         )
 
         # 4. Determine overall category
-        if is_downcoded:
+        if assessment_status == "INSUFFICIENT_EVIDENCE":
+            overall_category = DenialCategory.OTHER.value
+            primary_reason = "No CARC or RARC denial/adjustment codes are available for this claim."
+        elif is_downcoded:
             overall_category = DenialCategory.IMPROPER_DOWNCODING.value
             primary_reason = downcode_reason
         elif DenialCategory.MEDICAL_NECESSITY.value in carc_categories:
@@ -157,23 +177,28 @@ class CarcRarcIntelligenceAgent:
             overall_category = DenialCategory.OTHER.value
             primary_reason = "No specific adjustment reason codes provided."
 
-        # 5. Generate clinical rebuttal and dispute arguments via LLM / deterministic engine
+        # 5. Generate evidence-gated rebuttal and dispute arguments
         rebuttal_text, dispute_args, conf, llm_enhanced = self.rebuttal_service.generate_rebuttal(
-            carc_codes=request.carc_codes,
-            rarc_codes=request.rarc_codes,
+            carc_codes=effective_carcs,
+            rarc_codes=effective_rarcs,
             denial_category=overall_category,
-            procedure_code=request.procedure_code,
-            billed_amount=request.billed_amount,
-            allowed_amount=request.allowed_amount,
-            paid_amount=request.paid_amount,
-            clinical_summary=request.clinical_summary,
+            procedure_code=effective_proc,
+            billed_amount=bundle.billed_amount,
+            allowed_amount=bundle.allowed_amount,
+            paid_amount=bundle.paid_amount,
+            clinical_summary=bundle.clinical_summary,
             is_downcoded=is_downcoded,
+            sufficiency_status=assessment_status,
+            available_evidence=bundle.available_evidence,
+            missing_evidence=bundle.missing_evidence,
+            limitations=limitations,
+            evidence_references=bundle.evidence_references,
         )
 
         # Line-level mappings if line items provided
         line_level_codes: Dict[str, List[A04CodeInterpretation]] = {}
-        if request.line_items:
-            for idx, item in enumerate(request.line_items):
+        if effective_lines:
+            for idx, item in enumerate(effective_lines):
                 item_carcs = item.get("carc_codes", [])
                 item_rarcs = item.get("rarc_codes", [])
                 item_codes = []
@@ -208,6 +233,21 @@ class CarcRarcIntelligenceAgent:
                 if item_codes:
                     line_level_codes[str(idx + 1)] = item_codes
 
+        exec_status = (
+            "INSUFFICIENT_EVIDENCE"
+            if assessment_status == "INSUFFICIENT_EVIDENCE"
+            else ("NEEDS_REVIEW" if assessment_status == "NEEDS_REVIEW" else "COMPLETED")
+        )
+        source_artifacts = {
+            "carc_count": str(len(effective_carcs)),
+            "rarc_count": str(len(effective_rarcs)),
+            "assessment_status": assessment_status,
+            "evidence_references": json.dumps(bundle.evidence_references),
+            "available_evidence": json.dumps(bundle.available_evidence),
+            "missing_evidence": json.dumps(bundle.missing_evidence),
+            "limitations": json.dumps(limitations),
+        }
+
         ass_id = uuid4()
         out = A04Output(
             assessment_id=ass_id,
@@ -216,13 +256,15 @@ class CarcRarcIntelligenceAgent:
             claim_version=1,
             agent_id="A04_CARC_RARC_INTELLIGENCE",
             run_id=ass_id,
-            source_artifacts={
-                "carc_count": str(len(request.carc_codes)),
-                "rarc_count": str(len(request.rarc_codes)),
-            },
+            source_artifacts=source_artifacts,
             rule_or_model_version="CMS_X12_835_2026_V1",
             executed_at=datetime.now(timezone.utc),
-            execution_status="COMPLETED",
+            execution_status=exec_status,
+            assessment_status=assessment_status,
+            evidence_references=bundle.evidence_references,
+            available_evidence=bundle.available_evidence,
+            missing_evidence=bundle.missing_evidence,
+            limitations=limitations,
             claim_level_codes=interpreted_codes,
             line_level_codes=line_level_codes,
             primary_disallowance_reason=primary_reason,
@@ -234,8 +276,20 @@ class CarcRarcIntelligenceAgent:
             llm_enhanced=llm_enhanced,
         )
 
-        if persist or db is not None:
-            self.repository.save_assessment(request, out, db=db)
+        enriched_request = CarcRarcInterpretationRequest(
+            claim_id=request.claim_id,
+            organization_id=request.organization_id,
+            carc_codes=effective_carcs,
+            rarc_codes=effective_rarcs,
+            billed_amount=bundle.billed_amount,
+            paid_amount=bundle.paid_amount,
+            allowed_amount=bundle.allowed_amount,
+            procedure_code=effective_proc,
+            clinical_summary=bundle.clinical_summary,
+            line_items=effective_lines,
+        )
+        if persist:
+            self.repository.save_assessment(enriched_request, out, db=db)
 
         return out
 

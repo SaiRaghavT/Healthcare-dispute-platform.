@@ -10,7 +10,7 @@ from enum import Enum
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 
 class DocumentCategory(str, Enum):
@@ -46,6 +46,16 @@ class A08DocumentRecord(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     is_duplicate: bool = False
 
+    @computed_field
+    @property
+    def filename(self) -> str:
+        return self.document_name
+
+    @computed_field
+    @property
+    def document_category(self) -> str:
+        return self.document_type
+
 
 class A08DocumentUploadInput(BaseModel):
     """Input payload for ingesting a document associated with a canonical claim."""
@@ -57,6 +67,38 @@ class A08DocumentUploadInput(BaseModel):
     file_bytes: bytes
     uploaded_by: UUID | None = None
     notes: str | None = None
+
+
+class A08DocumentVersionRecord(BaseModel):
+    """Immutable record of a persisted document version."""
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    document_version_id: UUID
+    document_id: UUID
+    version_number: int
+    storage_uri: str
+    content_sha256: str
+    file_size_bytes: int = 0
+    mime_type: str | None = None
+    uploaded_by_user_id: UUID | None = None
+    version_notes: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime | None = None
+
+
+class A08DocumentUploadResponse(BaseModel):
+    """Standardized response schema for document upload operations."""
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    message: str
+    document_id: str
+    duplicate: bool
+    checksum: str
+    storage_uri: str
+    claim_id: str | None = None
+    dispute_id: str | None = None
+    document_name: str | None = None
+    document_type: str | None = None
 
 
 class A08IntakeOutput(BaseModel):

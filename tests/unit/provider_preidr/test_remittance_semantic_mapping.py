@@ -104,3 +104,108 @@ def test_clp_patient_amount_is_not_derived_from_pr_adjustment_or_used_as_a_total
     assert claim.patient_responsibility == Decimal("15.00")
     assert [item.amount for item in claim.claim_adjustments] == [Decimal("10.00")]
     assert not hasattr(claim, "payer_reported_allowed_amount")
+
+
+def test_bpr_trn_dtm_nm1_ref_mapping_preserves_unverified_status():
+    from backend.app.modules.provider_preidr.services.remittance.remittance_semantic_mapping import (
+        projection_payload,
+        verify_835_semantic_mapping,
+    )
+
+    projected = project_835_transaction(
+        transaction(
+            ("ST", "835", "0004"),
+            ("BPR", "I", "438.40", "C", "ACH", "CCP", "01", "999999999", "DA", "000000000000", "1512345678", "", "01", "999999999", "DA", "000000000000", "20261125"),
+            ("TRN", "1", "TEST-EFT-20261125-0004", "1512345678"),
+            ("REF", "EV", "TEST-835-BATCH-0004"),
+            ("DTM", "405", "20261125"),
+            ("N1", "PR", "PAYER-143DF5DE", "PI", "61c668f4-1266-5f12-a984-443f143df5de"),
+            ("N1", "PE", "PROVIDER-PRV10F92B57CDD"),
+            ("REF", "PQ", "cfaf21d0-b6cf-5646-ab0c-e10f92b57cdd"),
+            ("CLP", "MHC5-CLM-000002", "1", "685.00", "438.40", "109.60", "CI", "PCLM-1"),
+            ("NM1", "QC", "1", "TESTPATIENT", "", "", "", "", "MI", "8f77bfd8-bbb8-497a-8c34-e803750b2f3c"),
+            ("REF", "EA", "d2ffd89d-4193-4e34-9f7d-734372adeb84"),
+            ("DTM", "232", "20260920"),
+            ("DTM", "233", "20260920"),
+            ("SVC", "HC:99223", "650.00", "416.00", "", "1"),
+            ("DTM", "472", "20260920"),
+            ("SE", "15", "0004"),
+        )
+    )
+
+    assert projected.mapping_status == "UNVERIFIED"
+    assert projected.unsupported_segments == ()
+    assert len(projected.payment_candidates) == 1
+    assert projected.payment_candidates[0].payment_amount == Decimal("438.40")
+    assert projected.payment_candidates[0].effective_date_raw == "20261125"
+    assert len(projected.trace_candidates) == 1
+    assert projected.trace_candidates[0].trace_number == "TEST-EFT-20261125-0004"
+    assert [(r.qualifier, r.scope, r.value) for r in projected.reference_candidates] == [
+        ("EV", "TRANSACTION", "TEST-835-BATCH-0004"),
+        ("PQ", "PARTY", "cfaf21d0-b6cf-5646-ab0c-e10f92b57cdd"),
+    ]
+    assert [(d.qualifier, d.scope, d.value_raw) for d in projected.date_candidates] == [
+        ("405", "TRANSACTION", "20261125"),
+    ]
+
+    claim = projected.claims[0]
+    assert [(d.qualifier, d.scope, d.value_raw) for d in claim.date_candidates] == [
+        ("232", "CLAIM", "20260920"),
+        ("233", "CLAIM", "20260920"),
+    ]
+    assert [(r.qualifier, r.scope, r.value) for r in claim.reference_candidates] == [
+        ("EA", "CLAIM", "d2ffd89d-4193-4e34-9f7d-734372adeb84"),
+    ]
+    assert claim.party_candidates[0].entity_identifier_code == "QC"
+    assert claim.party_candidates[0].identifier_raw == "8f77bfd8-bbb8-497a-8c34-e803750b2f3c"
+
+    payload = projection_payload(projected)
+    assert payload["mapping_status"] == "UNVERIFIED"
+    assert payload["unmapped_segments"] == []
+
+    # Without an approved specification version, verification remains UNVERIFIED.
+    assert verify_835_semantic_mapping(projected).status == "UNVERIFIED"
+
+
+@pytest.mark.parametrize(
+    "segments",
+    [
+        (("BPR", "I", "not-a-number"),),
+        (("TRN", "1"),),
+        (("REF", "EV"),),
+        (("DTM", "405"),),
+        (("CLP", "PAT", "1", "10.00", "8.00"), ("NM1",)),
+        (("CLP", "PAT", "1", "10.00", "8.00"), ("BPR", "I", "8.00")),
+        (("CLP", "PAT", "1", "10.00", "8.00"), ("TRN", "1", "TRACE-1")),
+    ],
+)
+def test_invalid_bpr_trn_ref_dtm_nm1_segments_are_rejected(segments):
+    with pytest.raises(X12SemanticMappingError):
+        project_835_transaction(transaction(*segments))
+
+
+def test_ambiguous_duplicate_bpr_and_unknown_dtm_qualifiers_fail_verification():
+    from backend.app.modules.provider_preidr.services.remittance.remittance_semantic_mapping import (
+        verify_835_semantic_mapping,
+    )
+
+    projected = project_835_transaction(
+        transaction(
+            ("BPR", "I", "10.00"),
+            ("BPR", "I", "10.00"),
+            ("DTM", "999", "20261125"),
+            ("N1", "PR", "PAYER"),
+            ("N1", "PE", "PAYEE"),
+            ("CLP", "PAT", "1", "10.00", "10.00"),
+        )
+    )
+    assert len(projected.payment_candidates) == 2
+    assert any(seg.segment_id == "DTM" for seg in projected.unsupported_segments)
+    verification = verify_835_semantic_mapping(
+        projected,
+        specification_version="005010X221A1-approved-v1",
+    )
+    assert verification.is_verified is False
+    assert verification.status == "UNVERIFIED"
+    assert any("BPR" in finding for finding in verification.findings)
+

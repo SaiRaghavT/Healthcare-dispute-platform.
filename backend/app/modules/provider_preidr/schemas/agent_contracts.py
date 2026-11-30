@@ -41,6 +41,33 @@ class A02AnalysisRef(AgentContract):
     canonical_claim_reference: ClaimContextRef
 
 
+class A03AssessmentRef(AgentContract):
+    assessment_id: UUID
+    assessment_version: int = Field(ge=1)
+    analysis: A02AnalysisRef
+
+
+class A04InterpretationRef(AgentContract):
+    assessment_id: UUID
+    claim_reference: ClaimContextRef
+    input_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    rule_or_model_version: str = Field(min_length=1)
+
+
+class A05DeterminationRef(AgentContract):
+    determination_id: UUID
+    claim_reference: ClaimContextRef
+    input_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    rule_version: str = Field(min_length=1)
+
+
+class A06AssessmentRef(AgentContract):
+    assessment_id: UUID
+    claim_reference: ClaimContextRef
+    input_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    trigger_event_ids: tuple[UUID, ...] = ()
+
+
 class DocumentEvidenceRef(AgentContract):
     document_id: UUID
     document_version: int = Field(ge=1)

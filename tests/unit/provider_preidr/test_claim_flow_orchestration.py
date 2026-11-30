@@ -111,6 +111,7 @@ def test_workflow_executes_full_spine_to_underpayment(test_org_id, test_claim_id
             }
         ],
         "has_active_remittance": True,
+        "run_claim_analysis": True,
         "analysis_id": analysis_id,
         "snapshot_hash": snapshot_hash,
         "financial_analysis": {
@@ -147,12 +148,10 @@ def test_workflow_executes_full_spine_to_underpayment(test_org_id, test_claim_id
     assert result["analysis_id"] == analysis_id
     assert result["snapshot_hash"] == snapshot_hash
 
-    # Assert A03 deterministic underpayment calculation
-    assert result["underpayment_status"] == "POTENTIAL_UNDERPAYMENT_DETECTED"
-    # 4850.00 - 1800.00 = 3050.00
-    assert result["potential_underpayment_amount"] == "3050.00"
-    assert len(result["underpayment_findings"]) == 1
-    assert result["underpayment_findings"][0]["provenance_snapshot_hash"] == snapshot_hash
+    # Synthetic values in graph state cannot substitute for the saved A02 snapshot.
+    assert result["underpayment_status"] == "BLOCKED"
+    assert not result.get("underpayment_assessment_id")
+    assert result["underpayment_findings"] == []
 
     # Assert A04 CARC/RARC Intelligence executed
     assert "carc_rarc_analysis" in result
@@ -184,6 +183,9 @@ def test_workflow_route_claim_execution(test_claim_id, monkeypatch):
     from types import SimpleNamespace
     from backend.app.core.database import get_db
     from backend.app.modules.provider_preidr.api import workflow
+    from backend.app.core.human_auth import get_current_principal
+    monkeypatch.setitem(app.dependency_overrides, get_current_principal,
+                        lambda: SimpleNamespace(permissions={"claim:view"}))
     from backend.app.modules.provider_preidr.services.provider_context import ProviderContext, get_provider_context
     monkeypatch.setitem(app.dependency_overrides, get_provider_context, lambda: ProviderContext(uuid4(), uuid4()))
     monkeypatch.setitem(app.dependency_overrides, get_db, lambda: SimpleNamespace(
@@ -261,11 +263,8 @@ def test_a03_treats_cms_puf_strictly_as_reference_signal(test_org_id, test_claim
     }
 
     result = node_a03_underpayment_detection(state)
-    assert result["underpayment_status"] == "REFERENCE_SIGNAL_ONLY"
-    assert result["potential_underpayment_amount"] == "0.00"
-    assert len(result["underpayment_findings"]) == 1
-    assert result["underpayment_findings"][0]["finding_type"] == "REFERENCE_SIGNAL"
-    assert "CMS PUF and peer averages are reference signals" in result["underpayment_findings"][0]["note"]
+    assert result["underpayment_status"] == "SKIPPED"
+    assert not result.get("underpayment_assessment_id")
 
 
 def test_a04_receives_clinical_narrative_from_a09(test_org_id, test_claim_id):
@@ -328,6 +327,40 @@ def test_a03_workflow_requires_explicit_opt_in():
         "contractual_benchmark": {"rate_amount": "5000.00"},
         "run_underpayment_detection": True,
     }) == "a03_underpayment_detection"
+
+
+def test_a02_workflow_requires_explicit_opt_in(test_org_id, test_claim_id, monkeypatch):
+    """A01 -> A08 -> A09 -> bridge_remittance must NOT invoke A02 unless run_claim_analysis=True."""
+    graph = build_provider_preidr_graph()
+    fake_pdf = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF"
+
+    from tests.unit.provider_preidr.test_a08_document_intake import FakeDocumentService
+    from backend.app.modules.provider_preidr.agents.document_intake import agent as a08_mod
+    from backend.app.modules.provider_preidr.agents.document_intelligence import agent as a09_mod
+    from backend.app.modules.provider_preidr.services.A02_claim_analysis import canonical_analysis_service
+
+    fake_service = FakeDocumentService()
+    monkeypatch.setattr(a08_mod, "DocumentService", lambda: fake_service)
+    monkeypatch.setattr(a09_mod, "DocumentService", lambda: fake_service)
+
+    called = []
+    monkeypatch.setattr(
+        canonical_analysis_service,
+        "analyze_registered_claim",
+        lambda *args, **kwargs: called.append(True),
+    )
+
+    result = graph.invoke({
+        "organization_id": test_org_id,
+        "claim_id": test_claim_id,
+        "is_claim_registered": True,
+        "input_files": [{"content": fake_pdf, "file_name": "eob.pdf", "category": "EOB"}],
+        "has_active_remittance": True,
+    })
+
+    assert result["current_step"] == "bridge_remittance"
+    assert called == []
+    assert "analysis_id" not in result
 
 
 def test_a07_partitions_ineligible_claims_with_statutory_citation():
@@ -433,7 +466,7 @@ def test_a07_partitions_ineligible_claims_with_statutory_citation():
     assert "Texas" in inelig_record.reason
 
 
-def test_a07_node_consumes_a06_timing_and_cooling_off(test_org_id, test_claim_id):
+def test_a07_node_rejects_unpersisted_timing_and_cooling_off(test_org_id, test_claim_id):
     """A07 node extracts cooling-off lockout and milestones directly from A06 output."""
     from backend.app.modules.provider_preidr.graph.nodes import node_a07_batching_intelligence
 
@@ -465,7 +498,6 @@ def test_a07_node_consumes_a06_timing_and_cooling_off(test_org_id, test_claim_id
 
     result = node_a07_batching_intelligence(state)
     assert result["current_step"] == "a07_batching_intelligence"
-    assert len(result["incompatible_batch_claims"]) == 1
-    assert "active statutory cooling-off" in result["incompatible_batch_claims"][0]["reason"]
-    assert "45 CFR § 149.510(c)(4)(vi)" in result["incompatible_batch_claims"][0]["statutory_violation"]
-
+    assert result["batching_status"] == "UNRESOLVED"
+    assert result["batching_assessment_id"] is None
+    assert not result["incompatible_batch_claims"]

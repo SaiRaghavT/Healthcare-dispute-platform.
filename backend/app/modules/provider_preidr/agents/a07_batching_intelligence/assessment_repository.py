@@ -126,66 +126,56 @@ class BatchAssessmentRepository:
         self, tenant_id: str, assessment_id: str, db: Optional[Session] = None
     ) -> Optional[BatchAssessmentResult]:
         """Retrieve an assessment by tenant and ID (enforces tenant isolation)."""
-        tenant_dict = self._memory_store.get(tenant_id, {})
-        if assessment_id in tenant_dict:
-            return tenant_dict[assessment_id]
-
         session = db or self._db
-        if session:
-            try:
-                try:
-                    ass_uuid = UUID(assessment_id)
-                except ValueError:
-                    import uuid
-                    ass_uuid = uuid.uuid5(uuid.NAMESPACE_DNS, assessment_id)
+        if session is None:
+            return self._memory_store.get(tenant_id, {}).get(assessment_id)
 
-                row = session.execute(
-                    select(BatchAssessmentRecord).where(
-                        BatchAssessmentRecord.tenant_id == tenant_id,
-                        BatchAssessmentRecord.assessment_id == ass_uuid,
-                    )
-                ).scalar_one_or_none()
+        try:
+            identifier = UUID(assessment_id)
+        except ValueError:
+            from uuid import NAMESPACE_DNS, uuid5
 
-                if row:
-                    # Construct BatchAssessmentResult from row
-                    from backend.app.modules.provider_preidr.agents.a07_batching_intelligence.schemas import (
-                        BatchCandidateClaim,
-                        BatchingRuleVersion,
-                        ProposedBatch,
-                    )
+            identifier = uuid5(NAMESPACE_DNS, assessment_id)
 
-                    res = BatchAssessmentResult(
-                        assessment_id=str(row.assessment_id),
-                        tenant_id=row.tenant_id,
-                        generation_run_id=row.generation_run_id,
-                        created_at=row.created_at,
-                        governing_framework=BatchingRuleVersion(row.governing_framework),
-                        total_claims_evaluated=row.claims_evaluated,
-                        total_lines_evaluated=row.lines_evaluated,
-                        proposed_batches=[ProposedBatch.model_validate(b) for b in row.proposed_batches],
-                        incompatible_claims=[BatchCandidateClaim.model_validate(c) for c in row.incompatible_claims],
-                        unassigned_line_items=row.unassigned_line_items,
-                        llm_metadata=row.llm_metadata,
-                        calculation_trace=row.calculation_trace,
-                        human_review_status=HumanReviewStatus(row.human_review_status),
-                        reviewer_decision=HumanReviewStatus(row.reviewer_decision) if row.reviewer_decision else None,
-                        reviewer_notes=row.reviewer_notes,
-                        reviewed_at=row.reviewed_at,
-                        reviewed_by=row.reviewed_by,
-                    )
-                    tenant_dict[assessment_id] = res
-                    return res
-            except Exception as e:
-                logger.warning(f"Error querying PostgreSQL batch assessment: {e}")
+        row = session.scalar(select(BatchAssessmentRecord).where(
+            BatchAssessmentRecord.tenant_id == tenant_id,
+            BatchAssessmentRecord.assessment_id == identifier,
+        ))
+        return self._from_row(row) if row else None
 
-        return None
+    @staticmethod
+    def _from_row(row: BatchAssessmentRecord) -> BatchAssessmentResult:
+        return BatchAssessmentResult.model_validate({
+            "assessment_id": str(row.assessment_id),
+            "tenant_id": row.tenant_id,
+            "generation_run_id": row.generation_run_id,
+            "created_at": row.created_at,
+            "governing_framework": row.governing_framework,
+            "total_claims_evaluated": row.claims_evaluated,
+            "total_lines_evaluated": row.lines_evaluated,
+            "proposed_batches": row.proposed_batches,
+            "incompatible_claims": row.incompatible_claims,
+            "unassigned_line_items": row.unassigned_line_items,
+            "llm_metadata": row.llm_metadata,
+            "calculation_trace": row.calculation_trace,
+            "human_review_status": row.human_review_status,
+            "reviewer_decision": row.reviewer_decision,
+            "reviewer_notes": row.reviewer_notes,
+            "reviewed_at": row.reviewed_at,
+            "reviewed_by": row.reviewed_by,
+        })
 
     def list_assessments(
         self, tenant_id: str, db: Optional[Session] = None
     ) -> List[BatchAssessmentResult]:
-        """List all assessments for a tenant."""
-        tenant_dict = self._memory_store.get(tenant_id, {})
-        return list(tenant_dict.values())
+        """List tenant-scoped assessments from the configured store."""
+        session = db or self._db
+        if session is None:
+            return list(self._memory_store.get(tenant_id, {}).values())
+        rows = session.scalars(select(BatchAssessmentRecord).where(
+            BatchAssessmentRecord.tenant_id == tenant_id,
+        ).order_by(BatchAssessmentRecord.created_at.desc(), BatchAssessmentRecord.assessment_id))
+        return [self._from_row(row) for row in rows]
 
     def record_human_review(
         self,

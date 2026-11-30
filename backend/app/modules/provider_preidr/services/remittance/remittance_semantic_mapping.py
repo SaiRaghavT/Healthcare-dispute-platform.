@@ -82,6 +82,61 @@ class RawPartyCandidate:
 
 
 @dataclass(frozen=True, slots=True)
+class RawDateCandidate:
+    qualifier: str | None
+    value_raw: str | None
+    segment_ordinal: int
+    scope: Literal["TRANSACTION", "CLAIM", "SERVICE_LINE"] = "TRANSACTION"
+    mapping_status: Literal["UNVERIFIED", "VERIFIED"] = SEMANTIC_MAPPING_STATUS
+
+
+@dataclass(frozen=True, slots=True)
+class RawReferenceCandidate:
+    qualifier: str
+    value: str
+    segment_ordinal: int
+    scope: Literal["TRANSACTION", "PARTY", "CLAIM", "SERVICE_LINE"]
+    source_segment: X12Segment
+    mapping_status: Literal["UNVERIFIED"] = SEMANTIC_MAPPING_STATUS
+
+
+@dataclass(frozen=True, slots=True)
+class RawPaymentCandidate:
+    transaction_handling_code: str
+    payment_amount_raw: str
+    payment_amount: Decimal
+    credit_debit_flag: str | None
+    payment_method_code: str | None
+    payment_format_code: str | None
+    effective_date_raw: str | None
+    segment_ordinal: int
+    source_segment: X12Segment
+    mapping_status: Literal["UNVERIFIED"] = SEMANTIC_MAPPING_STATUS
+
+
+@dataclass(frozen=True, slots=True)
+class RawTraceCandidate:
+    trace_type_code: str
+    trace_number: str
+    originating_company_id: str | None
+    segment_ordinal: int
+    source_segment: X12Segment
+    mapping_status: Literal["UNVERIFIED"] = SEMANTIC_MAPPING_STATUS
+
+
+@dataclass(frozen=True, slots=True)
+class RawClaimPartyCandidate:
+    entity_identifier_code: str
+    entity_type_qualifier: str | None
+    name_last_or_org: str | None
+    identifier_qualifier: str | None
+    identifier_raw: str | None
+    segment_ordinal: int
+    source_segment: X12Segment
+    mapping_status: Literal["UNVERIFIED"] = SEMANTIC_MAPPING_STATUS
+
+
+@dataclass(frozen=True, slots=True)
 class RawServiceDateCandidate:
     qualifier: str | None
     value_raw: str | None
@@ -150,6 +205,9 @@ class RawClaimCandidate:
     claim_allowed_amount_raw: str | None = None
     claim_allowed_amount: Decimal | None = None
     claim_allowed_amount_segment_ordinal: int | None = None
+    date_candidates: tuple[RawDateCandidate, ...] = ()
+    reference_candidates: tuple[RawReferenceCandidate, ...] = ()
+    party_candidates: tuple[RawClaimPartyCandidate, ...] = ()
     source_segments: tuple[X12Segment, ...] = ()
     mapping_status: Literal["UNVERIFIED", "VERIFIED"] = SEMANTIC_MAPPING_STATUS
 
@@ -165,6 +223,10 @@ class Raw835Projection:
     # PLB remains a separate provider-level collection and is not assigned to CLP/SVC.
     provider_adjustment_segments: tuple[X12Segment, ...]
     unsupported_segments: tuple[X12Segment, ...]
+    payment_candidates: tuple[RawPaymentCandidate, ...] = ()
+    trace_candidates: tuple[RawTraceCandidate, ...] = ()
+    date_candidates: tuple[RawDateCandidate, ...] = ()
+    reference_candidates: tuple[RawReferenceCandidate, ...] = ()
     mapping_name: str = "x12-835-005010X221A1"
     mapping_version: str = "1.0.0-unverified"
     mapping_status: Literal["UNVERIFIED", "VERIFIED"] = SEMANTIC_MAPPING_STATUS
@@ -292,13 +354,58 @@ def project_835_transaction(
 
     claims: list[dict] = []
     party_candidates: list[RawPartyCandidate] = []
+    payment_candidates: list[RawPaymentCandidate] = []
+    trace_candidates: list[RawTraceCandidate] = []
+    date_candidates: list[RawDateCandidate] = []
+    reference_candidates: list[RawReferenceCandidate] = []
     provider_adjustments: list[X12Segment] = []
     unsupported: list[X12Segment] = []
     current_claim: dict | None = None
     current_service: dict | None = None
+    in_party_loop = False
 
     for segment in transaction.segments:
-        if segment.segment_id == "N1":
+        if segment.segment_id == "BPR":
+            if current_claim is not None:
+                raise X12SemanticMappingError(
+                    f"BPR occurs inside a CLP claim at segment {segment.ordinal}."
+                )
+            handling_code = _element(segment, 1, required=True)
+            payment_amount_raw, payment_amount = _decimal(segment, 2, required=True)
+            assert handling_code is not None and payment_amount_raw is not None and payment_amount is not None
+            payment_candidates.append(
+                RawPaymentCandidate(
+                    transaction_handling_code=handling_code,
+                    payment_amount_raw=payment_amount_raw,
+                    payment_amount=payment_amount,
+                    credit_debit_flag=_element(segment, 3),
+                    payment_method_code=_element(segment, 4),
+                    payment_format_code=_element(segment, 5),
+                    effective_date_raw=_element(segment, 16),
+                    segment_ordinal=segment.ordinal,
+                    source_segment=segment,
+                )
+            )
+            in_party_loop = False
+        elif segment.segment_id == "TRN":
+            if current_claim is not None:
+                raise X12SemanticMappingError(
+                    f"TRN occurs inside a CLP claim at segment {segment.ordinal}."
+                )
+            trace_type = _element(segment, 1, required=True)
+            trace_number = _element(segment, 2, required=True)
+            assert trace_type is not None and trace_number is not None
+            trace_candidates.append(
+                RawTraceCandidate(
+                    trace_type_code=trace_type,
+                    trace_number=trace_number,
+                    originating_company_id=_element(segment, 3),
+                    segment_ordinal=segment.ordinal,
+                    source_segment=segment,
+                )
+            )
+            in_party_loop = False
+        elif segment.segment_id == "N1":
             entity_code = _element(segment, 1)
             role = "PAYER" if entity_code == "PR" else "PAYEE" if entity_code == "PE" else "OTHER"
             party_candidates.append(
@@ -312,7 +419,58 @@ def project_835_transaction(
                     source_segment=segment,
                 )
             )
+            in_party_loop = True
+        elif segment.segment_id == "REF":
+            qualifier = _element(segment, 1, required=True)
+            value = _element(segment, 2, required=True)
+            assert qualifier is not None and value is not None
+            if current_claim is not None:
+                scope: Literal["TRANSACTION", "PARTY", "CLAIM", "SERVICE_LINE"] = (
+                    "SERVICE_LINE" if current_service is not None else "CLAIM"
+                )
+                current_claim["reference_candidates"].append(
+                    RawReferenceCandidate(
+                        qualifier=qualifier,
+                        value=value,
+                        segment_ordinal=segment.ordinal,
+                        scope=scope,
+                        source_segment=segment,
+                    )
+                )
+                if current_service is not None:
+                    current_service["source_segments"].append(segment)
+                current_claim["source_segments"].append(segment)
+            else:
+                scope = "PARTY" if in_party_loop and qualifier == "PQ" else "TRANSACTION"
+                reference_candidates.append(
+                    RawReferenceCandidate(
+                        qualifier=qualifier,
+                        value=value,
+                        segment_ordinal=segment.ordinal,
+                        scope=scope,
+                        source_segment=segment,
+                    )
+                )
+        elif segment.segment_id == "NM1":
+            entity_code = _element(segment, 1, required=True)
+            assert entity_code is not None
+            if current_claim is not None:
+                current_claim["party_candidates"].append(
+                    RawClaimPartyCandidate(
+                        entity_identifier_code=entity_code,
+                        entity_type_qualifier=_element(segment, 2),
+                        name_last_or_org=_element(segment, 3),
+                        identifier_qualifier=_element(segment, 8),
+                        identifier_raw=_element(segment, 9),
+                        segment_ordinal=segment.ordinal,
+                        source_segment=segment,
+                    )
+                )
+                current_claim["source_segments"].append(segment)
+            else:
+                unsupported.append(segment)
         elif segment.segment_id == "CLP":
+            in_party_loop = False
             patient_control = _element(segment, 1, required=True)
             status = _element(segment, 2, required=True)
             charge_raw, charge = _decimal(segment, 3, required=True)
@@ -339,6 +497,9 @@ def project_835_transaction(
                 "claim_allowed_amount_raw": None,
                 "claim_allowed_amount": None,
                 "claim_allowed_amount_segment_ordinal": None,
+                "date_candidates": [],
+                "reference_candidates": [],
+                "party_candidates": [],
                 "service_lines": [],
                 "source_segments": [segment],
             }
@@ -385,20 +546,47 @@ def project_835_transaction(
             current_claim["service_lines"].append(service)
             current_claim["source_segments"].append(segment)
             current_service = service
-        elif segment.segment_id == "DTM" and current_claim is not None and current_service is not None:
-            qualifier = _element(segment, 1)
-            if qualifier == "472":
-                current_service["date_candidates"].append(
-                    RawServiceDateCandidate(
-                        qualifier=qualifier,
-                        value_raw=_element(segment, 2),
-                        segment_ordinal=segment.ordinal,
+        elif segment.segment_id == "DTM":
+            qualifier = _element(segment, 1, required=True)
+            value_raw = _element(segment, 2, required=True)
+            if current_claim is not None and current_service is not None:
+                if qualifier == "472":
+                    current_service["date_candidates"].append(
+                        RawServiceDateCandidate(
+                            qualifier=qualifier,
+                            value_raw=value_raw,
+                            segment_ordinal=segment.ordinal,
+                        )
                     )
-                )
-                current_service["source_segments"].append(segment)
-                current_claim["source_segments"].append(segment)
+                    current_service["source_segments"].append(segment)
+                    current_claim["source_segments"].append(segment)
+                else:
+                    unsupported.append(segment)
+            elif current_claim is not None and current_service is None:
+                if qualifier in {"232", "233"}:
+                    current_claim["date_candidates"].append(
+                        RawDateCandidate(
+                            qualifier=qualifier,
+                            value_raw=value_raw,
+                            segment_ordinal=segment.ordinal,
+                            scope="CLAIM",
+                        )
+                    )
+                    current_claim["source_segments"].append(segment)
+                else:
+                    unsupported.append(segment)
             else:
-                unsupported.append(segment)
+                if qualifier == "405":
+                    date_candidates.append(
+                        RawDateCandidate(
+                            qualifier=qualifier,
+                            value_raw=value_raw,
+                            segment_ordinal=segment.ordinal,
+                            scope="TRANSACTION",
+                        )
+                    )
+                else:
+                    unsupported.append(segment)
         elif segment.segment_id == "CAS":
             if current_claim is None:
                 raise X12SemanticMappingError(
@@ -460,6 +648,9 @@ def project_835_transaction(
                 **claim,
                 "claim_adjustments": tuple(claim["claim_adjustments"]),
                 "amount_candidates": tuple(claim["amount_candidates"]),
+                "date_candidates": tuple(claim["date_candidates"]),
+                "reference_candidates": tuple(claim["reference_candidates"]),
+                "party_candidates": tuple(claim["party_candidates"]),
                 "service_lines": tuple(
                     RawServiceCandidate(
                         **{
@@ -485,6 +676,10 @@ def project_835_transaction(
         party_candidates=tuple(party_candidates),
         provider_adjustment_segments=tuple(provider_adjustments),
         unsupported_segments=tuple(unsupported),
+        payment_candidates=tuple(payment_candidates),
+        trace_candidates=tuple(trace_candidates),
+        date_candidates=tuple(date_candidates),
+        reference_candidates=tuple(reference_candidates),
     )
 
 
@@ -561,6 +756,38 @@ def projection_payload(projection: Raw835Projection) -> dict:
                 "claim_filing_indicator": claim.claim_filing_indicator,
                 "payer_claim_control_number": claim.payer_claim_control_number,
                 "claim_adjustments": [adjustment_payload(item) for item in claim.claim_adjustments],
+                "date_candidates": [
+                    {
+                        "qualifier": item.qualifier,
+                        "value_raw": item.value_raw,
+                        "scope": item.scope,
+                        "segment_ordinal": item.segment_ordinal,
+                        "mapping_status": item.mapping_status,
+                    }
+                    for item in claim.date_candidates
+                ],
+                "reference_candidates": [
+                    {
+                        "qualifier": item.qualifier,
+                        "value": item.value,
+                        "scope": item.scope,
+                        "segment_ordinal": item.segment_ordinal,
+                        "mapping_status": item.mapping_status,
+                    }
+                    for item in claim.reference_candidates
+                ],
+                "party_candidates": [
+                    {
+                        "entity_identifier_code": item.entity_identifier_code,
+                        "entity_type_qualifier": item.entity_type_qualifier,
+                        "name_last_or_org": item.name_last_or_org,
+                        "identifier_qualifier": item.identifier_qualifier,
+                        "identifier_raw": item.identifier_raw,
+                        "segment_ordinal": item.segment_ordinal,
+                        "mapping_status": item.mapping_status,
+                    }
+                    for item in claim.party_candidates
+                ],
                 "service_lines": [
                     {
                         "service_ordinal": line.service_ordinal,
@@ -611,6 +838,50 @@ def projection_payload(projection: Raw835Projection) -> dict:
                 "mapping_status": party.mapping_status,
             }
             for party in projection.party_candidates
+        ],
+        "payment_candidates": [
+            {
+                "transaction_handling_code": item.transaction_handling_code,
+                "payment_amount_raw": item.payment_amount_raw,
+                "payment_amount": str(item.payment_amount),
+                "credit_debit_flag": item.credit_debit_flag,
+                "payment_method_code": item.payment_method_code,
+                "payment_format_code": item.payment_format_code,
+                "effective_date_raw": item.effective_date_raw,
+                "segment_ordinal": item.segment_ordinal,
+                "mapping_status": item.mapping_status,
+            }
+            for item in projection.payment_candidates
+        ],
+        "trace_candidates": [
+            {
+                "trace_type_code": item.trace_type_code,
+                "trace_number": item.trace_number,
+                "originating_company_id": item.originating_company_id,
+                "segment_ordinal": item.segment_ordinal,
+                "mapping_status": item.mapping_status,
+            }
+            for item in projection.trace_candidates
+        ],
+        "date_candidates": [
+            {
+                "qualifier": item.qualifier,
+                "value_raw": item.value_raw,
+                "scope": item.scope,
+                "segment_ordinal": item.segment_ordinal,
+                "mapping_status": item.mapping_status,
+            }
+            for item in projection.date_candidates
+        ],
+        "reference_candidates": [
+            {
+                "qualifier": item.qualifier,
+                "value": item.value,
+                "scope": item.scope,
+                "segment_ordinal": item.segment_ordinal,
+                "mapping_status": item.mapping_status,
+            }
+            for item in projection.reference_candidates
         ],
         "provider_adjustment_segments": [segment_payload(item) for item in projection.provider_adjustment_segments],
         "unmapped_segments": [segment_payload(item) for item in projection.unsupported_segments],

@@ -280,6 +280,14 @@ def test_federal_admin_fee_effective_date_gating(agent, sample_claim_id):
     assert out_pre.is_eligible is True
     assert out_pre.federal_admin_fee == Decimal("115.00")
 
+    # A service date before the cutover does not establish when IDR was initiated.
+    estimate = agent.evaluate(req_pre.model_copy(update={
+        "date_of_service": date(2026, 3, 1),
+        "dispute_filing_date": None,
+    }))
+    assert estimate.federal_admin_fee == Decimal("15.00")
+    assert any("Estimated administrative fee" in reason for reason in estimate.eligibility_rationale)
+
 
 def test_a05_node_fails_closed_on_missing_facts(sample_claim_id):
     """Scenario 13: Workflow node fails closed when mandatory eligibility facts are missing."""

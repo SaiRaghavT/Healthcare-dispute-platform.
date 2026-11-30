@@ -138,6 +138,7 @@ class ClaimIntakeProcessingResponse(BaseModel):
     business_validation: BusinessValidationResult
     reference_validation: ResolvedClaimReferences
     duplicate_detection: DuplicateDetectionResult
+    canonical_claim_id: UUID | None = None
 
 
 class DisputeClaimLineResponse(BaseModel):

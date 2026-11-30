@@ -25,6 +25,9 @@ def test_quarantine_restricts_storage_before_writing_original_bytes(tmp_path, mo
     monkeypatch.setattr(LocalProtectedArtifactStore, "_secure_file", secure)
     body = b'{"SYNTHETIC":true,"claim":{"item":[{"sequence":false}]}}'
     store = RejectedSubmissionStore(tmp_path / "private", 7)
+    # These tests mock the ACL helpers. Pre-create the directory so Python's
+    # Windows ACL handling for mkdir(0o700) does not obscure those assertions.
+    store.root.mkdir()
     identifier = store.store(body, provider_id=uuid4(), principal_id=uuid4(), source_system="SYNTHETIC")
     record = json.loads((store.root / f"{identifier}.quarantine").read_text())
     assert base64.b64decode(record["body_base64"]) == body
@@ -37,6 +40,7 @@ def test_quarantine_failure_writes_no_patient_content(tmp_path, monkeypatch):
     def denied(p): raise PermissionError("synthetic ACL failure")
     monkeypatch.setattr(LocalProtectedArtifactStore, "_secure_file", denied)
     store = RejectedSubmissionStore(tmp_path / "private", 7)
+    store.root.mkdir()
     with pytest.raises(PermissionError): store.store(b'SYNTHETIC', provider_id=uuid4(), principal_id=uuid4(), source_system="SYNTHETIC")
     assert all(p.stat().st_size == 0 for p in store.root.iterdir())
 
@@ -115,11 +119,15 @@ def test_explicit_revision_appends_without_mutating_previous(monkeypatch):
     before = deepcopy(previous.normalized_claim)
     intake = ClaimIntake(intake_id=uuid4(), intake_status="DUPLICATE_REVIEW", raw_source=payload,
         source_system=SOURCE, source_claim_id=payload["id"], provider_organization_id=directory.provider_organization_id)
-    db = MagicMock(); db.scalar.side_effect = [intake, None, previous]
+    db = MagicMock(); db.scalar.side_effect = [intake, previous]
     monkeypatch.setattr(service, "build_reference_directory", lambda *args: directory)
-    monkeypatch.setattr(service, "_duplicates", lambda *args: SimpleNamespace(is_duplicate=True,
-        candidates=[SimpleNamespace(match_type="RESOURCE_REVISION", existing_claim_id=payload["id"])]))
-    result = service.register_canonical_claim(db, intake_id=intake.intake_id,
-        provider_id=directory.provider_organization_id, user_id=uuid4(), expected_previous_claim_id=previous_id)
+    from backend.app.modules.provider_preidr.schemas.validation import DuplicateDetectionResult, DuplicateCandidate
+    monkeypatch.setattr(service, "_duplicates", lambda *args, **kwargs: DuplicateDetectionResult(is_duplicate=True,
+        candidates=[DuplicateCandidate(match_type="RESOURCE_REVISION", existing_claim_id=payload["id"],
+                                       confidence="HIGH", reasons=["Source resource revision"])]))
+    service.resolve_duplicate_review(db, intake_id=intake.intake_id,
+        provider_id=directory.provider_organization_id, user_id=uuid4(), expected_previous_claim_id=previous_id,
+        decision="ACCEPT_REVISION", reason="Reviewed source revision")
+    result = next(call.args[0] for call in db.add.call_args_list if isinstance(call.args[0], CanonicalClaim))
     assert result.registration_version == 2 and result.supersedes_canonical_claim_id == previous_id
     assert previous.normalized_claim == before and previous.registration_version == 1

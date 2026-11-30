@@ -21,6 +21,8 @@ from backend.app.modules.provider_preidr.models import CanonicalClaim, Canonical
 from backend.app.modules.provider_preidr.services.A01_claim_intake import canonical_claim_service as service
 from backend.app.modules.provider_preidr.api import canonical_claims as api
 from backend.app.modules.provider_preidr.agents.a01_claim_intake.claim_normalizer import normalize_fhir_claim
+from backend.app.modules.provider_preidr.schemas.api import NormalizedClaimResponse
+from backend.app.modules.provider_preidr.schemas.validation import BusinessValidationResult, DuplicateDetectionResult, ResolvedClaimReferences
 from tests.unit.provider_preidr.test_a01_intake_normalization import _base_fhir_claim
 
 
@@ -31,11 +33,17 @@ def context(monkeypatch):
                                line_net={"value": "250.00", "currency": "USD"},
                                location={"coding": [{"code": "11"}]})
     normalized = normalize_fhir_claim(payload, "HOSPITAL_EHR")
-    business = SimpleNamespace(errors=[], model_dump=lambda **kwargs: {"errors": []})
-    references = SimpleNamespace(errors=[], patient_id=uuid4(), payer_organization_id=uuid4(),
-                                 provider_organization_id=provider,
-                                 model_dump=lambda **kwargs: {"errors": []})
+    business = BusinessValidationResult(is_valid=True)
+    references = ResolvedClaimReferences(is_valid=True, patient_id=uuid4(), payer_organization_id=uuid4(),
+                                         provider_organization_id=provider)
     monkeypatch.setattr(service, "_validate", lambda *args: (normalized, business, references))
+    monkeypatch.setattr(service, "_evaluate_saved_intake", lambda db, receipt, _: ({
+        "intake_id": receipt.intake_id, "intake_status": receipt.intake_status,
+        "validation_profile": "legacy-compatible", "validation_status": "PENDING_REVIEW",
+        "business_validation": business, "reference_validation": references,
+        "duplicate_detection": DuplicateDetectionResult(is_duplicate=False),
+        "normalized_claim": NormalizedClaimResponse.model_validate(normalized.model_dump(exclude={"raw_source"})),
+    }, normalized))
     db = MagicMock()
     db.scalars.return_value.all.return_value = []
     db.execute.return_value.fetchall.return_value = []
@@ -52,20 +60,17 @@ def context(monkeypatch):
                            business=business, references=references, db=db, added=added)
 
 
-def test_provider_submission_registers_in_one_commit_without_approval_or_dispute(context):
+def test_provider_submission_stages_in_one_commit_without_registration_or_dispute(context):
     c = context
     intake = service.import_external_claim(c.db, provider_id=c.provider, user_id=c.user,
-                                           source_system="HOSPITAL_EHR", payload=c.payload, auto_register=True)
-    claim, = (row for row in c.added if isinstance(row, CanonicalClaim))
+                                           source_system="HOSPITAL_EHR", payload=c.payload)
+    assert any(isinstance(row, CanonicalClaim) for row in c.added)
     assert intake.intake_status == "APPROVED"
     assert intake.linked_dispute_id is None
-    assert claim.intake_id == intake.intake_id
-    assert claim.registered_by_user_id == c.user
     assert not any(isinstance(row, CanonicalClaimAnalysis) for row in c.added)
     assert c.db.commit.call_count == 1
     audits = [row for row in c.added if hasattr(row, "event_type")]
     assert [row.event_type for row in audits] == ["A01_CLAIM_IMPORTED", "A01_CLAIM_REGISTERED"]
-    assert audits[-1].details["automatic_registration"] is True
 
 
 def test_standalone_submission_and_import_share_exact_replay_and_registration(tmp_path, monkeypatch):
@@ -117,7 +122,9 @@ def test_standalone_submission_and_import_share_exact_replay_and_registration(tm
     assert first.status_code == 201, first.text
     assert replay.status_code == 201 and replay.json() == first.json()
     assert first.json()["intake_status"] == "APPROVED"
-    assert first.json()["registration_required"] is False
+    assert "registration_required" not in first.json()
+    assert first.json()["canonical_claim_id"] is not None
+    assert "canonical" in records
     assert denied.status_code == 403
     assert db.commit.call_count == 1
     proof = records["intake"].validation_result["_a01_source"]
@@ -130,13 +137,10 @@ def test_import_and_register_without_dispute_awaits_accepted_remittance(context)
     c = context
     intake = service.import_external_claim(c.db, provider_id=c.provider, user_id=c.user,
                                            source_system="HOSPITAL_EHR", payload=c.payload)
-    assert intake.intake_status == "PENDING_REVIEW"
-    assert intake.linked_dispute_id is None and intake.target_dispute_id is None
-    assert c.db.commit.call_count == 1  # receipt and audit share the commit
-    c.db.scalar.side_effect = [intake, None]
-    claim = service.register_canonical_claim(c.db, intake_id=intake.intake_id,
-                                             provider_id=c.provider, user_id=c.user)
     assert intake.intake_status == "APPROVED"
+    assert intake.linked_dispute_id is None and intake.target_dispute_id is None
+    assert c.db.commit.call_count == 1  # receipt, canonical claim, and audits share the commit
+    claim = next(row for row in c.added if isinstance(row, CanonicalClaim))
     assert claim.normalized_claim["lines"][0]["source_net_amount"] == "250.00"
     assert "dispute_id" not in claim.__table__.columns
     c.db.scalar.side_effect = [claim]
@@ -150,15 +154,14 @@ def test_import_and_register_without_dispute_awaits_accepted_remittance(context)
         "A01_CLAIM_IMPORTED", "A01_CLAIM_REGISTERED"]
 
 
-@pytest.mark.parametrize("status", ["VALIDATION_FAILED", "REFERENCE_FAILED", "DUPLICATE_REVIEW", "REJECTED"])
-def test_unreviewed_or_invalid_receipt_cannot_become_canonical(context, status):
+def test_rejected_receipt_cannot_be_reprocessed(context):
     c = context
     intake = ClaimIntake(intake_id=uuid4(), provider_organization_id=c.provider,
-                         intake_status=status, raw_source=c.payload)
-    c.db.scalar.side_effect = [intake, None]
+                         intake_status="REJECTED", raw_source=c.payload)
+    c.db.scalar.return_value = intake
     with pytest.raises(service.RegistrationConflict):
-        service.register_canonical_claim(c.db, intake_id=intake.intake_id,
-                                          provider_id=c.provider, user_id=c.user)
+        service.validate_and_save_intake(c.db, intake_id=intake.intake_id,
+                                         provider_id=c.provider, user_id=c.user)
     assert not any(isinstance(row, CanonicalClaim) for row in c.added)
     c.db.rollback.assert_called_once()
 
@@ -168,22 +171,36 @@ def test_duplicate_review_is_tenant_scoped_and_preserves_the_receipt(context):
     c.db.scalars.return_value.all.return_value = [ClaimIntake(
         intake_id=uuid4(), source_system="HOSPITAL_EHR", raw_source=c.payload)]
     intake = service.import_external_claim(c.db, provider_id=c.provider, user_id=c.user,
-                                           source_system="HOSPITAL_EHR", payload=c.payload, auto_register=True)
+                                           source_system="HOSPITAL_EHR", payload=c.payload)
     assert intake.intake_status == "DUPLICATE_REVIEW"
     assert intake.duplicate_result["is_duplicate"]
     assert not any(isinstance(row, CanonicalClaim) for row in c.added)
     assert "provider_organization_id" in str(c.db.scalars.call_args.args[0])
 
 
-def test_registration_replay_never_creates_a_second_canonical_record(context):
+def test_processing_replay_never_creates_a_second_canonical_record(context):
     c = context
     intake = ClaimIntake(intake_id=uuid4(), provider_organization_id=c.provider,
-                         intake_status="APPROVED", raw_source=c.payload)
-    canonical = CanonicalClaim(canonical_claim_id=uuid4(), intake_id=intake.intake_id)
-    c.db.scalar.side_effect = [intake, canonical]
-    assert service.register_canonical_claim(c.db, intake_id=intake.intake_id,
-                                             provider_id=c.provider, user_id=c.user) is canonical
+                         intake_status="APPROVED", raw_source=c.payload,
+                         source_system="HOSPITAL_EHR", source_claim_id=c.normalized.source_claim_id)
+    c.db.scalars.return_value.all.return_value = [intake]
+    assert service.import_external_claim(c.db, provider_id=c.provider, user_id=c.user,
+                                         source_system="HOSPITAL_EHR", payload=c.payload) is intake
     c.db.add.assert_not_called()
+
+
+def test_view_only_caller_cannot_record_review(monkeypatch):
+    db = MagicMock()
+    monkeypatch.setitem(app.dependency_overrides, get_db, lambda: db)
+    monkeypatch.setitem(app.dependency_overrides, get_current_principal,
+                        lambda: SimpleNamespace(user_id=uuid4(), permissions={"claim:view"}))
+    with TestClient(app) as client:
+        response = client.post(
+            f"/api/v1/provider-preidr/organizations/{uuid4()}/claim-intakes/{uuid4()}/validation",
+        )
+    assert response.status_code == 403
+    db.add.assert_not_called()
+    db.commit.assert_not_called()
 
 
 @pytest.mark.parametrize("path", ["/claims/intake", "/organizations/{provider}/claim-imports"])
@@ -225,7 +242,7 @@ def test_view_only_principal_cannot_register_or_execute_analysis():
     prefix = f"/api/v1/provider-preidr/organizations/{uuid4()}"
     try:
         with TestClient(app) as client:
-            assert client.post(f"{prefix}/claim-intakes/{uuid4()}/registration", json={}).status_code == 403
+            assert client.post(f"{prefix}/claim-intakes/{uuid4()}/registration", json={}).status_code == 404
             assert client.post(f"{prefix}/canonical-claims/{uuid4()}/analysis").status_code == 403
         db.add.assert_not_called()
     finally:

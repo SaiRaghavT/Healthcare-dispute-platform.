@@ -82,136 +82,199 @@ class EvidenceRetrievalService:
             ) from exc
 
         documents: list[EvidenceDocumentInput] = []
-
         document_ids: set[str] = set()
 
         for record in document_records:
-            # The SQL query is scoped, but verify returned rows before
-            # accepting them as evidence in case a repository changes.
             if str(record.get("organization_id")) != str(organization_id):
                 continue
-
             if str(record.get("dispute_id")) != str(dispute_id):
                 continue
-
-            document_id = UUID(str(record["document_id"]))
-            document_id_str = str(document_id)
-
-            document_ids.add(document_id_str)
-
-            metadata = record.get("metadata") or {}
-            runs = metadata.get("document_intelligence_runs", [])
-            latest_run = runs[-1] if isinstance(runs, list) and runs else None
-            if isinstance(latest_run, dict) and isinstance(latest_run.get("result"), dict):
-                latest_run = latest_run["result"]
-
-            status_value = (
-                latest_run.get("processing_status")
-                if isinstance(latest_run, dict)
-                else None
-            )
-            status_map = {
-                "NOT_PROCESSED": DocumentProcessingStatus.NOT_PROCESSED,
-                "COMPLETED": DocumentProcessingStatus.PROCESSED,
-                "PARTIAL": DocumentProcessingStatus.PARTIAL,
-                "FAILED": DocumentProcessingStatus.FAILED,
-                "PROCESSING": DocumentProcessingStatus.PROCESSING,
-                "UNKNOWN": DocumentProcessingStatus.UNKNOWN,
-            }
-            processing_status = status_map.get(
-                str(status_value or "").strip().upper(),
-                DocumentProcessingStatus.UNKNOWN,
-            )
-
-            classification = (
-                latest_run.get("classification")
-                if isinstance(latest_run, dict)
-                else None
-            )
-            extracted_entities = (
-                latest_run.get("extracted_entities", [])
-                if isinstance(latest_run, dict)
-                else []
-            )
-            processing_warnings = (
-                latest_run.get("processing_warnings", [])
-                if isinstance(latest_run, dict)
-                else []
-            )
-            if isinstance(latest_run, dict) and latest_run.get("processing_error"):
-                processing_warnings = [
-                    *processing_warnings,
-                    f"PROCESSING_ERROR:{latest_run['processing_error']}",
-                ]
-
-            extracted_metadata = {
-                "classification": classification,
-                "classification_confidence": (
-                    latest_run.get("classification_confidence")
-                    if isinstance(latest_run, dict)
-                    else None
-                ),
-                "entities": extracted_entities,
-                "financial_validation": (
-                    latest_run.get("financial_validation")
-                    if isinstance(latest_run, dict)
-                    else None
-                ),
-                "page_count": (
-                    latest_run.get("page_count")
-                    if isinstance(latest_run, dict)
-                    else None
-                ),
-                "indexed_chunk_count": (
-                    latest_run.get("indexed_chunk_count")
-                    if isinstance(latest_run, dict)
-                    else None
-                ),
-                "processing_warnings": processing_warnings,
-            }
-            available_categories = _categories_for_classification(classification)
-
-            document = EvidenceDocumentInput(
-                document_id=document_id,
-                dispute_id=dispute_id,
-                file_name=record.get("document_name"),
-                mime_type=record.get("mime_type"),
-                document_type=classification or record.get("document_type"),
-                processing_status=processing_status,
-                extracted_metadata=extracted_metadata,
-                available_categories=available_categories,
-                created_at=record.get("created_at"),
-            )
-
+            document = self._map_document_record(record, scope_id=dispute_id)
+            document_ids.add(str(document.document_id))
             documents.append(document)
 
-        chunks: list[RetrievedEvidenceChunk] = []
+        chunks = self._map_chunks(
+            raw_chunks,
+            organization_id=organization_id,
+            document_ids=document_ids,
+            dispute_id=dispute_id,
+        )
+        return documents, chunks
 
+    def retrieve_claim_evidence(
+        self,
+        claim_id: UUID,
+        organization_id: UUID,
+        document_records: list[dict] | None = None,
+    ) -> tuple[
+        list[EvidenceDocumentInput],
+        list[RetrievedEvidenceChunk],
+    ]:
+        """Retrieve documents and indexed Qdrant chunks scoped to a canonical claim."""
+        claim_id = UUID(str(claim_id))
+        organization_id = UUID(str(organization_id))
+
+        if document_records is None:
+            try:
+                document_records = self.repository.find_by_claim_id(
+                    claim_id=str(claim_id),
+                    organization_id=str(organization_id),
+                )
+            except Exception as exc:
+                raise EvidenceRetrievalError(
+                    "Unable to retrieve claim documents."
+                ) from exc
+
+        documents: list[EvidenceDocumentInput] = []
+        document_ids: set[str] = set()
+
+        for record in document_records or []:
+            if str(record.get("organization_id")) != str(organization_id):
+                continue
+            meta = record.get("metadata") or {}
+            linked_claim = str(meta.get("claim_id") or meta.get("canonical_claim_id") or "")
+            if linked_claim != str(claim_id):
+                continue
+            document = self._map_document_record(record, scope_id=claim_id)
+            document_ids.add(str(document.document_id))
+            documents.append(document)
+
+        if not document_ids:
+            return documents, []
+
+        try:
+            raw_chunks = self.vector_store.retrieve_chunks_for_documents(
+                organization_id=str(organization_id),
+                document_ids=list(document_ids),
+            )
+        except Exception:
+            raw_chunks = []
+
+        chunks = self._map_chunks(
+            raw_chunks,
+            organization_id=organization_id,
+            document_ids=document_ids,
+            dispute_id=None,
+        )
+        return documents, chunks
+
+    def _map_chunks(
+        self,
+        raw_chunks: list[dict],
+        *,
+        organization_id: UUID,
+        document_ids: set[str],
+        dispute_id: UUID | None,
+    ) -> list[RetrievedEvidenceChunk]:
+        chunks: list[RetrievedEvidenceChunk] = []
         for raw_chunk in raw_chunks:
             if str(raw_chunk.get("organization_id")) != str(organization_id):
                 continue
-
-            if str(raw_chunk.get("dispute_id")) != str(dispute_id):
+            if dispute_id is not None and str(raw_chunk.get("dispute_id")) != str(dispute_id):
                 continue
-
             document_id = str(raw_chunk["document_id"])
-
-            # Only accept chunks belonging to documents
-            # retrieved from the authorized PostgreSQL scope.
             if document_id not in document_ids:
                 continue
-
-            chunk = RetrievedEvidenceChunk(
-                document_id=document_id,
-                page_number=raw_chunk.get("page_number"),
-                chunk_id=raw_chunk.get("point_id"),
-                chunk_index=raw_chunk.get("chunk_index"),
-                text=raw_chunk.get("content"),
-                relevance_score=None,
+            chunks.append(
+                RetrievedEvidenceChunk(
+                    document_id=document_id,
+                    page_number=raw_chunk.get("page_number"),
+                    chunk_id=raw_chunk.get("point_id"),
+                    chunk_index=raw_chunk.get("chunk_index"),
+                    text=raw_chunk.get("content"),
+                    relevance_score=None,
+                )
             )
+        return chunks
 
-            chunks.append(chunk)
-        return documents, chunks
+    def _map_document_record(
+        self,
+        record: dict,
+        *,
+        scope_id: UUID,
+    ) -> EvidenceDocumentInput:
+        document_id = UUID(str(record["document_id"]))
+        metadata = record.get("metadata") or {}
+        runs = metadata.get("document_intelligence_runs", [])
+        latest_run = runs[-1] if isinstance(runs, list) and runs else None
+        if isinstance(latest_run, dict) and isinstance(latest_run.get("result"), dict):
+            latest_run = latest_run["result"]
+
+        status_value = (
+            latest_run.get("processing_status")
+            if isinstance(latest_run, dict)
+            else None
+        )
+        status_map = {
+            "COMPLETED": DocumentProcessingStatus.PROCESSED,
+            "PARTIAL": DocumentProcessingStatus.PARTIAL,
+            "FAILED": DocumentProcessingStatus.FAILED,
+            "PROCESSING": DocumentProcessingStatus.PROCESSING,
+        }
+        processing_status = status_map.get(
+            str(status_value or "").upper(),
+            DocumentProcessingStatus.NOT_PROCESSED,
+        )
+
+        classification = (
+            latest_run.get("classification")
+            if isinstance(latest_run, dict)
+            else None
+        )
+        extracted_entities = (
+            latest_run.get("extracted_entities", [])
+            if isinstance(latest_run, dict)
+            else []
+        )
+        processing_warnings = (
+            latest_run.get("processing_warnings", [])
+            if isinstance(latest_run, dict)
+            else []
+        )
+        if isinstance(latest_run, dict) and latest_run.get("processing_error"):
+            processing_warnings = [
+                *processing_warnings,
+                f"PROCESSING_ERROR:{latest_run['processing_error']}",
+            ]
+
+        extracted_metadata = {
+            "classification": classification,
+            "classification_confidence": (
+                latest_run.get("classification_confidence")
+                if isinstance(latest_run, dict)
+                else None
+            ),
+            "entities": extracted_entities,
+            "financial_validation": (
+                latest_run.get("financial_validation")
+                if isinstance(latest_run, dict)
+                else None
+            ),
+            "page_count": (
+                latest_run.get("page_count")
+                if isinstance(latest_run, dict)
+                else None
+            ),
+            "indexed_chunk_count": (
+                latest_run.get("indexed_chunk_count")
+                if isinstance(latest_run, dict)
+                else None
+            ),
+            "processing_warnings": processing_warnings,
+        }
+        available_categories = _categories_for_classification(classification)
+
+        return EvidenceDocumentInput(
+            document_id=document_id,
+            dispute_id=scope_id,
+            file_name=record.get("document_name"),
+            mime_type=record.get("mime_type"),
+            document_type=classification or record.get("document_type"),
+            processing_status=processing_status,
+            extracted_metadata=extracted_metadata,
+            available_categories=available_categories,
+            created_at=record.get("created_at"),
+        )
 
     def close(self) -> None:
         """Close the Qdrant HTTP client."""

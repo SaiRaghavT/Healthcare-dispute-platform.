@@ -1,283 +1,161 @@
-import React, { useState } from 'react';
-import {
-  LayoutDashboard,
-  Files,
-  Layers,
-  Handshake,
-  BarChart3,
-  Network,
-  Settings,
-  LogOut,
-  Bell,
-  Search,
-  Shield,
-  Menu,
-  X,
-} from 'lucide-react';
-import type { PortalUser } from '../../services/api';
+import { useEffect, useState } from 'react';
+import { ClipboardList, FileCheck2, LayoutDashboard, LogOut, Shield } from 'lucide-react';
+import { request, type PortalUser } from '../../services/api';
 import { DashboardView } from '../../features/dashboard/DashboardView';
-import { ClaimsWorkspace } from '../../features/claims/ClaimsWorkspace';
+import { ClaimScreen, WorkQueue, portalApi, queueOptions, type ClaimTarget, type QueueKind } from '../../features/claims/AnalystFlow';
 import { DeadlineReview } from '../../features/deadlines/DeadlineReview';
 
-export type NavTab =
-  | 'dashboard'
-  | 'claims'
-  | 'eligibility-batching'
-  | 'negotiation'
-  | 'analytics'
-  | 'integrations'
-  | 'settings';
-
-interface AppShellProps {
-  user: PortalUser;
-  onLogout: () => void;
-}
-
-export const AppShell: React.FC<AppShellProps> = ({ user, onLogout }) => {
-  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-
-  const navItems = [
-    {
-      id: 'dashboard' as NavTab,
-      label: 'Dashboard',
-      icon: LayoutDashboard,
-      badge: null,
-      description: 'Executive KPIs, dispute pipeline & deadlines',
-    },
-    {
-      id: 'claims' as NavTab,
-      label: 'Claims',
-      icon: Files,
-      badge: null,
-      description: 'Intake, analysis, underpayment & evidence',
-    },
-    {
-      id: 'eligibility-batching' as NavTab,
-      label: 'IDR Eligibility & Batching',
-      icon: Layers,
-      badge: null,
-      description: 'Eligibility, deadlines, evidence readiness & batching',
-    },
-    {
-      id: 'negotiation' as NavTab,
-      label: 'Negotiation',
-      icon: Handshake,
-      badge: null,
-      description: 'Strategy, BATNA, negotiation packets & CRM tracking',
-    },
-    {
-      id: 'analytics' as NavTab,
-      label: 'Intelligence & Analytics',
-      icon: BarChart3,
-      badge: null,
-      description: 'Payer trends, root-cause insights & financial analytics',
-    },
-    {
-      id: 'integrations' as NavTab,
-      label: 'Integrations',
-      icon: Network,
-      badge: null,
-      description: 'Billing/HIS/PMS, databases & external connectivity',
-    },
-  ];
-
-  return (
-    <div className="min-h-screen bg-[#f8fafc] text-slate-800 flex flex-col antialiased">
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 h-16 bg-white border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between shadow-xs">
-        <div className="flex items-center gap-3">
-          {/* Mobile hamburger */}
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors"
-            aria-label="Toggle Navigation"
-          >
-            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
-
-          {/* Brand Logo in header */}
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#0c2340] text-white flex items-center justify-center shadow-xs">
-              <Shield className="w-5 h-5 text-blue-300" />
-            </div>
-            <div>
-              <span className="block text-sm font-extrabold text-[#0c2340] leading-none tracking-tight">
-                Pre IDR Engine
-              </span>
-              <span className="block text-[11px] font-semibold text-slate-500 mt-0.5 truncate max-w-[220px] sm:max-w-xs">
-                Metro Health Center 5 • {user.display_name || user.email}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Global Search Bar */}
-        <div className="hidden md:flex items-center max-w-md w-full mx-6">
-          <div className="relative w-full">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search claims, CPT codes, payers, dispute IDs..."
-              className="w-full pl-9 pr-4 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#003883]/15 focus:border-[#003883] focus:bg-white transition-all placeholder-slate-400"
-            />
-          </div>
-        </div>
-
-        {/* Header Right Actions */}
-        <div className="flex items-center gap-2.5">
-          <div className="hidden lg:flex items-center gap-2 px-3 py-1.5 bg-blue-50/80 border border-blue-200 rounded-xl text-xs font-bold text-[#003883]">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>Metro Health Center 5</span>
-          </div>
-
-          {/* Notifications */}
-          <button
-            type="button"
-            className="p-2 rounded-xl text-slate-500 hover:text-slate-700 hover:bg-slate-100 relative transition-colors"
-            aria-label="Notifications"
-          >
-            <Bell className="w-4 h-4 sm:w-5 sm:h-5" />
-            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white" />
-          </button>
-
-          {/* User profile dropdown trigger */}
-          <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
-            <div className="w-8 h-8 rounded-full bg-[#003883]/10 text-[#003883] font-bold text-xs flex items-center justify-center">
-              {user.email ? user.email[0].toUpperCase() : 'P'}
-            </div>
-            <div className="hidden xl:block text-left">
-              <span className="block text-xs font-bold text-[#0c2340] truncate max-w-[140px]">
-                {user.display_name || user.email}
-              </span>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Workspace: Sidebar + Content */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* ============================================================== */}
-        {/* SIDEBAR: The Fixed 5 Tabs + Utilities                          */}
-        {/* ============================================================== */}
-        <aside
-          className={`fixed lg:static inset-y-16 left-0 z-20 w-64 bg-[#0c2340] text-slate-200 flex flex-col justify-between p-4 transition-transform duration-200 ease-in-out lg:translate-x-0 ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-            }`}
-        >
-          {/* Top Section: Nav items */}
-          <div className="space-y-6">
-            <div>
-              <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-                Navigation
-              </p>
-              <nav className="space-y-1.5">
-                {navItems.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveTab(item.id);
-                        setMobileMenuOpen(false);
-                      }}
-                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold transition-all duration-150 text-left ${isActive
-                          ? 'bg-[#003883] text-white shadow-xs font-bold'
-                          : 'text-slate-300 hover:text-white hover:bg-white/5'
-                        }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <Icon className={`w-5 h-5 flex-shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-                        <span>{item.label}</span>
-                      </div>
-                      {item.badge && (
-                        <span className="px-2 py-0.5 text-xs font-extrabold rounded-full bg-rose-500 text-white shadow-xs">
-                          {item.badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </nav>
-            </div>
-          </div>
-
-          {/* Bottom Section: Settings & Sign Out */}
-          <div className="pt-4 border-t border-white/10 space-y-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('settings');
-                setMobileMenuOpen(false);
-              }}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors text-left ${activeTab === 'settings'
-                  ? 'bg-[#003883] text-white'
-                  : 'text-slate-300 hover:text-white hover:bg-white/5'
-                }`}
-            >
-              <Settings className="w-5 h-5 text-slate-400" />
-              <span>Settings</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onLogout}
-              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-rose-300 hover:text-white hover:bg-rose-500/15 transition-colors text-left"
-            >
-              <LogOut className="w-5 h-5 text-rose-400" />
-              <span>Sign Out</span>
-            </button>
-          </div>
-        </aside>
-
-        {/* Mobile backdrop */}
-        {mobileMenuOpen && (
-          <div
-            className="fixed inset-0 bg-slate-900/40 z-10 lg:hidden"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-        )}
-
-        {/* ============================================================== */}
-        {/* MAIN VIEW CONTENT AREA                                         */}
-        {/* ============================================================== */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
-          {activeTab === 'dashboard' && <DashboardView onNavigate={(tab) => setActiveTab(tab)} />}
-          {activeTab === 'claims' && <ClaimsWorkspace />}
-          {activeTab === 'eligibility-batching' && <DeadlineReview />}
-          {activeTab === 'negotiation' && <GenericWorkInProgress tabName="Negotiation" icon={Handshake} subtitle="Negotiation Strategy (A13), Confidential BATNA, IDR Preparation (A15 Phase 1 / Phase 2) & CRM Integration" />}
-          {activeTab === 'analytics' && <GenericWorkInProgress tabName="Intelligence & Analytics" icon={BarChart3} subtitle="Payer Trends & Root Causes (A14) and Dispute Financial Economics (A12)" />}
-          {activeTab === 'integrations' && <GenericWorkInProgress tabName="Integrations" icon={Network} subtitle="HIS/PMS/Billing Connectors, Databases, APIs & External Gateways" />}
-          {activeTab === 'settings' && <GenericWorkInProgress tabName="Settings" icon={Settings} subtitle="User Management, Roles, Permissions & Engine Configuration" />}
-        </main>
-      </div>
-    </div>
-  );
+export type NavTab = 'dashboard' | 'claims' | 'eligibility-batching';
+type Screen = 'queue' | 'claim' | 'case' | 'dashboard';
+type Organization = { id: string; name: string };
+type Location = {
+  screen: Screen; org: string; queue: QueueKind; search: string; offset: number; claim?: ClaimTarget;
 };
 
-const GenericWorkInProgress: React.FC<{
-  tabName: string;
-  icon: React.ComponentType<{ className?: string }>;
-  subtitle?: string;
-}> = ({
-  tabName,
-  icon: Icon,
-  subtitle,
-}) => (
-    <div className="max-w-5xl mx-auto space-y-6">
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-8 sm:p-12 text-center shadow-xs">
-        <div className="w-14 h-14 rounded-2xl bg-[#003883]/10 text-[#003883] flex items-center justify-center mx-auto mb-4">
-          <Icon className="w-7 h-7" />
+const linkStyle = 'inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold';
+
+function readLocation(): Location {
+  const query = new URLSearchParams(window.location.search);
+  const view = query.get('view');
+  const screen = view === 'claim' || view === 'dashboard' || view === 'case' ? view : 'queue';
+  const queue = queueOptions.find(option => option.id === query.get('queue'))?.id ?? 'all';
+  const id = query.get('claim');
+  const offset = Number(query.get('offset'));
+  return {
+    screen, queue, org: query.get('org') ?? '', search: (query.get('search') ?? '').slice(0, 255),
+    offset: Number.isSafeInteger(offset) && offset >= 0 && offset <= 2147483600 ? offset : 0,
+    claim: id ? { id, kind: query.get('record') === 'registered' ? 'registered' : 'inventory' } : undefined,
+  };
+}
+
+function locationUrl(route: Location) {
+  const query = new URLSearchParams({ view: route.screen });
+  if (route.org) query.set('org', route.org);
+  if (route.queue !== 'all') query.set('queue', route.queue);
+  if (route.search) query.set('search', route.search);
+  if (route.offset) query.set('offset', String(route.offset));
+  if (route.claim) {
+    query.set('claim', route.claim.id);
+    query.set('record', route.claim.kind);
+  }
+  return '?' + query.toString();
+}
+
+export function AppShell({ user, onLogout }: { user: PortalUser; onLogout: () => void }) {
+  const [route, setRoute] = useState(readLocation);
+  const [organizations, setOrganizations] = useState<Organization[]>();
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void request<{ items: Organization[] }>(portalApi + '/provider-organizations', { signal: controller.signal, cache: 'no-store' }).then(
+      result => { if (!controller.signal.aborted) { setOrganizations(result.items); setError(''); } },
+      failure => { if (!controller.signal.aborted) setError(failure.message); },
+    );
+    return () => controller.abort();
+  }, [attempt]);
+
+  useEffect(() => {
+    const update = () => setRoute(readLocation());
+    window.addEventListener('popstate', update);
+    return () => window.removeEventListener('popstate', update);
+  }, []);
+
+  function go(next: Partial<Location>) {
+    const destination = { ...route, org: organization?.id ?? '', ...next };
+    const url = locationUrl(destination);
+    if (window.location.search !== url) window.history.pushState(null, '', url);
+    setRoute(destination);
+  }
+
+  const organization = organizations?.find(org => org.id === route.org) ??
+    (!route.org && organizations?.length === 1 ? organizations[0] : undefined);
+  const switchOrganization = (id: string) => go({ screen: 'queue', org: id, claim: undefined, queue: 'all', search: '', offset: 0 });
+  const reviewIntake = user.permissions.includes('claim:import');
+
+  function openDashboardTarget(tab: NavTab, claimId?: string) {
+    if (claimId) go({ screen: 'claim', queue: 'disputes', search: '', offset: 0, claim: { kind: 'inventory', id: claimId } });
+    else if (tab === 'eligibility-batching') go({ screen: 'case', claim: undefined });
+    else go({ screen: tab === 'dashboard' ? 'dashboard' : 'queue', claim: undefined });
+  }
+
+  return <div className="min-h-screen bg-slate-50 text-slate-900">
+    <a href="#workspace-content" className="sr-only focus:not-sr-only focus:block focus:p-3">Skip to workspace</a>
+    <header className="border-b border-slate-200 bg-white">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-8">
+        <div className="flex items-center gap-3">
+          <div className="rounded-xl bg-[#0c2340] p-2 text-white"><Shield size={20} aria-hidden="true" /></div>
+          <div><p className="font-bold text-[#0c2340]">Provider Pre-IDR</p>
+            <p className="text-xs text-slate-600">{user.display_name || user.email}</p></div>
         </div>
-        <h2 className="text-xl sm:text-2xl font-bold text-[#0c2340] tracking-tight">{tabName}</h2>
-        <p className="text-slate-600 text-sm max-w-lg mx-auto mt-2 font-medium leading-relaxed">
-          {subtitle || `This section is ready to connect with your active database records for ${tabName.toLowerCase()}.`}
-        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          {organization && organizations && organizations.length > 1 && <label className="text-sm font-semibold">
+            <span className="sr-only">Provider organization</span>
+            <select value={organization.id} onChange={event => switchOrganization(event.target.value)} className="max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+              {organizations.map(org => <option key={org.id} value={org.id}>{org.name}</option>)}
+            </select>
+          </label>}
+          {organization && organizations?.length === 1 && <p className="text-sm font-semibold">{organization.name}</p>}
+          <button type="button" className={linkStyle + ' text-slate-700 hover:bg-slate-100'} onClick={onLogout}><LogOut size={16} aria-hidden="true" /> Sign out</button>
+        </div>
       </div>
-    </div>
-  );
+      {organization && <nav aria-label="Workspace" className="mx-auto flex max-w-7xl flex-wrap gap-2 px-4 pb-3 sm:px-8">
+        {([{ screen: 'queue', label: 'Work Queue', Icon: ClipboardList },
+          { screen: 'case', label: 'Case Review', Icon: FileCheck2 },
+          { screen: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard }] as const).map(({ screen, label, Icon }) => {
+          const active = route.screen === screen || (screen === 'queue' && route.screen === 'claim');
+          return <a key={screen} href={locationUrl({ ...route, org: organization.id, screen, claim: undefined })}
+            aria-current={active ? 'page' : undefined}
+            onClick={event => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              go({ screen, claim: undefined });
+            }}
+            className={linkStyle + (active ? ' bg-blue-50 text-[#003883]' : ' text-slate-600 hover:bg-slate-100')}>
+            <Icon size={17} aria-hidden="true" /> {label}
+          </a>;
+        })}
+      </nav>}
+    </header>
+    <main id="workspace-content" className="mx-auto max-w-7xl p-4 sm:p-8" tabIndex={-1}>
+      {error && <div role="alert"><p>{error}</p><button className={linkStyle} onClick={() => { setError(''); setAttempt(value => value + 1); }}>Retry loading organizations</button></div>}
+      {!organizations && !error && <p role="status">Loading your provider organizations…</p>}
+      {organizations?.length === 0 && <p role="status">Your account has no active provider organization. Contact your administrator.</p>}
+      {!organization && Boolean(organizations?.length) && <section className="mx-auto max-w-xl rounded-xl border border-slate-200 bg-white p-5">
+        <h1 className="text-xl font-bold">Choose a provider organization</h1>
+        {route.org && <p role="alert" className="mt-2 text-sm text-rose-800">The organization in this link is unavailable to your account.</p>}
+        <ul className="mt-3 space-y-2">{organizations?.map(org => <li key={org.id}>
+          <button className={linkStyle + ' w-full border border-slate-200 text-[#003883] hover:bg-blue-50'} onClick={() => switchOrganization(org.id)}>{org.name}</button>
+        </li>)}</ul>
+      </section>}
+      {organization && <>
+        {(route.screen === 'queue' || (route.screen === 'claim' && !route.claim)) &&
+          <WorkQueue key={organization.id} orgId={organization.id} kind={route.queue} search={route.search} offset={route.offset}
+            canImport={reviewIntake} onFilter={(queue, search, offset) => go({ screen: 'queue', queue, search, offset, claim: undefined })}
+            onOpen={claim => go({ screen: 'claim', claim })} />}
+        {route.screen === 'claim' && route.claim &&
+          <ClaimScreen key={organization.id + ':' + route.claim.kind + ':' + route.claim.id}
+            orgId={organization.id} target={route.claim} canReview={reviewIntake} permissions={user.permissions}
+            onBack={() => go({ screen: 'queue', claim: undefined })}
+            onRegistered={id => go({ screen: 'claim', claim: { id, kind: 'registered' } })}
+            onCase={() => go({ screen: 'case' })} />}
+        {route.screen === 'dashboard' && <DashboardView key={organization.id} selectedHospitalId={organization.id} onNavigate={openDashboardTarget} />}
+        {route.screen === 'case' && <section className="mx-auto max-w-6xl space-y-4">
+          <h1 className="text-3xl font-bold text-[#0c2340]">Case Review &amp; CRM Handoff</h1>
+          {route.claim && <div className="flex flex-wrap gap-2">
+            <button className={linkStyle + ' border border-slate-300'} onClick={() => go({ screen: 'claim' })}>Open claim and evidence</button>
+            <button className={linkStyle + ' border border-slate-300'} onClick={() => go({ claim: undefined })}>Choose another claim</button>
+          </div>}
+          <DeadlineReview key={organization.id + ':' + (route.claim?.id ?? '')} organizationId={organization.id}
+            claimId={route.claim?.kind === 'registered' ? route.claim.id : undefined}
+            onSelect={id => go({ screen: 'case', claim: { id, kind: 'registered' } })} />
+          <section className="rounded-xl border border-slate-200 bg-white p-5">
+            <h2 className="font-semibold">Package and CRM handoff</h2>
+            <p className="mt-1 text-sm text-slate-600">Unavailable in this environment. Package approval and CRM delivery are not connected.</p>
+          </section>
+        </section>}
+      </>}
+    </main>
+  </div>;
+}

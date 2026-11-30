@@ -209,7 +209,9 @@ def _safe_metadata(
                     "metadata.source_type must be STAGED or CANONICAL."
                 )
             if key == "decision" and value not in {
+                "APPROVE",
                 "APPROVED",
+                "REJECT",
                 "REJECTED",
                 "RETURNED_FOR_CORRECTION",
             }:

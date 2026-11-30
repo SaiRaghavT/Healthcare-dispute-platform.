@@ -116,7 +116,7 @@ class DocumentIntelligenceService:
             for document in extracted_documents
         )
 
-        if document_type == "EOB":
+        if document_type in {"EOB", "ERA"}:
 
             return self.metadata_extractor.extract_eob_metadata(
                 full_text

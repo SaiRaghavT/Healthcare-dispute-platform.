@@ -410,23 +410,43 @@ def _match_source_line(
 
     remittance_date, date_error = _service_date(remittance_line)
 
-    if date_error:
+    if date_error and date_error != "SERVICE_DATE_472_MISSING":
         return None, date_error
 
+    if remittance_date is not None:
+        candidates = [
+            line
+            for line in source_lines
+            if (
+                _normalize_code(line.service_code) == procedure_code
+                and line.service_date == remittance_date
+            )
+        ]
+
+        if not candidates:
+            return None, "SERVICE_CODE_AND_DATE_NOT_FOUND"
+
+        if len(candidates) > 1:
+            return None, "AMBIGUOUS_SERVICE_LINE_MATCH"
+
+        return candidates[0], None
+
+    # When X12 SVC omits DTM*472, allow matching only if the procedure code
+    # uniquely identifies a single A02 source line with a verified service_date.
     candidates = [
         line
         for line in source_lines
-        if (
-            _normalize_code(line.service_code) == procedure_code
-            and line.service_date == remittance_date
-        )
+        if _normalize_code(line.service_code) == procedure_code
     ]
 
     if not candidates:
-        return None, "SERVICE_CODE_AND_DATE_NOT_FOUND"
+        return None, "SERVICE_CODE_NOT_FOUND"
 
     if len(candidates) > 1:
         return None, "AMBIGUOUS_SERVICE_LINE_MATCH"
+
+    if candidates[0].service_date is None:
+        return None, "SERVICE_DATE_472_MISSING"
 
     return candidates[0], None
 
@@ -557,8 +577,14 @@ def _extract_candidate(
 
     service_date, date_error = _service_date(remittance_line)
 
-    if date_error:
+    if date_error and date_error != "SERVICE_DATE_472_MISSING":
         return None, date_error
+
+    if service_date is None:
+        service_date = source_line.service_date
+
+    if service_date is None:
+        return None, "SERVICE_DATE_472_MISSING"
 
     if service_date != source_line.service_date:
         return None, "SERVICE_DATE_CONFLICT"

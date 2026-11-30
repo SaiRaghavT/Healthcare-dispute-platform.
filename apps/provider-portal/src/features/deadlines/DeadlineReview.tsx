@@ -3,7 +3,6 @@ import { request } from '../../services/api';
 
 const providerApi = '/api/v1/provider-preidr';
 const deadlineApi = providerApi + '/deadline-intelligence';
-const metroHealthOrganizationId = 'cfaf21d0-b6cf-5646-ab0c-e10f92b57cdd';
 
 export interface Claim {
   canonical_claim_id: string;
@@ -11,12 +10,6 @@ export interface Claim {
   external_claim_id: string;
   linked_dispute_id: string | null;
   linked_dispute_claim_id?: string | null;
-}
-
-interface DisputeClaim {
-  source_id: string;
-  source_type: string;
-  claim_reference: string;
 }
 
 interface Fact {
@@ -49,33 +42,35 @@ interface Assessment {
 
 const buttonStyle = 'rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium disabled:opacity-50';
 
-export function DeadlineReview() {
+export function DeadlineReview({ organizationId, claimId, onSelect }: {
+  organizationId: string; claimId?: string; onSelect: (claimId: string) => void;
+}) {
   const [term, setTerm] = useState('');
   const [search, setSearch] = useState({ term: '' });
   const [claims, setClaims] = useState<Claim[] | null>(null);
-  const [unregistered, setUnregistered] = useState<DisputeClaim[]>([]);
   const [selected, setSelected] = useState<Claim | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+  const pageSize = 25;
 
   useEffect(() => {
     const controller = new AbortController();
-    const query = new URLSearchParams({ search: search.term, limit: '100' });
-    const scopedQuery = new URLSearchParams(query);
-    scopedQuery.set('provider_organization_id', metroHealthOrganizationId);
+    const query = new URLSearchParams({
+      limit: String(pageSize), offset: String(offset), provider_organization_id: organizationId,
+    });
+    if (claimId) query.set('canonical_claim_id', claimId);
+    else if (search.term) query.set('search', search.term);
     const options = { signal: controller.signal, cache: 'no-store' as const };
 
     async function loadClaims() {
       try {
-        const [registered, workspace] = await Promise.all([
-          request<{ items: Claim[] }>(`${providerApi}/registered-claims?${query}`, options),
-          request<{ items: DisputeClaim[] }>(`${providerApi}/claims?${scopedQuery}`, options),
-        ]);
+        const registered = await request<{ total: number; items: Claim[] }>(`${providerApi}/registered-claims?${query}`, options);
         if (controller.signal.aborted) return;
-        const owned = registered.items.filter(claim => claim.provider_organization_id === metroHealthOrganizationId);
-        const linkedIds = new Set(owned.map(claim => claim.linked_dispute_claim_id));
-        setClaims(owned);
-        setUnregistered(workspace.items.filter(claim => claim.source_type === 'CANONICAL' && !linkedIds.has(claim.source_id)));
+        setClaims(registered.items);
+        setTotal(registered.total);
+        if (claimId) setSelected(registered.items[0] ?? null);
       } catch (failure) {
         if (!controller.signal.aborted) setError((failure as Error).message);
       } finally {
@@ -84,17 +79,17 @@ export function DeadlineReview() {
     }
     void loadClaims();
     return () => controller.abort();
-  }, [search]);
+  }, [search, organizationId, claimId, offset]);
 
   return <section aria-labelledby="deadline-heading" className="space-y-4 rounded-xl bg-white p-5">
-    <h1 id="deadline-heading" className="text-xl font-semibold text-slate-900">Federal IDR deadline review</h1>
-    <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+    <h2 id="deadline-heading" className="text-xl font-semibold text-slate-900">Federal IDR deadlines and batching</h2>
+    {!claimId && <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
       event.preventDefault();
       setLoading(true);
       setError('');
       setSelected(null);
       setClaims(null);
-      setUnregistered([]);
+      setOffset(0);
       setSearch({ term: term.trim() });
     }}>
       <label className="grid gap-1 text-sm">Claim reference
@@ -102,25 +97,56 @@ export function DeadlineReview() {
           onChange={event => setTerm(event.target.value)} />
       </label>
       <button className={buttonStyle} disabled={loading}>Search claims</button>
-    </form>
+    </form>}
     {loading && <p role="status">Searching claims…</p>}
     {error && <p role="alert">{error}</p>}
-    {claims?.length === 0 && unregistered.length === 0 && <p>No matching Metro Health Center 5 claims found.</p>}
-    {claims && <ul className="flex flex-wrap gap-2">
+    {claims?.length === 0 && <p>No matching claims found in this organization.</p>}
+    {!claimId && claims && <ul className="flex flex-wrap gap-2">
       {claims.map(claim => <li key={claim.canonical_claim_id}>
         <button type="button" className={buttonStyle} aria-pressed={selected?.canonical_claim_id === claim.canonical_claim_id}
-          onClick={() => setSelected(claim)}>{claim.external_claim_id}</button>
+          onClick={() => onSelect(claim.canonical_claim_id)}>{claim.external_claim_id}</button>
       </li>)}
     </ul>}
-    {unregistered.length > 0 && <div className="space-y-2">
-      <h2 className="font-semibold">Dispute-linked claims without a matching registration</h2>
-      <p className="text-sm text-slate-600">Deadline review requires a corresponding registered claim and reviewed receipt evidence.</p>
-      <ul className="list-disc pl-5 text-sm">
-        {unregistered.map(claim => <li key={claim.source_id}>{claim.claim_reference}</li>)}
-      </ul>
+    {!claimId && claims && <div className="flex flex-wrap items-center gap-2 text-sm">
+      <span>{total} registered claims</span>
+      {[{ label: 'Previous', offset: offset - pageSize, disabled: offset === 0 },
+        { label: 'Next', offset: offset + pageSize, disabled: offset + pageSize >= total }].map(action =>
+        <button key={action.label} type="button" className={buttonStyle} disabled={loading || action.disabled}
+          onClick={() => {
+            setLoading(true);
+            setError('');
+            setSelected(null);
+            setClaims(null);
+                  setOffset(action.offset);
+          }}>{action.label}</button>)}
     </div>}
-    {selected && <ClaimReview key={selected.canonical_claim_id} claim={selected} />}
+    {selected && <>
+      <p className="text-sm font-semibold">Claim {selected.external_claim_id}</p>
+      <ClaimReview key={selected.canonical_claim_id} claim={selected} />
+    </>}
   </section>;
+}
+
+interface BatchAssessmentResult {
+  assessment_id: string;
+  governing_framework: string;
+  total_claims_evaluated: number;
+  total_lines_evaluated: number;
+  proposed_batches: {
+    proposed_batch_id: string;
+    group_index: number;
+    claim_ids: string[];
+    qualified_line_item_count: number;
+    similarity_pathway: string;
+    status: string;
+    governing_rule_id: string;
+    rule_version: string;
+    validation_checks: { check_name: string; passed: boolean; details: string; statutory_citation?: string | null }[];
+    failed_criteria: string[];
+    unresolved_criteria: string[];
+  }[];
+  incompatible_claims: { claim_id: string; reason: string; statutory_violation: string }[];
+  unresolved_claims: { claim_id: string; status: string; reason: string; required_action?: string | null }[];
 }
 
 export function ClaimReview({ claim }: { claim: Claim }) {
@@ -131,6 +157,9 @@ export function ClaimReview({ claim }: { claim: Claim }) {
   const [result, setResult] = useState<Evaluation | null>(null);
   const [history, setHistory] = useState<Assessment[] | null>(null);
   const [selectedAssessment, setSelectedAssessment] = useState<string | null>(null);
+  const [batchResult, setBatchResult] = useState<BatchAssessmentResult | null>(null);
+  const [batchError, setBatchError] = useState('');
+  const [batchBusy, setBatchBusy] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const claimPath = `${deadlineApi}/claims/${claim.canonical_claim_id}`;
@@ -157,10 +186,12 @@ export function ClaimReview({ claim }: { claim: Claim }) {
       if (action === 'history') {
         setHistory(await request<Assessment[]>(`${claimPath}/assessments`, { headers, cache: 'no-store' }));
       } else if (receipt) {
-        const options = { method: 'POST', headers, body: JSON.stringify({
-          claim_id: claim.canonical_claim_id, organization_id: org, dispute_id: dispute,
-          remittance_date: receipt.event_date, receipt_evidence_ref: receipt.event_id,
-        }) };
+        const options = {
+          method: 'POST', headers, body: JSON.stringify({
+            claim_id: claim.canonical_claim_id, organization_id: org, dispute_id: dispute,
+            remittance_date: receipt.event_date, receipt_evidence_ref: receipt.event_id,
+          })
+        };
         if (action === 'save') {
           const saved = await request<Assessment>(`${deadlineApi}/assessments?require_reviewed_receipt=true`, options);
           setSelectedAssessment(saved.assessment_id);
@@ -174,6 +205,67 @@ export function ClaimReview({ claim }: { claim: Claim }) {
       setError((failure as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function runBatching() {
+    setBatchBusy(true);
+    setBatchError('');
+    try {
+      const headers = { 'X-Provider-Organization-ID': org };
+      const [wsDetail, a05Det] = await Promise.all([
+        request<{
+          claim: { service_date?: string | null; patient_reference?: string | null };
+          adjudication_provenance?: { payer_identifier?: string | null };
+          lines: { line_number: number; service_code: string; billed_amount: number; modifiers?: string[] }[];
+        }>(`${providerApi}/claims/${claim.canonical_claim_id}/workspace-detail`, { headers, cache: 'no-store' }),
+        request<{
+          is_eligible?: boolean;
+          status?: string;
+          statutory_regime?: string;
+        }>(`${providerApi}/federal-idr/claims/${claim.canonical_claim_id}/latest`, { headers, cache: 'no-store' }).catch(() => null),
+      ]);
+      const openNeg = result?.milestones.find(m => m.stage === 'OPEN_NEGOTIATION_INITIATION');
+      const fallbackDos = wsDetail.claim.service_date || '2026-11-10';
+      const batchPayload = {
+        tenant_id: org,
+        use_llm_assist: false,
+        claims: [
+          {
+            claim_id: claim.canonical_claim_id,
+            dispute_id: dispute,
+            provider_npi: '1260582740',
+            payer_id: wsDetail.adjudication_provenance?.payer_identifier || 'UNKNOWN_PAYER',
+            patient_id: wsDetail.claim.patient_reference || `patient-${claim.canonical_claim_id}`,
+            encounter_id: `enc-${claim.canonical_claim_id}`,
+            open_negotiation_start_date: receipt?.event_date || null,
+            open_negotiation_end_date: openNeg?.due_date || null,
+            a06_assessment_id: selectedAssessment,
+            is_idr_eligible: a05Det?.is_eligible ?? null,
+            eligibility_status: a05Det?.status || (a05Det?.is_eligible ? 'ELIGIBLE' : 'UNASSESSED'),
+            statutory_regime: a05Det?.statutory_regime || null,
+            lines: (wsDetail.lines || []).map(ln => ({
+              line_id: `${claim.canonical_claim_id}:${ln.line_number}`,
+              claim_id: claim.canonical_claim_id,
+              line_number: ln.line_number,
+              service_code: ln.service_code,
+              service_date: fallbackDos,
+              billed_amount: ln.billed_amount,
+              modifiers: ln.modifiers || [],
+            })),
+          },
+        ],
+      };
+      const assessed = await request<BatchAssessmentResult>(`${providerApi}/batching/assess`, {
+        method: 'POST',
+        headers: { ...headers, 'X-Tenant-ID': org },
+        body: JSON.stringify(batchPayload),
+      });
+      setBatchResult(assessed);
+    } catch (failure) {
+      setBatchError((failure as Error).message);
+    } finally {
+      setBatchBusy(false);
     }
   }
 
@@ -260,5 +352,34 @@ export function ClaimReview({ claim }: { claim: Claim }) {
         {item.trigger_evidence && <p>Evidence: {item.trigger_evidence.source_reference}</p>}
       </li>)}</ul>
     </div>}
+
+    <div className="space-y-2 border-t border-slate-200 pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold text-slate-900">A07 Batching Intelligence (CMS FY2026)</h3>
+        <button type="button" className={buttonStyle} disabled={batchBusy} onClick={() => void runBatching()}>
+          {batchBusy ? 'Assessing batching…' : 'Assess A07 Batching Compliance'}
+        </button>
+      </div>
+      {batchError && <p role="alert" className="text-sm text-rose-700">{batchError}</p>}
+      {batchResult && <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+        <p className="font-medium">
+          Framework: <span className="font-mono">{batchResult.governing_framework}</span> · Claims: {batchResult.total_claims_evaluated} · Lines: {batchResult.total_lines_evaluated}
+        </p>
+        {batchResult.proposed_batches.map(batch => <div key={batch.proposed_batch_id} className="rounded border border-slate-200 bg-white p-2.5 space-y-1">
+          <p className="font-semibold">
+            Batch {batch.group_index + 1}: {batch.status} · Pathway: {batch.similarity_pathway} ({batch.qualified_line_item_count} line(s))
+          </p>
+          <p className="text-xs text-slate-600">Rule {batch.governing_rule_id} · Version {batch.rule_version}</p>
+          {batch.failed_criteria.length > 0 && <p className="text-xs text-rose-700">Failed: {batch.failed_criteria.join('; ')}</p>}
+          {batch.unresolved_criteria.length > 0 && <p className="text-xs text-amber-800">Unresolved: {batch.unresolved_criteria.join('; ')}</p>}
+        </div>)}
+        {batchResult.incompatible_claims.map(c => <p key={c.claim_id} className="text-xs text-rose-700">
+          Incompatible ({c.statutory_violation}): {c.reason}
+        </p>)}
+        {batchResult.unresolved_claims.map(c => <p key={c.claim_id} className="text-xs text-amber-800">
+          Unresolved ({c.status}): {c.reason}
+        </p>)}
+      </div>}
+    </div>
   </div>;
 }

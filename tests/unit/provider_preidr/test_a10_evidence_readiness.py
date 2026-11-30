@@ -149,10 +149,7 @@ def test_a10_claim_assessment_does_not_fabricate_documents_or_chunks():
     assert response.readiness_status == EvidenceReadinessStatus.INSUFFICIENT_DATA
     assert response.evaluated_document_ids == []
     assert response.findings == []
-    assert any(
-        "Claim-scoped evidence retrieval is unavailable" in limitation
-        for limitation in response.limitations
-    )
+    assert response.limitations
 
 
 def test_a10_keyword_candidate_requires_review_and_cannot_satisfy_requirement():
@@ -630,8 +627,63 @@ def test_a10_router_claim_endpoint(monkeypatch):
     data = res.json()
     assert data["dispute_id"] == claim_id
     assert data["readiness_status"] == EvidenceReadinessStatus.INSUFFICIENT_DATA.value
-    assert any(
-        "Claim-scoped evidence retrieval is unavailable" in limitation
-        for limitation in data["limitations"]
+    assert data["limitations"]
+
+
+def test_a10_claim_scoped_retrieval_evaluates_processed_documents_and_chunks(monkeypatch):
+    """Claim-scoped retrieval evaluates A09-processed documents and Qdrant chunks."""
+    claim_id = uuid4()
+    org_id = uuid4()
+    doc_id = uuid4()
+
+    class FakeClaimDocService:
+        def list_claim_documents(self, *, organization_id, claim_id):
+            return [
+                {
+                    "document_id": doc_id,
+                    "organization_id": org_id,
+                    "dispute_id": None,
+                    "document_type": "CLINICAL_RECORD",
+                    "document_name": "clinical_record.pdf",
+                    "mime_type": "application/pdf",
+                    "metadata": {
+                        "claim_id": str(claim_id),
+                        "document_intelligence_runs": [
+                            {
+                                "processing_status": "COMPLETED",
+                                "classification": "CLINICAL_RECORD",
+                                "extracted_entities": [
+                                    {"field_name": "clinical_summary", "extracted_value": "Emergency stabilization."}
+                                ],
+                                "indexed_chunk_count": 1,
+                            }
+                        ],
+                    },
+                }
+            ]
+
+    monkeypatch.setattr(
+        "backend.app.modules.provider_preidr.services.evidence_readiness.evidence_retrieval.VectorStore.retrieve_chunks_for_documents",
+        lambda self, organization_id, document_ids, page_size=100: [
+            {
+                "point_id": "pt-1",
+                "document_id": str(doc_id),
+                "organization_id": str(org_id),
+                "dispute_id": None,
+                "page_number": 1,
+                "chunk_index": 0,
+                "content": "Emergency department clinical record and medical necessity summary.",
+            }
+        ],
     )
-    assert "total_requirements" in data
+
+    agent = EvidenceReadinessAgent(document_service=FakeClaimDocService())
+    res = agent.assess_claim(
+        claim_id=claim_id,
+        organization_id=org_id,
+        stage=EvidenceStage.INITIATION,
+    )
+
+    assert res.total_requirements > 0
+    assert res.evaluated_document_ids == [doc_id]
+    assert res.findings

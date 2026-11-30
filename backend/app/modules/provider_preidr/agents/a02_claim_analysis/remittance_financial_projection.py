@@ -595,6 +595,32 @@ def _active_items(items, *, source_type, source_id, target_key):
     return deduped, duplicate
 
 
+_PROCEDURE_QUALIFIER_ALIASES: dict[str, str] = {
+    "hc": "hc",
+    "cpt": "hc",
+    "hcpcs": "hc",
+    "http://www.ama-assn.org/go/cpt": "hc",
+    "https://www.ama-assn.org/go/cpt": "hc",
+    "http://www.cms.gov/medicare/coding/hcpcsreleasecodesets": "hc",
+    "https://www.cms.gov/medicare/coding/hcpcsreleasecodesets": "hc",
+    "urn:oid:2.16.840.1.113883.6.12": "hc",
+    "urn:oid:2.16.840.1.113883.6.14": "hc",
+    "urn:oid:2.16.840.1.113883.6.285": "hc",
+    "nu": "nu",
+    "revenue": "nu",
+    "n4": "n4",
+    "ndc": "n4",
+    "http://hl7.org/fhir/sid/ndc": "n4",
+}
+
+
+def _normalize_procedure_qualifier(value: Any) -> str:
+    norm = str(value or "").strip().casefold()
+    if not norm:
+        return ""
+    return _PROCEDURE_QUALIFIER_ALIASES.get(norm, norm)
+
+
 def _match_service_line(rem_line, financial_input, source_meta):
     identifier = rem_line.get("service_identifier") or {}
     procedure_code = identifier.get("procedure_code")
@@ -609,13 +635,13 @@ def _match_service_line(rem_line, financial_input, source_meta):
     if not candidates:
         return None, "UNMATCHED", "PROCEDURE_CODE_NOT_FOUND"
 
-    qualifier = str(identifier.get("procedure_qualifier") or "").strip().casefold()
+    qualifier = _normalize_procedure_qualifier(identifier.get("procedure_qualifier"))
     if qualifier:
         qualifier_candidates = []
         for line in candidates:
-            source_qualifier = str(
-                source_meta.get(line.line_number, {}).get("service_code_system") or ""
-            ).strip().casefold()
+            source_qualifier = _normalize_procedure_qualifier(
+                source_meta.get(line.line_number, {}).get("service_code_system")
+            )
             if not source_qualifier or source_qualifier == qualifier:
                 qualifier_candidates.append(line)
         candidates = qualifier_candidates
@@ -650,9 +676,9 @@ def _match_service_line(rem_line, financial_input, source_meta):
     if len(candidates) == 1:
         basis = ["PROCEDURE_CODE"]
         if qualifier:
-            source_qualifier = str(
-                source_meta.get(candidates[0].line_number, {}).get("service_code_system") or ""
-            ).strip().casefold()
+            source_qualifier = _normalize_procedure_qualifier(
+                source_meta.get(candidates[0].line_number, {}).get("service_code_system")
+            )
             basis.append(
                 "EXACT_PROCEDURE_QUALIFIER"
                 if source_qualifier == qualifier

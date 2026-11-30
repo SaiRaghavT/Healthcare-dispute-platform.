@@ -62,7 +62,7 @@ def test_api_inventory_completeness():
     """Verify that all expected routes (including document, evidence & workflow routes) are registered and discoverable."""
     paths = app.openapi().get("paths", {})
     total_operations = sum(len(methods) for methods in paths.values())
-    assert total_operations == 90, f"Expected 90 API operations, found {total_operations}"
+    assert total_operations == 116, f"Expected 116 API operations, found {total_operations}"
     assert "/health" in paths
     assert "/api/v1/auth/csrf" in paths
     assert "/api/v1/auth/login" in paths
@@ -189,20 +189,20 @@ def test_input_validation_missing_required_fields(api_client, provider_org_id, a
 
 
 def test_a04_to_a15_status_is_not_implemented():
-    """Verify that incomplete agents (A07, A11–A15) have no registered API routes and are identified as NOT IMPLEMENTED."""
+    """Verify that incomplete agents (A11–A15) have no registered API routes."""
     paths = app.openapi().get("paths", {})
     
-    # Assert no routes exist for incomplete agents
+    # Assert no routes exist for downstream agents A11-A15
     for path in paths:
         path_lower = path.lower()
-        for agent_prefix in ["batching", "a07", "a11", "a12", "a13", "a14", "a15"]:
+        for agent_prefix in ["a11", "a12", "a13", "a14", "a15"]:
             assert agent_prefix not in path_lower, f"Unexpected route {path} found for incomplete agent {agent_prefix}"
 
-    # Verify placeholder packages for yet-to-be-implemented agents
+    # Verify A07 batching intelligence package is present
     from backend.app.modules.provider_preidr.agents import (
         a07_batching_intelligence,
     )
-    assert "placeholder" in (a07_batching_intelligence.__doc__ or "").lower()
+    assert a07_batching_intelligence.a07_agent is not None
 
 
 def test_frontend_service_contract_parity():
@@ -222,8 +222,7 @@ def test_frontend_service_contract_parity():
         "/api/v1/provider-preidr/organizations/{provider_id}/claim-imports",
         "/api/v1/provider-preidr/organizations/{provider_id}/claim-submissions",
         "/api/v1/provider-preidr/organizations/{provider_id}/canonical-claims",
-        "/api/v1/provider-preidr/organizations/{provider_id}/claim-intakes/{intake_id}/registration",
-        "/api/v1/provider-preidr/organizations/{provider_id}/claim-intakes/{intake_id}/revision-registration",
+        "/api/v1/provider-preidr/organizations/{provider_id}/claim-intakes/{intake_id}/validation",
         "/api/v1/provider-preidr/organizations/{provider_id}/claim-intakes/duplicate-review",
         "/api/v1/provider-preidr/organizations/{provider_id}/canonical-claims/{claim_id}/analysis",
         "/api/v1/provider-preidr/organizations/{provider_id}/canonical-claims/{claim_id}/remittance-associations",
@@ -237,6 +236,10 @@ def test_frontend_service_contract_parity():
         "/api/v1/provider-preidr/analysis/{analysis_id}/underpayment/history",
         "/api/v1/provider-preidr/underpayment/assess",
         "/api/v1/provider-preidr/underpayment/{assessment_id}",
+        "/api/v1/provider-preidr/documents/upload",
+        "/api/v1/provider-preidr/documents/claim/{claim_id}",
+        "/api/v1/provider-preidr/documents/{document_id}/versions",
+        "/api/v1/provider-preidr/document-intelligence/process/{document_id}",
     ]
 
     for expected_path in expected_frontend_paths:

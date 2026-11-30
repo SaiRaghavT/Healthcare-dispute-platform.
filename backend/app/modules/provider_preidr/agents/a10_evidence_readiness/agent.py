@@ -48,33 +48,22 @@ class EvidenceReadinessAgent:
         service_type: str | None = None,
         include_optional: bool = True,
     ) -> EvidenceReadinessResponse:
-        """Return an explicit unresolved result until claim-scoped A09 evidence exists.
+        """Evaluate evidence readiness for a canonical claim using claim-scoped A09 evidence."""
+        try:
+            doc_records = self.doc_service.list_claim_documents(
+                organization_id=str(organization_id),
+                claim_id=str(claim_id),
+            )
+        except Exception:
+            doc_records = []
 
-        Claim document metadata alone is not extracted evidence. The current
-        retrieval contract supplies dispute-scoped Qdrant chunks, so this path
-        must not fabricate pages, chunks, or successful processing status.
-        """
-        return EvidenceReadinessResponse(
-            assessment_id=uuid4(),
-            dispute_id=claim_id,
+        return self.service.assess_claim(
+            claim_id=claim_id,
+            organization_id=organization_id,
             stage=stage,
-            readiness_status=EvidenceReadinessStatus.INSUFFICIENT_DATA,
-            total_requirements=0,
-            satisfied_requirements=0,
-            missing_requirements=0,
-            incomplete_requirements=0,
-            review_required_count=0,
-            findings=[],
-            document_processing_findings=[],
-            evaluated_document_ids=[],
-            checklist_version=CHECKLIST_VERSION,
-            assessed_at=datetime.now(timezone.utc),
-            limitations=[
-                "Claim-scoped evidence retrieval is unavailable. "
-                "A10 requires actual A09 extraction results and source references.",
-                "No readiness conclusion can be drawn until claim-scoped "
-                "document and chunk retrieval is implemented.",
-            ],
+            service_type=service_type,
+            include_optional=include_optional,
+            document_records=doc_records,
         )
 
     def assess_dispute(

@@ -269,6 +269,50 @@ class CarcRarcAssessmentRepository:
             for k, v in (row.line_level_codes or {}).items()
         }
 
+        def _parse_list(val: Any) -> List[str]:
+            if isinstance(val, list):
+                return [str(x) for x in val]
+            if isinstance(val, str) and val.strip():
+                try:
+                    parsed = json.loads(val)
+                    if isinstance(parsed, list):
+                        return [str(x) for x in parsed]
+                except Exception:
+                    return [val]
+            return []
+
+        artifacts = row.source_artifacts if isinstance(row.source_artifacts, dict) else {}
+        stored_status = artifacts.get("assessment_status")
+        evidence_refs = _parse_list(artifacts.get("evidence_references"))
+        available_ev = _parse_list(artifacts.get("available_evidence"))
+        missing_ev = _parse_list(artifacts.get("missing_evidence"))
+        limitations = _parse_list(artifacts.get("limitations"))
+
+        has_codes = bool((row.carc_codes or []) or (row.rarc_codes or []))
+        if stored_status in (
+            "EVIDENCE_GROUNDED",
+            "LIMITED_INTERPRETATION",
+            "INSUFFICIENT_EVIDENCE",
+            "NEEDS_REVIEW",
+            "STALE_UNSUPPORTED",
+        ):
+            assessment_status = stored_status
+            exec_status = (
+                "INSUFFICIENT_EVIDENCE"
+                if assessment_status == "INSUFFICIENT_EVIDENCE"
+                else ("NEEDS_REVIEW" if assessment_status in ("NEEDS_REVIEW", "STALE_UNSUPPORTED") else "COMPLETED")
+            )
+        elif not has_codes:
+            # Legacy assessment generated without CARC/RARC codes or evidence gating
+            assessment_status = "STALE_UNSUPPORTED"
+            exec_status = "NEEDS_REVIEW"
+            limitations.append(
+                "Historical assessment generated without persisted CARC/RARC codes or evidence gating; requires re-evaluation."
+            )
+        else:
+            assessment_status = "EVIDENCE_GROUNDED"
+            exec_status = "COMPLETED"
+
         output = A04Output(
             assessment_id=row.assessment_id,
             claim_id=row.claim_id,
@@ -276,10 +320,15 @@ class CarcRarcAssessmentRepository:
             claim_version=row.claim_version,
             agent_id="A04_CARC_RARC_INTELLIGENCE",
             run_id=row.assessment_id,
-            source_artifacts=row.source_artifacts or {},
+            source_artifacts=artifacts,
             rule_or_model_version=row.rule_or_model_version,
             executed_at=row.created_at,
-            execution_status="COMPLETED",
+            execution_status=exec_status,
+            assessment_status=assessment_status,
+            evidence_references=evidence_refs,
+            available_evidence=available_ev,
+            missing_evidence=missing_ev,
+            limitations=limitations,
             claim_level_codes=claim_codes,
             line_level_codes=line_codes,
             primary_disallowance_reason=row.primary_disallowance_reason,
