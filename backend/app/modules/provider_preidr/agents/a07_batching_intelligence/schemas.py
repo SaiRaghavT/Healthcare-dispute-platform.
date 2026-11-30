@@ -10,7 +10,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
+from uuid import UUID
 
 
 class BatchingRuleVersion(str, Enum):
@@ -92,7 +93,7 @@ class BatchCandidateClaim(BaseModel):
     plan_type: Optional[str] = None  # e.g., "SELF_INSURED" or "FULLY_INSURED"
     tpa_id: Optional[str] = None
     patient_id: str  # Pseudonymous patient reference
-    encounter_id: str  # Pseudonymous encounter reference
+    encounter_id: Optional[str] = None
     claim_form_id: Optional[str] = None
     open_negotiation_start_date: Optional[date] = None
     open_negotiation_end_date: Optional[date] = None
@@ -180,8 +181,48 @@ class UnresolvedClaim(BaseModel):
     required_action: Optional[str] = None
 
 
+class PersistedCandidateSelection(BaseModel):
+    """Identifiers are selectors and never confer access to a record."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    canonical_claim_id: UUID
+    a05_determination_id: UUID | None = None
+    a06_assessment_id: UUID | None = None
+
+
+class PersistedBatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    candidates: list[PersistedCandidateSelection] = Field(min_length=2, max_length=100)
+
+
+class BatchMemberLine(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    intake_line_id: UUID
+    line_number: int = Field(ge=1)
+
+
+class BatchCandidateEvidence(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    canonical_claim_id: UUID
+    claim_version: int = Field(ge=1)
+    source_payload_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    a05_determination_id: UUID
+    a05_input_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    a06_assessment_id: UUID
+    a06_input_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    a06_as_of_date: date
+    a06_dispute_id: UUID | None = None
+    candidate_facts_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    member_lines: tuple[BatchMemberLine, ...]
+
+
 class BatchAssessmentResult(BaseModel):
     assessment_id: str
+    input_hash: Optional[str] = None
     tenant_id: str
     generation_run_id: str
     created_at: datetime
@@ -191,6 +232,8 @@ class BatchAssessmentResult(BaseModel):
     proposed_batches: List[ProposedBatch] = Field(default_factory=list)
     incompatible_claims: List[IncompatibleClaim] = Field(default_factory=list)
     unresolved_claims: List[UnresolvedClaim] = Field(default_factory=list)
+    candidate_selections: tuple[PersistedCandidateSelection, ...] = ()
+    candidate_evidence: tuple[BatchCandidateEvidence, ...] = ()
     unassigned_line_items: List[str] = Field(default_factory=list)
     llm_metadata: Dict[str, Any] = Field(default_factory=dict)
     calculation_trace: List[str] = Field(default_factory=list)
@@ -211,5 +254,7 @@ class BatchGenerationRequest(BaseModel):
 
 
 class BatchReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     reviewer_decision: HumanReviewStatus
     reviewer_notes: Optional[str] = None

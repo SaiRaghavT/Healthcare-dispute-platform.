@@ -56,7 +56,7 @@ class BatchingIntelligenceService:
     ) -> BatchAssessmentResult:
         """Execute the end-to-end 9-step batch generation and compliance workflow."""
         run_id = f"run-{uuid.uuid4().hex[:12]}"
-        assessment_id = f"a07-{uuid.uuid4().hex[:12]}"
+        assessment_id = str(uuid.uuid4())
         created_at = datetime.now(timezone.utc)
         trace: List[str] = []
 
@@ -75,7 +75,6 @@ class BatchingIntelligenceService:
         trace.append(f"Governing Batching Rule: {rule_id} ({rule_version.value}).")
 
         for c in request.claims:
-            claim_map[c.claim_id] = c
 
             # Check bundled payment arrangement
             if c.is_bundled_payment_arrangement:
@@ -172,6 +171,7 @@ class BatchingIntelligenceService:
                 continue
 
             valid_claims.append(c)
+            claim_map[c.claim_id] = c
 
         trace.append(f"Step 3 complete: {len(valid_claims)} valid claims retained for candidate grouping.")
 
@@ -186,6 +186,7 @@ class BatchingIntelligenceService:
                 total_lines_evaluated=sum(len(c.lines) for c in request.claims),
                 proposed_batches=[],
                 incompatible_claims=incompatible_claims,
+                unresolved_claims=unresolved_claims,
                 unassigned_line_items=[],
                 llm_metadata={"used_ai": False, "note": "Zero claims passed deterministic pre-filters"},
                 calculation_trace=trace,
@@ -231,6 +232,8 @@ class BatchingIntelligenceService:
 
             if not valid_cand_lines:
                 continue
+            selected_claim_ids = {line.claim_id for line in valid_cand_lines}
+            cand_claims = [claim for claim in cand_claims if claim.claim_id in selected_claim_ids]
 
             # Step 7: Split oversized groups if needed
             if request.split_oversized and rule_version == BatchingRuleVersion.CMS_2026_UPDATED:

@@ -283,7 +283,7 @@ def evaluate_similar_condition_pathways(
     encounter_ids = {c.encounter_id for c in claims if c.encounter_id}
     claim_form_ids = {c.claim_form_id for c in claims if c.claim_form_id}
 
-    if len(patient_ids) == 1 and len(encounter_ids) == 1:
+    if all(c.patient_id and c.encounter_id for c in claims) and len(patient_ids) == 1 and len(encounter_ids) == 1:
         # Check consecutive service dates
         service_dates = sorted({line.service_date for line in all_lines})
         if len(service_dates) <= 1:
@@ -296,7 +296,9 @@ def evaluate_similar_condition_pathways(
                     break
         
         # Check claim form matching if forms are designated
-        same_claim_form = (len(claim_form_ids) <= 1) and (len(claims) == 1 or len(claim_form_ids) == 1)
+        same_claim_form = len(claims) == 1 or (
+            len(claim_form_ids) == 1 and all(c.claim_form_id for c in claims)
+        )
 
         if is_consecutive and same_claim_form:
             return (

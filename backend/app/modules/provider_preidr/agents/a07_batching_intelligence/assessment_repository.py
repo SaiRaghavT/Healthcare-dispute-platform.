@@ -14,8 +14,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 from uuid import UUID
 
-from sqlalchemy import desc, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.modules.provider_preidr.agents.a07_batching_intelligence.schemas import (
@@ -43,6 +42,8 @@ def compute_batch_input_hash(assessment: BatchAssessmentResult) -> str:
         "run_id": assessment.generation_run_id,
         "framework": assessment.governing_framework.value if hasattr(assessment.governing_framework, "value") else str(assessment.governing_framework),
         "batches": claims_digest,
+        "candidate_evidence": [item.model_dump(mode="json") for item in assessment.candidate_evidence],
+        "candidate_selections": [item.model_dump(mode="json") for item in assessment.candidate_selections],
     }
     encoded = json.dumps(raw_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -61,66 +62,35 @@ class BatchAssessmentRepository:
     ) -> BatchAssessmentResult:
         """Persist a new batching assessment (to PostgreSQL if session provided, else in-memory)."""
         session = db or self._db
-        input_hash = compute_batch_input_hash(assessment)
-
-        # Always update memory store for fast lookups
-        tenant_dict = self._memory_store.setdefault(assessment.tenant_id, {})
-        tenant_dict[assessment.assessment_id] = assessment
-
-        if session:
-            try:
-                try:
-                    ass_uuid = UUID(assessment.assessment_id)
-                except ValueError:
-                    import uuid
-                    ass_uuid = uuid.uuid5(uuid.NAMESPACE_DNS, assessment.assessment_id)
-
-                stmt = (
-                    insert(BatchAssessmentRecord)
-                    .values(
-                        assessment_id=ass_uuid,
-                        tenant_id=assessment.tenant_id,
-                        generation_run_id=assessment.generation_run_id,
-                        input_hash=input_hash,
-                        governing_framework=(
-                            assessment.governing_framework.value
-                            if hasattr(assessment.governing_framework, "value")
-                            else str(assessment.governing_framework)
-                        ),
-                        claims_evaluated=assessment.total_claims_evaluated,
-                        lines_evaluated=assessment.total_lines_evaluated,
-                        proposed_batches=[b.model_dump(mode="json") for b in assessment.proposed_batches],
-                        incompatible_claims=[c.model_dump(mode="json") for c in assessment.incompatible_claims],
-                        unassigned_line_items=assessment.unassigned_line_items,
-                        llm_metadata=assessment.llm_metadata,
-                        calculation_trace=assessment.calculation_trace,
-                        human_review_status=(
-                            assessment.human_review_status.value
-                            if hasattr(assessment.human_review_status, "value")
-                            else str(assessment.human_review_status)
-                        ),
-                        reviewer_decision=(
-                            assessment.reviewer_decision.value
-                            if assessment.reviewer_decision and hasattr(assessment.reviewer_decision, "value")
-                            else assessment.reviewer_decision
-                        ),
-                        reviewer_notes=assessment.reviewer_notes,
-                        reviewed_at=assessment.reviewed_at,
-                        reviewed_by=assessment.reviewed_by,
-                    )
-                    .on_conflict_do_nothing(constraint="uq_a07_assessment_tenant_input")
-                )
-                session.execute(stmt)
-                session.commit()
-            except Exception as e:
-                session.rollback()
-                logger.warning(f"Could not persist batch assessment to PostgreSQL: {e}")
-
-        logger.info(
-            f"Saved A07 batch assessment {assessment.assessment_id} for tenant {assessment.tenant_id} "
-            f"({len(assessment.proposed_batches)} proposed batches, input_hash={input_hash[:8]})."
+        if session is None:
+            self._memory_store.setdefault(assessment.tenant_id, {})[assessment.assessment_id] = assessment
+            return assessment
+        payload = assessment.model_dump(mode="json")
+        metadata = dict(payload["llm_metadata"])
+        # A07-local storage envelope in the existing JSON column. The keys
+        # are removed from public LLM metadata when the record is loaded.
+        metadata["_a07_persisted_inputs_v1"] = {
+            key: payload[key] for key in ("candidate_selections", "candidate_evidence", "unresolved_claims")
+        }
+        row = BatchAssessmentRecord(
+            assessment_id=UUID(assessment.assessment_id),
+            tenant_id=assessment.tenant_id,
+            generation_run_id=assessment.generation_run_id,
+            input_hash=compute_batch_input_hash(assessment),
+            governing_framework=assessment.governing_framework.value,
+            claims_evaluated=assessment.total_claims_evaluated,
+            lines_evaluated=assessment.total_lines_evaluated,
+            proposed_batches=payload["proposed_batches"],
+            incompatible_claims=payload["incompatible_claims"],
+            unassigned_line_items=assessment.unassigned_line_items,
+            llm_metadata=metadata,
+            calculation_trace=assessment.calculation_trace,
+            human_review_status=assessment.human_review_status.value,
+            created_at=assessment.created_at,
         )
-        return assessment
+        session.add(row)
+        session.flush()
+        return self._from_row(row)
 
     def get_assessment(
         self, tenant_id: str, assessment_id: str, db: Optional[Session] = None
@@ -145,8 +115,12 @@ class BatchAssessmentRepository:
 
     @staticmethod
     def _from_row(row: BatchAssessmentRecord) -> BatchAssessmentResult:
+        metadata = dict(row.llm_metadata)
+        inputs = metadata.pop("_a07_persisted_inputs_v1", {})
         return BatchAssessmentResult.model_validate({
+            **inputs,
             "assessment_id": str(row.assessment_id),
+            "input_hash": row.input_hash,
             "tenant_id": row.tenant_id,
             "generation_run_id": row.generation_run_id,
             "created_at": row.created_at,
@@ -156,7 +130,7 @@ class BatchAssessmentRepository:
             "proposed_batches": row.proposed_batches,
             "incompatible_claims": row.incompatible_claims,
             "unassigned_line_items": row.unassigned_line_items,
-            "llm_metadata": row.llm_metadata,
+            "llm_metadata": metadata,
             "calculation_trace": row.calculation_trace,
             "human_review_status": row.human_review_status,
             "reviewer_decision": row.reviewer_decision,
@@ -176,6 +150,12 @@ class BatchAssessmentRepository:
             BatchAssessmentRecord.tenant_id == tenant_id,
         ).order_by(BatchAssessmentRecord.created_at.desc(), BatchAssessmentRecord.assessment_id))
         return [self._from_row(row) for row in rows]
+
+    def get_review_record(self, tenant_id: str, assessment_id: str, db: Session) -> BatchAssessmentRecord | None:
+        return db.scalar(select(BatchAssessmentRecord).where(
+            BatchAssessmentRecord.tenant_id == tenant_id,
+            BatchAssessmentRecord.assessment_id == UUID(assessment_id),
+        ).with_for_update())
 
     def record_human_review(
         self,
@@ -202,30 +182,17 @@ class BatchAssessmentRepository:
             b.reviewer_notes = reviewer_notes
 
         session = db or self._db
-        if session:
-            try:
-                try:
-                    ass_uuid = UUID(assessment_id)
-                except ValueError:
-                    import uuid
-                    ass_uuid = uuid.uuid5(uuid.NAMESPACE_DNS, assessment_id)
-
-                row = session.execute(
-                    select(BatchAssessmentRecord).where(
-                        BatchAssessmentRecord.tenant_id == tenant_id,
-                        BatchAssessmentRecord.assessment_id == ass_uuid,
-                    )
-                ).scalar_one_or_none()
-                if row:
-                    row.human_review_status = decision.value if hasattr(decision, "value") else str(decision)
-                    row.reviewer_decision = decision.value if hasattr(decision, "value") else str(decision)
-                    row.reviewer_notes = reviewer_notes
-                    row.reviewed_at = now
-                    row.reviewed_by = reviewed_by
-                    session.commit()
-            except Exception as e:
-                session.rollback()
-                logger.warning(f"Error updating reviewer decision in PostgreSQL: {e}")
+        if session is not None:
+            row = self.get_review_record(tenant_id, assessment_id, session)
+            if row is None:
+                return None
+            row.human_review_status = decision.value
+            row.reviewer_decision = decision.value
+            row.reviewer_notes = reviewer_notes
+            row.reviewed_at = now
+            row.reviewed_by = reviewed_by
+            row.proposed_batches = [batch.model_dump(mode="json") for batch in assessment.proposed_batches]
+            session.flush()
 
         logger.info(
             f"Recorded review decision {decision.value} for assessment {assessment_id} (tenant {tenant_id})"
