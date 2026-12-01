@@ -184,7 +184,9 @@ def assess_readiness(request: PY16Request, config: PY16Config) -> PY16Response:
                     [x.explanation for x in context.conflict_findings] + [x.explanation for x in context.incompatibility_findings])
         elif dim == Dimension.FINANCIAL:
             miss.extend(context.missing_information)
-            conf.extend(w for w in context.warnings if "conflict" in w.lower() or "reconcil" in w.lower())
+            conf.extend(getattr(context, "conflict_codes", []) or [])
+            if not conf:
+                conf.extend(w for w in context.warnings if "conflict" in w.lower())
             if source_status == "CONFLICT" or conf:
                 status = DimensionStatus.CONFLICT
             elif source_status == "FAIL":

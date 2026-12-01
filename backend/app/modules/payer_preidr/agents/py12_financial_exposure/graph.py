@@ -1,9 +1,22 @@
 """Side-effect-free LangGraph boundary for PY-12."""
-from typing import Any, TypedDict
+from __future__ import annotations
+
 from datetime import datetime, timezone
+from typing import Any, TypedDict
+from uuid import UUID
+
 from pydantic import ValidationError
+
 from .rules import default_config
-from .schemas import AssessmentStatus, FinancialAssessmentRequest, FinancialAssessmentResponse, PY12Config
+from .schemas import (
+    AssessmentStatus,
+    FinancialAssessmentRequest,
+    FinancialAssessmentResponse,
+    MAX_IDENTIFIER_LENGTH,
+    PY12Config,
+    bounded_request,
+    revalidate,
+)
 from .service import assess_financial_exposure
 
 
@@ -15,40 +28,83 @@ class PY12State(TypedDict, total=False):
     response: dict[str, Any]
 
 
-def _fallback(state, errors, internal=False):
+def _safe_raw_identifier(raw: dict[str, Any], key: str) -> str:
+    value = raw.get(key)
+    if (
+        isinstance(value, str)
+        and value.strip()
+        and len(value.strip()) <= MAX_IDENTIFIER_LENGTH
+        and not any(ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF for c in value)
+    ):
+        return value.strip()
+    return "unknown"
+
+
+def _fallback(state: PY12State, errors: list[str], internal: bool = False) -> dict[str, Any]:
     raw = state.get("payload") if isinstance(state.get("payload"), dict) else {}
     try:
-        req = FinancialAssessmentRequest.model_validate(state.get("payload"))
-        identity = dict(dispute_id=req.dispute_id, assessment_id=req.assessment_id,
-                        correlation_id=req.correlation_id, assessment_timestamp=req.assessment_timestamp,
-                        currency=req.financials.currency)
+        req = revalidate(FinancialAssessmentRequest, state.get("payload"))
+        identity = {
+            "dispute_id": req.dispute_id,
+            "assessment_id": req.assessment_id,
+            "correlation_id": req.correlation_id,
+            "assessment_timestamp": req.assessment_timestamp,
+            "currency": req.financials.currency,
+        }
     except Exception:
-        identity = dict(dispute_id=raw.get("dispute_id") or "unknown", assessment_id="00000000-0000-0000-0000-000000000000",
-                        correlation_id=raw.get("correlation_id") or "unknown", currency="XXX",
-                        assessment_timestamp=datetime.now(timezone.utc))
-    response = FinancialAssessmentResponse(**identity, status=AssessmentStatus.UNKNOWN,
-        current_payment_total=None, baseline_exposure=None, remaining_disputed_amount=None,
-        scenarios=[], calculations=[], missing_information=[],
+        identity = {
+            "dispute_id": _safe_raw_identifier(raw, "dispute_id"),
+            "assessment_id": UUID("00000000-0000-0000-0000-000000000000"),
+            "correlation_id": _safe_raw_identifier(raw, "correlation_id"),
+            "currency": "XXX",
+            "assessment_timestamp": datetime.now(timezone.utc),
+        }
+    response = FinancialAssessmentResponse(
+        **identity,
+        status=AssessmentStatus.UNKNOWN,
+        current_payment_total=None,
+        baseline_exposure=None,
+        remaining_disputed_amount=None,
+        scenarios=[],
+        calculations=[],
+        missing_information=[],
         warnings=["PY-12 could not complete the assessment; human review is required."],
-        human_review_required=True, human_review_reasons=["assessment_execution_failed" if internal else "validation_error"],
-        prediction_status="UNAVAILABLE", limitations=["Assessment could not be calculated."], validation_errors=errors)
+        human_review_required=True,
+        human_review_reasons=["assessment_execution_failed" if internal else "validation_error"],
+        prediction_status="UNAVAILABLE",
+        limitations=["Assessment could not be calculated."],
+        validation_errors=errors,
+    )
     return response.model_dump(mode="json")
 
 
 def build_py12_graph():
     from langgraph.graph import END, START, StateGraph
+
     graph = StateGraph(PY12State)
 
-    def validate(state):
+    def validate(state: PY12State):
         try:
-            req = FinancialAssessmentRequest.model_validate(state.get("payload"))
-            config = default_config() if state.get("config") is None else PY12Config.model_validate(state["config"])
+            payload = state.get("payload")
+            if isinstance(payload, dict):
+                bounded_request(payload)
+            req = revalidate(FinancialAssessmentRequest, payload)
+            raw_config = state.get("config")
+            if raw_config is None:
+                config = default_config()
+            else:
+                if isinstance(raw_config, dict):
+                    bounded_request(raw_config)
+                config = revalidate(PY12Config, raw_config)
             return {"request": req, "validated_config": config}
         except ValidationError as exc:
             return {"response": _fallback(state, [".".join(str(x) for x in e["loc"]) for e in exc.errors()])}
+        except ValueError:
+            return {"response": _fallback(state, ["request_or_config_bounds_exceeded"])}
 
-    def calculate(state):
-        if "response" in state: return {}
+    def calculate(state: PY12State):
+        if "response" in state:
+            return {}
         try:
             return {"response": assess_financial_exposure(state["request"], state["validated_config"]).model_dump(mode="json")}
         except Exception:

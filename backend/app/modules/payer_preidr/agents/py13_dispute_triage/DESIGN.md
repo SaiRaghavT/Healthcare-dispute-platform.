@@ -19,7 +19,7 @@ PY-13 imports and validates the existing public output models directly: PY-05 `Q
 | Evidence completeness | Explicit evidence counts and references | Count comparison and caller-reported conflicts; no document retrieval or verification. |
 | Batching/grouping | PY-11 duplicate, conflict, incompatibility, and review findings | Existing findings are summarized, not re-adjudicated. |
 | Operational risk | Caller workflow status, tasks, escalation indicators, manual review flag | Explicit caller flags only. |
-| Dispute age/workflow delay | Creation and assessment timestamps | Elapsed calendar days are compared with configured bands; this is not a legal deadline. |
+| Dispute age/workflow delay | Creation and assessment timestamps | UTC-normalized calendar-date difference is compared with configured bands; equivalent instants yield identical age. This is not a legal deadline or business calendar. |
 | Data uncertainty/conflict | Explicit `data_conflicts` supplied by caller | Only cross-source conflicts are scored here to avoid counting upstream unknowns twice. |
 
 Each dimension's score and contribution come only from the selected rule's category table and weight. If a category is not configured, it has no contribution and is reported missing. The score is the weighted mean of dimensions with configured category scores and positive weights. Configured priority thresholds map that score to CRITICAL/HIGH/MEDIUM/LOW. No production weights, thresholds, or bands are bundled.
@@ -28,7 +28,24 @@ Each dimension's score and contribution come only from the selected rule's categ
 
 Only enabled, approved, in-effect rules are eligible. Production-approved rules require owner, approver, and effective start date. Fixture rules require explicit fixture opt-in. Default production policy has no rules. No rule yields `UNCONFIGURED`; an active rule with no scored dimensions yields `INSUFFICIENT_DATA`. Neither state presents a guessed priority.
 
+Multiple applicable active rules yield `CONFLICT` with no selected rule, score or
+priority. Ambiguous rule references are sorted and retained, so reversing rule
+order cannot change the result. Request/configuration models, including typed
+nested upstream objects, are recursively revalidated before evaluation. The
+processing budgets documented in README are technical safeguards only.
+
+Failure metadata is validated field by field. Unavailable fields are explicitly
+listed; zero/unknown identity and UTC epoch timestamp sentinels are not evidence of
+an assessment identity or authoritative assessment time. Existing valid metadata
+survives failures elsewhere in a request.
+
 Escalation is triggered by a PY-08 confirmed overdue result, an explicitly supplied cross-source conflict, configured category rules, or caller-supplied operational escalation indicators. Configured rules can also escalate critical evidence gaps. Human review can be required independently due to missing information, upstream review flags, conflicts, or unconfigured policy. Unknown is never treated as fail.
+
+## Stage 4 governed triage policy & three-tier handling
+
+`run_governed_py13` (`governance_schemas.py` and `governance_service.py`) wraps `run_scoped_py13` with versioned `TriageRuleBundle` lifecycle states (`DRAFT`, `PENDING_APPROVAL`, `APPROVED`, `RETIRED`), hash-chained registry transitions, release records, HTTPS/SHA-256 archived source verification, supersession/retirement enforcement, and immutable `TriageEvaluationSnapshot` replay (`verify_triage_evaluation_replay`).
+
+A separate three-tier operational handling model (`TIER_1`, `TIER_2`, `TIER_3`) is evaluated strictly from approved `HandlingTierPolicy` predicates over trusted FR-026 inputs (`amount`, `fees`, `eligibility`, `deadline`, `outcome`, `provider`, `service`, `precedent`, `effort`, `evidence`, `human_review_required`, `escalation_required`) without equating tiers to `CRITICAL`/`HIGH`/`MEDIUM`/`LOW`. Missing, unverified, revoked, or conflicting inputs fail closed without assigning a handling tier. `PRODUCTION_TRIAGE_REGISTRY` remains empty.
 
 ## Next actions and limits
 

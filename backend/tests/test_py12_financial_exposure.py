@@ -53,9 +53,12 @@ def test_settlement_and_idr_scenarios_are_costed_and_compared():
         {"scenario_id": "i", "scenario_type": "idr", "potential_award_amount": "90", "currency": "USD", **full_costs()},
     ]
     result = run_py12(payload(scenarios=scenarios))
-    assert result.scenarios[0].total_exposure == Decimal("95.00")
-    assert result.scenarios[0].delta_vs_baseline == Decimal("-5.01")
-    assert result.scenarios[1].total_exposure == Decimal("105.00")
+    assert result.scenarios[0].incremental_exposure == Decimal("95.00")
+    assert result.scenarios[0].lifetime_exposure == Decimal("195.01")
+    assert result.scenarios[0].total_exposure == Decimal("195.01")
+    assert result.scenarios[0].delta_vs_baseline == Decimal("95.00")
+    assert result.scenarios[1].incremental_exposure == Decimal("105.00")
+    assert result.scenarios[1].total_exposure == Decimal("205.01")
 
 
 @pytest.mark.parametrize("kind,kwargs", [
@@ -91,12 +94,30 @@ def test_only_approved_enabled_interest_is_calculated():
     s = {"scenario_id": "s", "scenario_type": "idr", "potential_award_amount": "10", "currency": "USD", **full_costs(),
          "interest_or_penalty": {"annual_rate": "0.1", "days": 365, "principal": "100", "rule_id": "R",
          "rule_version": "v1", "source_reference": "approved-config", "approved": True, "enabled": True, "currency": "USD"}}
-    result = run_py12(payload(scenarios=[s]))
-    assert result.scenarios[0].total_exposure == Decimal("35.00")
+    # Caller-inline approval without an active governed rule in PY12Config is not authorized.
+    unconfigured = run_py12(payload(scenarios=[s]))
+    assert unconfigured.scenarios[0].costs == Decimal("15.00")
+    assert unconfigured.scenarios[0].total_exposure == Decimal("125.01")
+    assert any("omitted" in w for w in unconfigured.scenarios[0].warnings)
+
+    cfg = {
+        "allow_test_fixtures": True,
+        "rules": [{
+            "rule_id": "R", "rule_version": "v1", "name": "Test interest",
+            "rule_kind": "interest_penalty", "annual_rate": "0.1", "currency": "USD",
+            "approval_status": "approved", "enabled": True, "fixture_only": True,
+            "source_reference": "approved-config",
+        }],
+    }
+    result = run_py12(payload(scenarios=[s]), cfg)
+    assert result.scenarios[0].costs == Decimal("25.00")
+    assert result.scenarios[0].total_exposure == Decimal("135.01")
     assert any(x.calculation_name == "s_interest" for x in result.calculations)
+
     s["interest_or_penalty"]["approved"] = False
-    result = run_py12(payload(scenarios=[s]))
-    assert result.scenarios[0].total_exposure == Decimal("25.00")
+    result = run_py12(payload(scenarios=[s]), cfg)
+    assert result.scenarios[0].costs == Decimal("15.00")
+    assert result.scenarios[0].total_exposure == Decimal("125.01")
     assert any("omitted" in w for w in result.scenarios[0].warnings)
 
 

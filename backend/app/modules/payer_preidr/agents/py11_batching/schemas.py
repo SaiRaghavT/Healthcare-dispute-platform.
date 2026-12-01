@@ -4,10 +4,77 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from enum import StrEnum
+import math
+import re
 from typing import Any, Literal
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+# Computational safeguards, never regulatory limits or approved batch counts.
+MAX_REQUEST_LINE_ITEMS = 200
+MAX_REQUEST_BYTES = 1_000_000
+MAX_REQUEST_NODES = 100_000
+MAX_IDENTIFIER_LENGTH = 256
+
+
+def validate_identifier(value: str) -> str:
+    if (not isinstance(value, str) or not value.strip() or len(value) > MAX_IDENTIFIER_LENGTH
+            or any(ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF for c in value)):
+        raise ValueError('invalid_identifier')
+    return value
+
+
+def revalidate(model, value):
+    """Reconstruct mutable typed inputs, including every nested model."""
+    if isinstance(value, model):
+        bounded_request(dict(value))  # Check budgets before recursively copying typed metadata.
+        value = value.model_dump(mode='python')
+    return model.model_validate(value)
+
+
+def bounded_request(data):
+    if not isinstance(data, dict):
+        return data
+    lines = data.get('line_items')
+    if isinstance(lines, (list, tuple)) and len(lines) > MAX_REQUEST_LINE_ITEMS:
+        raise ValueError('request_line_limit_exceeded')
+    pending, nodes, size = [data], 0, 0
+    while pending:
+        value = pending.pop()
+        nodes += 1
+        if nodes > MAX_REQUEST_NODES:
+            raise ValueError('request_structure_limit_exceeded')
+        if isinstance(value, BaseModel):
+            pending.append(dict(value))
+        elif isinstance(value, dict):
+            if len(value)*2 + len(pending) > MAX_REQUEST_NODES:
+                raise ValueError('request_structure_limit_exceeded')
+            if any(not isinstance(key, str) for key in value):
+                raise ValueError('request_metadata_keys_must_be_strings')
+            pending.extend(value.keys())
+            pending.extend(value.values())
+            size += len(value)*4
+        elif isinstance(value, (list, tuple)):
+            if len(value) + len(pending) > MAX_REQUEST_NODES:
+                raise ValueError('request_structure_limit_exceeded')
+            pending.extend(value)
+            size += len(value)*2
+        elif isinstance(value, str):
+            if len(value) > MAX_REQUEST_BYTES:
+                raise ValueError('request_size_limit_exceeded')
+            size += len(value.encode('utf-8')) + 2
+        elif value is None or isinstance(value, (bool, int, float, date, UUID)):
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError('request_metadata_must_be_finite')
+            size += len(str(value)) + 2
+        else:
+            raise ValueError('unsupported_request_metadata_type')
+        if size > MAX_REQUEST_BYTES:
+            raise ValueError('request_size_limit_exceeded')
+    return data
 
 
 class StrictModel(BaseModel):
@@ -96,6 +163,10 @@ class FactValue(StrictModel):
 
     @model_validator(mode="after")
     def validate_availability(self) -> FactValue:
+        if self.availability == FactAvailability.AVAILABLE and isinstance(self.value, str) and not self.value.strip():
+            self.value = None
+            self.availability = FactAvailability.MISSING
+            self.explanation = self.explanation or 'A blank supplied fact is unavailable.'
         if self.availability == FactAvailability.AVAILABLE and self.value is None:
             raise ValueError("available facts must contain a value")
         if self.availability != FactAvailability.AVAILABLE and self.value is not None:
@@ -111,7 +182,7 @@ def missing_fact() -> FactValue:
 
 
 class LineItem(StrictModel):
-    line_item_id: str = Field(min_length=1)
+    line_item_id: str = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
     encounter_id: FactValue = Field(default_factory=missing_fact)
     service_code: FactValue = Field(default_factory=missing_fact)
     provider_id: FactValue = Field(default_factory=missing_fact)
@@ -121,15 +192,37 @@ class LineItem(StrictModel):
     source_references: list[str] = Field(default_factory=list)
     provenance: dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator('line_item_id')
+    @classmethod
+    def valid_line_identifier(cls, value):
+        return validate_identifier(value)
+
+    @field_validator('encounter_id', 'service_code', 'provider_id', 'specialty', 'claim_reference')
+    @classmethod
+    def string_identifier_facts(cls, value):
+        if value.availability == FactAvailability.AVAILABLE:
+            validate_identifier(value.value)
+        return value
+
     @field_validator("service_date")
     @classmethod
     def service_date_value_must_be_date(cls, value: FactValue) -> FactValue:
+        value = value.model_copy(deep=True)
         if value.availability == FactAvailability.AVAILABLE:
             if isinstance(value.value, datetime):
-                value.value = value.value.date()
+                if value.value.tzinfo is None or value.value.utcoffset() is None:
+                    raise ValueError('service_date_timestamp_requires_offset_and_governing_timezone')
             elif isinstance(value.value, str):
                 try:
-                    value.value = date.fromisoformat(value.value)
+                    if re.fullmatch(r'\d{4}-\d{2}-\d{2}', value.value):
+                        value.value = date.fromisoformat(value.value)
+                    elif re.match(r'^\d{4}-\d{2}-\d{2}T', value.value):
+                        stamp = datetime.fromisoformat(value.value.replace('Z', '+00:00'))
+                        if stamp.tzinfo is None or stamp.utcoffset() is None:
+                            raise ValueError('service_date_timestamp_requires_offset')
+                        value.value = stamp
+                    else:
+                        raise ValueError('noncanonical_date')
                 except ValueError as exc:
                     raise ValueError("available service_date must be an ISO date") from exc
             elif not isinstance(value.value, date):
@@ -143,17 +236,27 @@ class LineItem(StrictModel):
 
 
 class BatchAssessmentRequest(StrictModel):
-    dispute_id: str = Field(min_length=1)
+    dispute_id: str = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
     assessment_id: UUID = Field(default_factory=uuid4)
     assessment_timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    correlation_id: str = Field(default_factory=lambda: str(uuid4()), min_length=1)
-    line_items: list[LineItem] = Field(min_length=1)
+    correlation_id: str = Field(default_factory=lambda: str(uuid4()), min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
+    line_items: list[LineItem] = Field(min_length=1, max_length=MAX_REQUEST_LINE_ITEMS)
     py07_context: dict[str, Any] | None = None
     py08_context: dict[str, Any] | None = None
     py05_qpa_context: dict[str, Any] | None = None
     requested_rule_id: str | None = None
     jurisdiction_context: dict[str, Any] = Field(default_factory=dict)
     plan_context: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode='before')
+    @classmethod
+    def request_resource_limits(cls, data):
+        return bounded_request(data)
+
+    @field_validator('dispute_id', 'correlation_id', 'requested_rule_id')
+    @classmethod
+    def valid_request_identifier(cls, value):
+        return validate_identifier(value) if value is not None else value
 
     @field_validator("assessment_timestamp")
     @classmethod
@@ -179,6 +282,26 @@ class ExclusionCondition(StrictModel):
     field: CompatibilityField
     excluded_values: list[str] = Field(min_length=1)
     reason: str = Field(min_length=1)
+
+
+class UpstreamRequirement(StrictModel):
+    """Explicit configured criteria only; no implied eligibility policy."""
+    source: Literal['PY-07', 'PY-08']
+    allowed_statuses: tuple[str, ...] = Field(min_length=1)
+    allowed_lifecycle_statuses: tuple[Literal['PENDING', 'MET', 'MISSED'], ...] = ()
+    require_pathway: bool = False
+    require_no_human_review: bool = False
+
+    @model_validator(mode='after')
+    def supported_requirements(self):
+        statuses = {'PASS', 'FAIL'} if self.source == 'PY-07' else {'ON_TRACK', 'RISK'}
+        if not set(self.allowed_statuses) <= statuses:
+            raise ValueError('unknown/conflicting or unsupported upstream statuses cannot authorize grouping')
+        if self.source == 'PY-07' and self.allowed_lifecycle_statuses:
+            raise ValueError('PY-07 has no deadline lifecycle')
+        if self.source == 'PY-08' and self.require_pathway:
+            raise ValueError('PY-08 has no eligibility pathway')
+        return self
 
 
 class BatchingRule(StrictModel):
@@ -207,6 +330,12 @@ class BatchingRule(StrictModel):
     human_review_required: bool = True
     owner: str | None = None
     approver: str | None = None
+    upstream_requirements: tuple[UpstreamRequirement, ...] = ()
+
+    @field_validator('rule_id', 'rule_version')
+    @classmethod
+    def valid_rule_identifier(cls, value):
+        return validate_identifier(value)
 
     @model_validator(mode="after")
     def validate_rule(self) -> BatchingRule:
@@ -231,9 +360,25 @@ class BatchingRule(StrictModel):
 
 class BatchingConfig(StrictModel):
     ruleset_version: str = "py11-empty-production-v1"
-    rules: list[BatchingRule] = Field(default_factory=list)
+    rules: list[BatchingRule] = Field(default_factory=list, max_length=100)
     allow_test_fixtures: bool = False
     software_version: str = "py11-phase1"
+    governing_timezone: str | None = None
+
+    @model_validator(mode='before')
+    @classmethod
+    def config_resource_limits(cls, data):
+        return bounded_request(data)
+
+    @field_validator('governing_timezone')
+    @classmethod
+    def explicit_governing_timezone(cls, value):
+        if value is not None:
+            try:
+                ZoneInfo(value)
+            except (ZoneInfoNotFoundError, ValueError) as exc:
+                raise ValueError('invalid_governing_timezone') from exc
+        return value
 
 
 class CompatibilityResult(StrictModel):

@@ -8,6 +8,9 @@ from collections import defaultdict
 from datetime import date, datetime
 from itertools import combinations
 from typing import Any
+from zoneinfo import ZoneInfo
+
+from pydantic import ValidationError
 
 from .rules import default_config, is_executable, select_approved_rules
 from .schemas import (
@@ -34,7 +37,12 @@ from .schemas import (
     ProposedBatchGroup,
     UnassignedLineItem,
     AppliedRuleReference,
+    revalidate,
 )
+
+
+# Budget per complete screening pass, not a statutory batch-size limit.
+MAX_DUPLICATE_PAIR_CHECKS = 20_000
 
 
 _FIELDS = (
@@ -73,6 +81,8 @@ def _line_fingerprint(item: LineItem) -> str:
 
 
 def _detect_duplicates(items: list[LineItem], rule: BatchingRule | None):
+    if len(items)*(len(items)-1)//2 > MAX_DUPLICATE_PAIR_CHECKS:
+        raise ValueError('duplicate_pair_limit_exceeded')
     findings: list[DuplicateFinding] = []
     exact_indexes_to_exclude: set[int] = set()
     line_id_indexes: dict[str, list[int]] = defaultdict(list)
@@ -274,8 +284,9 @@ def _individual_fact_conflicts(item: LineItem, rule: BatchingRule):
 
 
 def _make_group_id(dispute_id: str, rule: BatchingRule, line_ids: list[str]) -> str:
-    material = "|".join([dispute_id, rule.rule_id, rule.rule_version, *sorted(line_ids)])
-    return "PY11-" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:14].upper()
+    material = json.dumps([dispute_id, rule.rule_id, rule.rule_version, sorted(line_ids)],
+                          ensure_ascii=False, separators=(',', ':'))
+    return 'PY11-' + hashlib.sha256(material.encode('utf-8')).hexdigest().upper()
 
 
 def _unassigned(item: LineItem, status: FindingStatus, code: str, explanation: str,
@@ -409,6 +420,43 @@ def _build_groups(request, rule, items, candidate_indexes, duplicate_findings, c
 
 
 def assess_batching(request: BatchAssessmentRequest, config: BatchingConfig | None = None) -> BatchAssessmentResponse:
+    return _evaluate_batching(request, config)
+
+
+def _evaluate_batching(request, config=None, upstream_evaluation=None):
+    original = request
+    try:
+        request = revalidate(BatchAssessmentRequest, request)
+        config = revalidate(BatchingConfig, config) if config is not None else default_config()
+        binding_request = request.model_copy(deep=True)
+        converted = False
+        zone = ZoneInfo(config.governing_timezone) if config.governing_timezone else None
+        for line in request.line_items:
+            value = line.service_date.value
+            if isinstance(value, datetime):
+                if zone is None:
+                    raise ValueError('service_date_governing_timezone_required')
+                line.service_date.value = value.astimezone(zone).date()
+                converted = True
+        if zone is not None:
+            request.assessment_timestamp = request.assessment_timestamp.astimezone(zone)
+        response = _assess_validated(request, config)
+        if upstream_evaluation is not None or any(rule.upstream_requirements for rule in config.rules):
+            from .upstream_adapter import apply_upstream_requirements
+            response = apply_upstream_requirements(binding_request, config, response, upstream_evaluation)
+        if converted:
+            response.warnings.append(f'Service-date timestamps normalized in explicit governing timezone {config.governing_timezone}.')
+        return response
+    except Exception as exc:
+        from .graph import _fallback
+        internal = not isinstance(exc, (ValidationError, ValueError, TypeError, OverflowError))
+        code = str(exc) if isinstance(exc, ValueError) and str(exc) in {
+            'duplicate_pair_limit_exceeded', 'service_date_governing_timezone_required'} else (
+                'assessment_execution_failed' if internal else 'assessment_input_invalid')
+        return BatchAssessmentResponse.model_validate(_fallback({'payload': original}, [code], internal=internal))
+
+
+def _assess_validated(request, config):
     config = config or default_config()
     items = sorted(request.line_items, key=lambda item: (item.line_item_id, _line_fingerprint(item)))
     selected, ignored = select_approved_rules(request, config)

@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from enum import StrEnum
+import math
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -14,6 +15,66 @@ from ..py07_eligibility_pathway.schemas import EligibilityAssessmentResponse
 from ..py08_deadline_compliance.schemas import DeadlineAssessmentResponse
 from ..py11_batching.schemas import BatchAssessmentResponse
 from ..py12_financial_exposure.schemas import FinancialAssessmentResponse
+
+
+# Computational safeguards only; not approved triage or business thresholds.
+MAX_REQUEST_BYTES = 1_000_000
+MAX_REQUEST_NODES = 100_000
+MAX_REQUEST_DEPTH = 50
+MAX_RULES = 100
+
+
+def bounded_request(data):
+    """Check size/depth before serializing mutable nested models or containers."""
+    pending, nodes, size = [(data, 0)], 0, 0
+    while pending:
+        value, depth = pending.pop()
+        nodes += 1
+        if nodes > MAX_REQUEST_NODES or depth > MAX_REQUEST_DEPTH:
+            raise ValueError('request_structure_limit_exceeded')
+        if isinstance(value, BaseModel):
+            pending.append((dict(value), depth + 1))
+        elif isinstance(value, dict):
+            if len(value) * 2 + len(pending) > MAX_REQUEST_NODES:
+                raise ValueError('request_structure_limit_exceeded')
+            if any(not isinstance(key, str) for key in value):
+                raise ValueError('request_keys_must_be_strings')
+            pending.extend((item, depth + 1) for pair in value.items() for item in pair)
+            size += len(value) * 4
+        elif isinstance(value, (list, tuple)):
+            if len(value) + len(pending) > MAX_REQUEST_NODES:
+                raise ValueError('request_structure_limit_exceeded')
+            pending.extend((item, depth + 1) for item in value)
+            size += len(value) * 2
+        elif isinstance(value, str):
+            if len(value) > MAX_REQUEST_BYTES:
+                raise ValueError('request_size_limit_exceeded')
+            size += len(value.encode('utf-8')) + 2
+        elif value is None or isinstance(value, (bool, int, float, Decimal, date, UUID)):
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError('request_value_must_be_finite')
+            size += len(str(value)) + 2
+        else:
+            raise ValueError('unsupported_request_value_type')
+        if size > MAX_REQUEST_BYTES:
+            raise ValueError('request_size_limit_exceeded')
+    return data
+
+
+def revalidate(model, value):
+    """Reconstruct every nested model, including models embedded in dictionaries."""
+    bounded_request(value)
+
+    def plain(item):
+        if isinstance(item, BaseModel):
+            item = dict(item)
+        if isinstance(item, dict):
+            return {key: plain(val) for key, val in item.items()}
+        if isinstance(item, (list, tuple)):
+            return [plain(val) for val in item]
+        return item
+
+    return model.model_validate(plain(value))
 
 
 class StrictModel(BaseModel):
@@ -83,6 +144,11 @@ class TriageAssessmentRequest(StrictModel):
     data_conflicts: list[str] = Field(default_factory=list)
     source_references: list[str] = Field(default_factory=list)
 
+    @model_validator(mode="before")
+    @classmethod
+    def enforce_request_bounds(cls, data):
+        return bounded_request(data)
+
     @field_validator("assessment_timestamp")
     @classmethod
     def timestamp_aware(cls, value):
@@ -105,7 +171,8 @@ class TriageAssessmentRequest(StrictModel):
                 raise ValueError(f"{name}.dispute_id must match dispute_id")
         if self.py05_qpa_context is not None and self.claim_number and self.py05_qpa_context.claim_number != self.claim_number:
             raise ValueError("py05_qpa_context.claim_number must match claim_number")
-        if self.dispute_created_at and self.dispute_created_at > self.assessment_timestamp:
+        if (self.dispute_created_at and self.dispute_created_at.astimezone(timezone.utc)
+                > self.assessment_timestamp.astimezone(timezone.utc)):
             raise ValueError("dispute_created_at cannot be after assessment_timestamp")
         return self
 
@@ -195,9 +262,14 @@ class TriageRule(StrictModel):
 
 class PY13Config(StrictModel):
     ruleset_version: str = "py13-empty-production-v1"
-    rules: list[TriageRule] = Field(default_factory=list)
+    rules: list[TriageRule] = Field(default_factory=list, max_length=MAX_RULES)
     allow_test_fixtures: bool = False
     software_version: str = "py13-phase1"
+
+    @model_validator(mode="before")
+    @classmethod
+    def enforce_config_bounds(cls, data):
+        return bounded_request(data)
 
     @model_validator(mode="after")
     def unique_rule_ids(self):

@@ -31,6 +31,52 @@ The nine dimensions are deadline urgency, financial exposure, eligibility/pathwa
 
 Recommendations are deterministic operational review steps tied to findings. They do not file, settle, deny, or pay a dispute.
 
+## Stage 2 safety boundaries
+
+Overlapping applicable rules return `priority_status="CONFLICT"`, no selected rule,
+score or priority, and mandatory human review. There is no implicit precedence.
+Request/configuration models are recursively reconstructed at execution boundaries;
+post-construction mutations cannot bypass nested validation. Processing bounds
+(1 MB, 100,000 nodes, depth 50, 100 rules) are technical safeguards, not business
+thresholds or regulatory limits.
+
+Explicit evidence conflicts retain missing-count/reference findings and configured
+escalation. PY-08 UNKNOWN/CONFLICT, event defects and review/source references are
+retained; ON_TRACK requires supporting overall and milestone statuses. PY-08's
+current overall enum has no FAIL value, so that malformed input is rejected for
+review rather than added to the upstream contract. Confirmed overdue routing is
+preserved.
+
+Dispute age compares UTC-normalized calendar dates, preserving existing UTC
+calendar-day behavior without adopting a business calendar or legal timezone rule.
+Future creation instants and naive timestamps are rejected. Failure responses
+preserve individually valid caller metadata. Missing/invalid identity fields use
+explicit unknown/zero sentinels; an unavailable timestamp uses the UTC Unix epoch,
+identified as a non-authoritative sentinel in warnings and missing information.
+Production policies remain empty; canonical integration, trusted policy releases,
+three-tier handling and operational persistence are outside Stage 2.
+
+Stage 2 verification: 47 new regression cases (62 PY-13 tests total), 317 passing
+focused upstream/downstream/orchestrator tests, and 2,074 passing available backend
+tests with 133 skips and zero failures. Counts overlap. Live PostgreSQL opt-in
+tests were disabled for this run; skips do not establish PostgreSQL readiness.
+
 ## Requirement scope
+
+Stage 3 adds opt-in `run_scoped_py13` with canonical payer/dispute/claim/line
+ownership, actual protected upstream envelopes, current provider/payload/version/
+scope pins and independent evidence visibility checks. Invalid or unverifiable
+context prevents configured scoring. The legacy entry point and parallel upstream
+orchestrator behavior are preserved. See [INTEGRATION.md](INTEGRATION.md) for the
+server trust boundary, result semantics, singular projection limits and remaining
+production dependencies. No production provider, rule, API or persistence is
+enabled by this wrapper.
+
+Stage 4 adds opt-in `run_governed_py13` (`governance_schemas.py`, `governance_service.py`)
+with versioned `TriageRuleBundle` approval/release/SHA-256 governance, immutable replayable
+`TriageEvaluationSnapshot` audits, structured `TriageExplanationPackage` rationales, and a
+separate approved-configuration-only three-tier operational handling model (`TIER_1`, `TIER_2`,
+`TIER_3`) over verified FR-026 factors without equating tiers to priority labels. Production
+triage registries (`PRODUCTION_TRIAGE_REGISTRY` and default `PY13Config()`) stay empty.
 
 This implementation reflects the requirements present in the supplied task text. The separate PRD referenced by the project was not present in the inspected repository. No additional PRD clauses or approved business thresholds are claimed. See [DESIGN.md](DESIGN.md) and [REGULATORY_SOURCES.md](REGULATORY_SOURCES.md).

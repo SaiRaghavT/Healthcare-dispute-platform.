@@ -1,9 +1,10 @@
 """Deterministic triage from explicitly supplied context and approved policy."""
 from decimal import Decimal
-from .rules import select_rule
+from datetime import timezone
+from .rules import AmbiguousTriageRules, select_rule
 from .schemas import (Dimension, DimensionAssessment, PriorityLevel,
                       RecommendedAction, TriageAssessmentRequest, TriageAssessmentResponse,
-                      PY13Config)
+                      PY13Config, revalidate)
 
 
 def _value(value):
@@ -18,18 +19,31 @@ def _gather_categories(request: TriageAssessmentRequest, rule):
         categories[Dimension.DEADLINE_URGENCY] = ("unknown", [], ["py08_deadline_context"], "No PY-08 deadline result was supplied; PY-13 does not calculate deadlines.")
     else:
         statuses = {_value(item.status) for item in deadline.deadline_results}
-        if deadline.overall_assessment_status.value == "CONFLICT" or "CONFLICT" in statuses or deadline.conflicting_event_information:
+        overall = deadline.overall_assessment_status.value
+        if overall == "CONFLICT" or "CONFLICT" in statuses or deadline.conflicting_event_information:
             category = "conflict"
         elif "OVERDUE" in statuses: category = "overdue"
         elif "DUE" in statuses: category = "due"
         elif "APPROACHING" in statuses: category = "approaching"
-        elif deadline.compliance_risk_flags: category = "risk_flag"
-        elif statuses and statuses <= {"ON_TRACK"}: category = "on_track"
+        elif (overall == 'UNKNOWN' or 'UNKNOWN' in statuses or deadline.missing_event_information
+              or deadline.invalid_event_information or deadline.validation_errors): category = 'unknown'
+        elif deadline.compliance_risk_flags or overall == 'RISK': category = "risk_flag"
+        elif overall == 'ON_TRACK' and statuses and statuses <= {"ON_TRACK"}: category = "on_track"
         else: category = "unknown"
         catsource = [f"PY-08:{x.rule_id or 'unruled'}:{x.status.value}" for x in deadline.deadline_results]
+        catsource.append(f'PY-08:overall_status:{overall}')
+        catsource.extend(deadline.source_references + deadline.evidence_references)
+        catsource.extend(f'PY-08:review_reason:{code}' for code in deadline.review_reason_codes)
         catsource.extend(f"PY-08:compliance_risk:{flag}" for flag in deadline.compliance_risk_flags)
+        absent = [] if category != 'unknown' else ['py08_deadline_results']
+        if overall in {'UNKNOWN', 'CONFLICT'}:
+            absent.append(f'PY-08:overall_status:{overall}')
+        absent.extend(f'PY-08:missing_event:{event.value}' for event in deadline.missing_event_information)
+        absent.extend(f'PY-08:invalid_event:{event.value}' for event in deadline.invalid_event_information)
+        absent.extend(f'PY-08:conflicting_event:{event.value}' for event in deadline.conflicting_event_information)
+        absent.extend(f'PY-08:validation_error:{error}' for error in deadline.validation_errors)
         categories[Dimension.DEADLINE_URGENCY] = (category, catsource,
-            [] if category != "unknown" else ["py08_deadline_results"],
+            absent,
             "Uses PY-08 result statuses only; does not recalculate a due date or remaining time.")
 
     financial = request.py12_financial_context
@@ -84,10 +98,13 @@ def _gather_categories(request: TriageAssessmentRequest, rule):
         "Reflects PY-05 data-quality validation status only; does not repeat QPA validation.")
 
     evidence = request.evidence
-    if evidence is None or evidence.required_count is None or evidence.available_count is None:
+    if evidence is not None and evidence.conflict_indicators:
+        ecat, erefs, emissing = 'conflict', evidence.conflict_indicators + evidence.missing_references, []
+        if evidence.required_count is None or evidence.available_count is None:
+            emissing.append('evidence.required_count_and_available_count')
+        emissing.extend(f'evidence.missing_reference:{ref}' for ref in evidence.missing_references)
+    elif evidence is None or evidence.required_count is None or evidence.available_count is None:
         ecat, erefs, emissing = "unknown", [], ["evidence.required_count_and_available_count"]
-    elif evidence.conflict_indicators:
-        ecat, erefs, emissing = "conflict", evidence.conflict_indicators, []
     elif evidence.missing_references or evidence.available_count < evidence.required_count:
         ecat, erefs, emissing = "incomplete", evidence.missing_references, []
     elif evidence.verification_status and evidence.verification_status.casefold() not in {"verified", "complete"}:
@@ -130,12 +147,13 @@ def _gather_categories(request: TriageAssessmentRequest, rule):
     elif rule is None or rule.age_medium_days is None:
         agecat, agemissing = "known_unclassified", ["approved_age_thresholds"]
     else:
-        age = max(0, (request.assessment_timestamp.date() - request.dispute_created_at.date()).days)
+        age = (request.assessment_timestamp.astimezone(timezone.utc).date()
+               - request.dispute_created_at.astimezone(timezone.utc).date()).days
         agecat = ("high" if rule.age_high_days is not None and age >= rule.age_high_days else
                   "medium" if age >= rule.age_medium_days else "low")
         agemissing = []
     categories[Dimension.DISPUTE_AGE] = (agecat, ["dispute_created_at", "assessment_timestamp"] if request.dispute_created_at else [], agemissing,
-        "Age is calendar-day elapsed time for workflow prioritization only, not a legal deadline.")
+        "Age compares UTC-normalized calendar dates for workflow prioritization only, not a legal deadline or business calendar.")
 
     # This dimension is limited to cross-source conflicts supplied explicitly. Unknown inputs are handled in their own dimensions.
     dcat = "conflict" if request.data_conflicts else "clear"
@@ -183,7 +201,13 @@ def _actions(categories, request):
 
 
 def assess_triage(request: TriageAssessmentRequest, config: PY13Config) -> TriageAssessmentResponse:
-    rule, ignored = select_rule(config, request.assessment_timestamp.date())
+    request = revalidate(TriageAssessmentRequest, request)
+    config = revalidate(PY13Config, config)
+    ambiguous = []
+    try:
+        rule, ignored = select_rule(config, request.assessment_timestamp.date())
+    except AmbiguousTriageRules as exc:
+        rule, ignored, ambiguous = None, exc.ignored, exc.references
     categories = _gather_categories(request, rule)
     dimensions = []
     known_weight = Decimal(0)
@@ -217,7 +241,7 @@ def assess_triage(request: TriageAssessmentRequest, config: PY13Config) -> Triag
                     PriorityLevel.MEDIUM if score_total >= thresholds[PriorityLevel.MEDIUM] else PriorityLevel.LOW)
         priority_status = "CONFIGURED"
     else:
-        priority, priority_status = None, "UNCONFIGURED" if rule is None else "INSUFFICIENT_DATA"
+        priority, priority_status = None, ('CONFLICT' if ambiguous else "UNCONFIGURED" if rule is None else "INSUFFICIENT_DATA")
 
     escalation_reasons = []
     if categories[Dimension.DEADLINE_URGENCY][0] == "overdue":
@@ -236,7 +260,8 @@ def assess_triage(request: TriageAssessmentRequest, config: PY13Config) -> Triag
     escalation_reasons = list(dict.fromkeys(escalation_reasons))
 
     review_reasons = []
-    if rule is None: review_reasons.append("approved_triage_rule_unavailable")
+    if ambiguous: review_reasons.append('ambiguous_active_triage_rules')
+    elif rule is None: review_reasons.append("approved_triage_rule_unavailable")
     if ignored: review_reasons.append("unapproved_disabled_or_out_of_effective_date_rules_ignored")
     if missing: review_reasons.append("missing_or_unscored_dimension_information")
     if request.operational.manual_review_required: review_reasons.append("operational_manual_review_required")
@@ -259,7 +284,8 @@ def assess_triage(request: TriageAssessmentRequest, config: PY13Config) -> Triag
         recommended_actions=actions, selected_rule_id=rule.rule_id if rule else None,
         selected_rule_version=rule.rule_version if rule else None, ruleset_version=config.ruleset_version,
         software_version=config.software_version, missing_information=list(dict.fromkeys(missing)),
-        source_references=list(dict.fromkeys(request.source_references + [ref for item in dimensions for ref in item.source_references])),
+        source_references=list(dict.fromkeys(request.source_references + [ref for item in dimensions for ref in item.source_references]
+            + [f'PY-13:ambiguous_rule:{reference}' for reference in ambiguous])),
         warnings=["PY-13 is decision support only; priority and actions do not determine legal eligibility, payment, settlement, or filing.",
                   "Unknown upstream results are retained as unknown and are not treated as failures."],
     )
