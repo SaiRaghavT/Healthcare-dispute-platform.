@@ -478,7 +478,7 @@ export function ClaimsWorkspace({ hospital, canReviewIntake }: {
       <header className="rounded-2xl bg-white border border-slate-200/90 p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-xl sm:text-2xl font-extrabold text-[#0c2340] tracking-tight">Claims Workspace</h1>
+            <h1 className="text-xl sm:text-2xl font-extrabold text-portal-ink tracking-tight">Claims Workspace</h1>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
               {hospital.name}
             </span>
@@ -513,14 +513,14 @@ export function ClaimsWorkspace({ hospital, canReviewIntake }: {
       )}
 
       {canReviewIntake && <details className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
-        <summary className="cursor-pointer font-semibold text-[#0c2340]">Import claim</summary>
+        <summary className="cursor-pointer font-semibold text-portal-ink">Import claim</summary>
         <form className="mt-3 flex flex-wrap items-end gap-3" onSubmit={event => {
           event.preventDefault(); void submitIntake(event.currentTarget);
         }}>
           <label className="grid gap-1">A01 JSON envelope with source_system and claim
             <input type="file" name="claim" accept=".json,application/json" required />
           </label>
-          <button type="submit" disabled={importing} className="rounded bg-[#003883] px-3 py-1.5 text-white">
+          <button type="submit" disabled={importing} className="rounded bg-portal-accent px-3 py-1.5 text-white">
             {importing ? 'Processing…' : 'Submit claim'}
           </button>
         </form>
@@ -540,7 +540,7 @@ export function ClaimsWorkspace({ hospital, canReviewIntake }: {
                 onChange={(e) => { setOffset(0); setSearchQuery(e.target.value); }}
                 placeholder="Search claim reference…"
                 maxLength={255}
-                className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#003883]"
+                className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-portal-accent"
               />
             </div>
 
@@ -555,7 +555,7 @@ export function ClaimsWorkspace({ hospital, canReviewIntake }: {
                 aria-label="Processing status"
                 value={statusFilter}
                 onChange={(e) => { setOffset(0); setStatusFilter(e.target.value); }}
-                className="text-xs bg-white border border-slate-200 rounded-lg px-2.5 py-1 font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#003883]"
+                className="text-xs bg-white border border-slate-200 rounded-lg px-2.5 py-1 font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-portal-accent"
               >
                 <option value="ALL">All processing statuses</option>
                 <option value="EXCEPTIONS">Exception review queue</option>
@@ -606,13 +606,13 @@ export function ClaimsWorkspace({ hospital, canReviewIntake }: {
                     type="button"
                     onClick={() => setSelectedClaim(item)}
                     className={`w-full text-left p-3.5 transition-all text-xs flex flex-col gap-1.5 ${isSelected
-                      ? 'bg-blue-50/70 border-l-4 border-l-[#003883] ring-1 ring-[#003883]/10'
+                      ? 'bg-blue-50/70 border-l-4 border-l-portal-accent ring-1 ring-portal-accent/10'
                       : 'hover:bg-slate-50/80'
                       }`}
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
-                        <FileText className={`w-3.5 h-3.5 ${isSelected ? 'text-[#003883]' : 'text-slate-400'}`} />
+                        <FileText className={`w-3.5 h-3.5 ${isSelected ? 'text-portal-accent' : 'text-slate-400'}`} />
                         <span className="font-bold text-slate-900">{item.claim_reference}</span>
                       </div>
                       <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${disputeBadge.className}`}>
@@ -847,7 +847,7 @@ export function StagedClaimDetail({ claim, organizationId, canReview, onReviewed
     }
   }
   return <div className="p-5 space-y-4">
-    <h2 id="claim-detail-heading" className="font-bold text-[#0c2340]">{claim.claim_reference}</h2>
+    <h2 id="claim-detail-heading" className="font-bold text-portal-ink">{claim.claim_reference}</h2>
     <dl className="grid grid-cols-2 gap-3 text-sm">
       {[
         ['Source', 'Staged intake'], ['Intake status', claim.validation_status],
@@ -938,7 +938,7 @@ export function StagedClaimDetail({ claim, organizationId, canReview, onReviewed
       </ul>}
     {canonicalId && (
       <section aria-label="Documents and Evidence" className="pt-4 border-t border-slate-200">
-        {onOpenCanonical && <button type="button" className="mb-3 font-semibold text-[#003883] underline"
+        {onOpenCanonical && <button type="button" className="mb-3 font-semibold text-portal-accent underline"
           onClick={() => onOpenCanonical(canonicalId)}>Open registered claim</button>}
         <DocumentsEvidenceStudio
           claimId={canonicalId}
@@ -1305,7 +1305,7 @@ export function SelectedClaimStudio({
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-slate-100">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xl font-black text-[#0c2340] tracking-tight">{claim.claim_reference}</h2>
+            <h2 className="text-xl font-black text-portal-ink tracking-tight">{claim.claim_reference}</h2>
             <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-600">
               {detail?.claim.dispute_reference || claim.dispute_reference || 'DIS-CASE'}
             </span>
@@ -1345,7 +1345,7 @@ export function SelectedClaimStudio({
         {/* Right side facility badge */}
         <div className="flex items-center gap-2 self-start">
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border border-slate-200 bg-slate-50 text-slate-700">
-            <Layers className="w-3.5 h-3.5 text-[#003883]" />
+            <Layers className="w-3.5 h-3.5 text-portal-accent" />
             D1 / D2 Monolith Studio
           </span>
         </div>
@@ -1408,7 +1408,7 @@ export function SelectedClaimStudio({
             type="button"
             onClick={() => setActiveTab(tab.id as typeof activeTab)}
             className={`py-2 px-3 sm:px-4 border-b-2 font-bold whitespace-nowrap transition-colors ${activeTab === tab.id
-              ? 'border-[#003883] text-[#003883]'
+              ? 'border-portal-accent text-portal-accent'
               : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
           >
@@ -1490,8 +1490,8 @@ export function SelectedClaimStudio({
           {/* Card 1: A02 Analysis Snapshot Integrity */}
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="font-bold text-[#0c2340] flex items-center gap-1.5 uppercase tracking-wider">
-                <FileCheck2 className="w-4 h-4 text-[#003883]" />
+              <h4 className="font-bold text-portal-ink flex items-center gap-1.5 uppercase tracking-wider">
+                <FileCheck2 className="w-4 h-4 text-portal-accent" />
                 A02 Analysis Snapshot Provenance
               </h4>
               <div className="flex items-center gap-2">
@@ -1509,7 +1509,7 @@ export function SelectedClaimStudio({
                   type="button"
                   onClick={() => void handleRunAnalysis()}
                   disabled={runningAnalysis || (permissions != null && !permissions.includes('analysis:execute'))}
-                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#003883] text-white hover:bg-[#002961] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-portal-accent text-white hover:bg-portal-accent-hover disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
                 >
                   {runningAnalysis ? 'Running Analysis...' : 'Run Analysis'}
                 </button>
@@ -1524,6 +1524,24 @@ export function SelectedClaimStudio({
               <p className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
                 {analysisError}
               </p>
+            )}
+
+            {detail?.a02_snapshot.analysis_id && (
+              <dl aria-label="Claim payment summary" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {[
+                  ['Billed', billed],
+                  ['Payer allowed', allowed],
+                  ['Payer paid', paid],
+                  ['Patient responsibility (remittance)', detail.financials.patient_responsibility_amount],
+                ].map(([label, amount]) => (
+                  <div key={label} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                    <dt className="text-slate-600">{label}</dt>
+                    <dd className="mt-1 text-base font-semibold tabular-nums text-portal-ink">
+                      {formatCurrency(amount, detail.claim.currency ?? claim.currency)}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
             )}
 
             <p className="text-slate-600 leading-relaxed">
@@ -1585,7 +1603,7 @@ export function SelectedClaimStudio({
           {/* Card 2: ERA / 835 Remittance & Adjudication Provenance (Priority 3) */}
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3.5">
             <div className="flex items-center justify-between">
-              <h4 className="font-bold text-[#0c2340] flex items-center gap-1.5 uppercase tracking-wider">
+              <h4 className="font-bold text-portal-ink flex items-center gap-1.5 uppercase tracking-wider">
                 <Receipt className="w-4 h-4 text-teal-700" />
                 ERA / 835 Remittance Advice & Adjudication Provenance
               </h4>
@@ -1644,7 +1662,7 @@ export function SelectedClaimStudio({
         <div className="space-y-4 text-xs">
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="font-bold text-[#0c2340] uppercase tracking-wider">A03 Underpayment Assessment</h4>
+              <h4 className="font-bold text-portal-ink uppercase tracking-wider">A03 Underpayment Assessment</h4>
               <div className="flex items-center gap-2">
                 <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${a03Assessment
                   ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
@@ -1656,7 +1674,7 @@ export function SelectedClaimStudio({
                   type="button"
                   onClick={() => void handleRunUnderpayment()}
                   disabled={runningA03 || !detail?.a02_snapshot.analysis_id || (permissions != null && !permissions.includes('underpayment:execute'))}
-                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#003883] text-white hover:bg-[#002961] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-portal-accent text-white hover:bg-portal-accent-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 >
                   {runningA03 ? 'Running A03...' : 'Run Underpayment Detection'}
                 </button>
@@ -1724,7 +1742,7 @@ export function SelectedClaimStudio({
           </div>
           {qpa != null && detail?.qpa_verification?.source_reference && (
             <div className="rounded-xl border border-indigo-200 bg-white p-4 space-y-2">
-              <h4 className="font-bold text-[#0c2340]">QPA Source</h4>
+              <h4 className="font-bold text-portal-ink">QPA Source</h4>
               <p className="text-slate-600">{detail.qpa_verification.source_reference}</p>
               {detail.qpa_verification.methodology && (
                 <p className="text-slate-600">{detail.qpa_verification.methodology}</p>
@@ -1739,7 +1757,7 @@ export function SelectedClaimStudio({
         <div className="space-y-4 text-xs">
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="font-bold text-[#0c2340] flex items-center gap-1.5 uppercase tracking-wider">
+              <h4 className="font-bold text-portal-ink flex items-center gap-1.5 uppercase tracking-wider">
                 <ShieldCheck className="w-4 h-4 text-indigo-700" />
                 Agent A05 Federal IDR Eligibility Determination
               </h4>
@@ -1807,7 +1825,7 @@ export function SelectedClaimStudio({
                   type="button"
                   onClick={() => void handleRunA05()}
                   disabled={runningA05}
-                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#003883] text-white hover:bg-[#002961] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-portal-accent text-white hover:bg-portal-accent-hover disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
                 >
                   {runningA05 ? 'Evaluating...' : 'Preview eligibility'}
                 </button>
@@ -1908,7 +1926,7 @@ export function SelectedClaimStudio({
                   type="button"
                   onClick={() => void handleRunA04()}
                   disabled={runningA04}
-                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#003883] text-white hover:bg-[#002961] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-portal-accent text-white hover:bg-portal-accent-hover disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
                 >
                   {runningA04 ? 'Running A04...' : 'Run CARC/RARC Assessment'}
                 </button>
@@ -1964,7 +1982,7 @@ export function SelectedClaimStudio({
                   return (
                     <div key={`${fullCode}-${idx}`} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2 text-xs">
                       <div className="flex items-center justify-between">
-                        <span className="font-bold text-[#0c2340] font-mono text-sm">{fullCode}</span>
+                        <span className="font-bold text-portal-ink font-mono text-sm">{fullCode}</span>
                         <span className="text-slate-600 font-semibold">{formatCurrency(adj.adjustment_amount, adj.currency ?? claim.currency)}</span>
                       </div>
                       <p>{adj.service_line_adjudication_id
@@ -1989,7 +2007,7 @@ export function SelectedClaimStudio({
         <div className="space-y-4 text-xs">
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="font-bold text-[#0c2340] uppercase tracking-wider">A10 Evidence Readiness Assessment</h4>
+              <h4 className="font-bold text-portal-ink uppercase tracking-wider">A10 Evidence Readiness Assessment</h4>
               <div className="flex items-center gap-2">
                 <select
                   value={a10Stage}
@@ -2004,7 +2022,7 @@ export function SelectedClaimStudio({
                   type="button"
                   onClick={() => void handleRunA10()}
                   disabled={runningA10}
-                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#003883] text-white hover:bg-[#002961] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-portal-accent text-white hover:bg-portal-accent-hover disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
                 >
                   {runningA10 ? 'Evaluating...' : 'Run A10 Readiness'}
                 </button>

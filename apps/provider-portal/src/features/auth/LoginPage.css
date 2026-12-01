@@ -1,0 +1,127 @@
+.portal-login {
+  --bg: #eef1f9;
+  --surface: #fff;
+  --ink: var(--color-portal-ink);
+  --dim: #5a6283;
+  --line: #d5d9e8;
+  --accent: var(--color-portal-accent);
+  --accent-hover: var(--color-portal-accent-hover);
+  --accent-ink: #fff;
+  --danger: #b3332b;
+  --panel-ink: #eef1fb;
+  --panel-dim: #aab6e2;
+  --glow: #b4c1ff;
+  --panel-gradient: var(--portal-gradient);
+  --tint: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  --shadow: 0 1px 2px #161b330a, 0 6px 24px #283c8c0c;
+  --serif: var(--font-serif);
+  --sans: var(--font-sans);
+}
+@media (prefers-color-scheme: dark) {
+  .portal-login {
+    color-scheme: dark;
+    --bg: #0b0e20;
+    --surface: #161b36;
+    --ink: #e8ebf8;
+    --dim: #aab4d6;
+    --line: #343d68;
+    --accent: #9aaaff;
+    --accent-hover: #b6c2ff;
+    --accent-ink: #0f1226;
+    --danger: #ffa49c;
+    --shadow: 0 1px 2px #0004, 0 6px 24px #0003;
+  }
+}
+.portal-login { color: var(--ink); background: var(--bg); font: 400 1rem/1.5 var(--sans); }
+.portal-login button, .portal-login input { font: inherit; }
+.portal-login button { cursor: pointer; }
+.portal-login button:disabled { cursor: default; opacity: .55; }
+.portal-login button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.portal-login h1 { margin: 0; font-family: var(--serif); font-weight: 600; line-height: 1.12; }
+.portal-login label { display: block; margin: 0 0 .375rem; font-size: .875rem; font-weight: 600; }
+.portal-login input { width: 100%; min-width: 0; }
+.portal-login input::placeholder { color: var(--dim); opacity: .82; }
+.portal-login svg { flex: none; }
+.portal-login .login-field-error { margin: -.65rem 0 .75rem; color: var(--danger); font-size: .875rem; }
+.portal-login { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); min-height: 100svh; }
+.portal-login .login-story, .portal-login .login-access { position: relative; isolation: isolate; overflow: hidden; }
+.portal-login .login-story {
+  display: flex;
+  align-items: center;
+  padding: clamp(2rem, 7svh, 4rem) clamp(1.75rem, 6vw, 6rem);
+  color: var(--panel-ink);
+  background: radial-gradient(ellipse at 10% 0%, #82a0ff42, transparent 56%),
+    radial-gradient(ellipse at 100% 100%, #4664e650, transparent 58%), var(--panel-gradient);
+}
+.portal-login .login-story::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(#ffffff10 1px, transparent 1px) 0 0 / 3rem 3rem,
+    linear-gradient(90deg, #ffffff10 1px, transparent 1px) 0 0 / 3rem 3rem;
+  mask-image: radial-gradient(ellipse at 30% 40%, black 10%, transparent 75%);
+}
+.portal-login .login-product { margin: 0 0 1rem; color: #eef1ff; font: 600 clamp(2.625rem, 5.2vw, 4.25rem)/1.04 var(--serif); }
+.portal-login .login-product::after { content: ""; display: block; width: 4rem; height: .25rem; margin-top: 1.15rem; border-radius: 1rem; background: linear-gradient(90deg, var(--glow), #b4c1ff33); }
+.portal-login .login-lede { color: var(--panel-dim); max-width: 28em; margin: 0 0 clamp(1.25rem, 4svh, 2.5rem); font-size: 1.125rem; }
+.portal-login .login-steps { display: grid; max-width: 30rem; margin: 0; padding: 0; list-style: none; }
+.portal-login .login-steps li { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr); align-items: center; gap: 1rem; padding: clamp(.55rem, 1.6svh, 1rem) 0; border-top: 1px solid #ffffff24; }
+.portal-login .login-steps li:first-child { border: 0; padding-top: 0; }
+.portal-login .login-step-icon { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border: 1px solid #ffffff29; border-radius: .75rem; background: #ffffff17; color: var(--glow); }
+.portal-login .login-step-icon svg { width: 1.3125rem; height: 1.3125rem; }
+.portal-login .login-steps strong { display: block; font-weight: 600; }
+.portal-login .login-steps div span { color: var(--panel-dim); font-size: .90625rem; }
+.portal-login .login-rings { position: absolute; z-index: -1; bottom: 0; right: 0; width: min(29rem, 70%); height: auto; pointer-events: none; }
+.portal-login .login-rings circle { fill: none; stroke: #b4c1ff48; }
+.portal-login .login-access { display: grid; align-content: center; justify-items: center; padding: clamp(1.5rem, 5svh, 3rem) clamp(1.25rem, 5vw, 4rem); background: radial-gradient(circle at 100% 0, var(--tint), transparent 45%), var(--surface); }
+.portal-login .login-card { width: 100%; max-width: 25rem; }
+.portal-login .login-card h1 { font-size: 2.375rem; }
+.portal-login .login-subtitle { margin: .5rem 0 1.75rem; color: var(--dim); }
+.portal-login .login-help { position: absolute; top: .75rem; right: clamp(1.25rem, 5vw, 4rem); color: var(--dim); font-size: .875rem; }
+.portal-login .login-help strong { color: var(--accent); font-weight: 600; }
+.portal-login .login-field { position: relative; display: flex; align-items: center; gap: .65rem; min-height: 3rem; margin-bottom: 1rem; padding: .2rem .75rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--surface); }
+.portal-login .login-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--tint); }
+.portal-login .login-field svg { width: 1.125rem; height: 1.125rem; color: var(--dim); }
+.portal-login .login-field input { color: inherit; background: transparent; border: 0; outline: 0; }
+.portal-login .visibility { display: grid; place-items: center; flex: none; width: 2.25rem; height: 2.25rem; margin-right: -.35rem; border: 0; border-radius: .5rem; background: transparent; }
+.portal-login .visibility:hover { background: var(--tint); }
+.portal-login .submit { width: 100%; min-height: 3rem; margin-top: .25rem; border: 0; border-radius: .625rem; color: var(--accent-ink); background: linear-gradient(180deg, var(--accent), var(--accent-hover)); font-size: .9375rem; font-weight: 650; }
+.portal-login .submit:hover:not(:disabled) { background: var(--accent-hover); }
+.portal-login .signin-status { min-height: 1.25rem; margin-top: .5rem; color: var(--danger); font-size: .875rem; line-height: 1.25rem; }
+.portal-login .login-fine { margin: .75rem 0 0; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--dim); font-size: .8125rem; text-align: center; }
+@media (max-width: 860px) {
+  .portal-login { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .portal-login .login-story { padding: 1.5rem; }
+  .portal-login .login-product { margin: 0; font-size: 2rem; }
+  .portal-login .login-product::after { width: 2.75rem; margin-top: .6rem; }
+  .portal-login .login-lede, .portal-login .login-steps, .portal-login .login-rings { display: none; }
+  .portal-login .login-access { align-content: start; gap: 1.25rem; }
+  .portal-login .login-help { position: static; margin: 0; width: 100%; max-width: 25rem; }
+}
+
+@keyframes reveal {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes ring-pulse {
+  0%, 100% { opacity: .65; }
+  50% { opacity: 1; }
+}
+@keyframes draw-accent {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .portal-login .login-product, .portal-login .login-lede, .portal-login .login-steps li, .portal-login .login-card { animation: reveal .55s ease-out both; }
+  .portal-login .login-lede, .portal-login .login-card { animation-delay: .08s; }
+  .portal-login .login-steps li:nth-child(1) { animation-delay: .14s; }
+  .portal-login .login-steps li:nth-child(2) { animation-delay: .2s; }
+  .portal-login .login-steps li:nth-child(3) { animation-delay: .26s; }
+  .portal-login .login-steps li:nth-child(4) { animation-delay: .32s; }
+  .portal-login .login-product::after { transform-origin: left center; animation: draw-accent .55s .15s ease-out both; }
+  .portal-login .login-rings circle { animation: ring-pulse 3s ease-in-out both; }
+  .portal-login .login-rings circle:nth-child(2) { animation-delay: .2s; }
+  .portal-login .login-rings circle:nth-child(3) { animation-delay: .4s; }
+  .portal-login .login-rings circle:nth-child(4) { animation-delay: .6s; }
+  .portal-login .login-step-icon, .portal-login .submit { transition: background-color .16s ease, transform .16s ease; }
+  .portal-login .submit:hover:not(:disabled) { transform: translateY(-1px); }
+  .portal-login .login-steps li:hover .login-step-icon { transform: translateY(-2px); }
+}

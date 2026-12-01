@@ -9,7 +9,7 @@ export type ClaimTarget = { id: string; kind: ClaimKind };
 export const portalApi = '/api/v1/provider-preidr';
 const pageSize = 25;
 const button = 'rounded-lg border border-slate-300 px-3 py-2 font-semibold text-sm hover:bg-slate-100 disabled:opacity-45';
-const primary = 'rounded-lg bg-[#003883] px-4 py-2 font-semibold text-sm text-white hover:bg-[#0c2340] disabled:opacity-50';
+const primary = 'rounded-lg bg-portal-accent px-4 py-2 font-semibold text-sm text-white hover:bg-portal-ink disabled:opacity-50';
 export const queueOptions: { id: QueueKind; label: string }[] = [
   { id: 'all', label: 'Claim inventory' },
   { id: 'exceptions', label: 'Intake exceptions' },
@@ -124,10 +124,10 @@ export function WorkQueue({ orgId, kind, search, offset, canImport, onFilter, on
   const page = current?.page;
   return <section className="mx-auto max-w-6xl space-y-5">
     <div className="flex flex-wrap items-start justify-between gap-4">
-      <div><h1 className="text-3xl font-bold text-[#0c2340]">Work Queue</h1>
+      <div><h1 className="text-3xl font-bold text-portal-ink">Work Queue</h1>
         <p className="mt-1 text-sm text-slate-600">Find the claims that need your attention and open the next task.</p></div>
       {canImport && <details className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
-        <summary className="cursor-pointer font-semibold text-[#003883]">Submit a claim</summary>
+        <summary className="cursor-pointer font-semibold text-portal-accent">Submit a claim</summary>
         <form className="mt-3 space-y-3" onSubmit={event => { event.preventDefault(); void importClaim(event.currentTarget); }}>
           <label className="grid gap-1">Claim source file
             <input type="file" name="claim" accept=".json,application/json" required />
@@ -208,12 +208,12 @@ export function ClaimScreen({ orgId, target, canReview, permissions, onBack, onC
   function reload() { setError(''); setRevision(value => value + 1); }
   return <section className="mx-auto max-w-6xl space-y-4">
     <button type="button" onClick={onBack} className={button}><ArrowLeft className="mr-1 inline h-4 w-4" /> Work Queue</button>
-    <h1 className="text-3xl font-bold text-[#0c2340]">Claim Workspace</h1>
+    <h1 className="text-3xl font-bold text-portal-ink">Claim Workspace</h1>
     {!claim && !error && <p role="status">Loading claim…</p>}
     {error && <div role="alert" className="rounded-xl bg-rose-50 p-4"><p>{error}</p><button onClick={reload} className={button}>Retry</button></div>}
     {claim && !error && <>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4">
-        <div><p className="text-xs font-semibold uppercase tracking-wide text-[#003883]">Next action</p>
+        <div><p className="text-xs font-semibold uppercase tracking-wide text-portal-accent">Next action</p>
           <h2 className="mt-1 text-lg font-semibold">{nextAction(claim)}</h2>
           <p className="text-sm text-slate-700">{claim.claim_reference} · {label(claim.validation_status)}</p>
         </div>

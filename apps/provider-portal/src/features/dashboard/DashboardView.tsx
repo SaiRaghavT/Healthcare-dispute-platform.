@@ -209,12 +209,12 @@ function getCptDescription(cpt: string | null) {
 function ClaimCountChart({ title, rows }: { title: string; rows: { id: string; label: string; count: number }[] }) {
   const max = Math.max(1, ...rows.map(row => row.count));
   return <section aria-label={title} className="rounded-2xl bg-white border border-slate-200 p-4">
-    <h3 className="font-semibold text-[#0c2340] mb-3">{title}</h3>
+    <h3 className="font-semibold text-portal-ink mb-3">{title}</h3>
     {rows.length === 0 ? <p className="text-sm text-slate-500">No data available.</p> :
       <ul className="space-y-2">{rows.map(row => <li key={row.id}>
         <div className="flex justify-between gap-2 text-xs"><span>{row.label}</span><strong>{row.count}</strong></div>
         <div aria-hidden="true" className="h-1.5 rounded-full bg-slate-100">
-          <div className="h-full rounded-full bg-[#003883]" style={{ width: `${row.count / max * 100}%` }} />
+          <div className="h-full rounded-full bg-portal-accent" style={{ width: `${row.count / max * 100}%` }} />
         </div>
       </li>)}</ul>}
   </section>;
@@ -304,12 +304,12 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
       <header className="rounded-2xl bg-white border border-slate-200/90 p-5 sm:p-6 shadow-xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-start gap-4">
-            <div className="w-12 h-12 rounded-xl bg-[#003883] text-white flex items-center justify-center shadow-xs flex-shrink-0 mt-0.5">
+            <div className="w-12 h-12 rounded-xl bg-portal-accent text-white flex items-center justify-center shadow-xs flex-shrink-0 mt-0.5">
               <Building2 className="w-6 h-6 text-blue-200" />
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-xl sm:text-2xl font-extrabold text-[#0c2340] tracking-tight">
+                <h1 className="text-xl sm:text-2xl font-extrabold text-portal-ink tracking-tight">
                   {organization?.organization_name ?? 'Provider organization'}
                 </h1>
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
@@ -370,7 +370,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
           ].map(([label, value]) => (
             <div key={label} className="rounded-2xl border border-slate-200 bg-white p-4">
               <h3 className="text-xs font-bold text-slate-500 uppercase">{label}</h3>
-              <p className="text-xl font-black text-[#0c2340]">{value ?? (loading ? 'Loading…' : 'Unavailable')}</p>
+              <p className="text-xl font-black text-portal-ink">{value ?? (loading ? 'Loading…' : 'Unavailable')}</p>
             </div>
           ))}
         </div>
@@ -391,12 +391,12 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
           <div className="rounded-2xl border border-blue-200/70 bg-gradient-to-br from-white to-blue-50/40 p-4 shadow-xs relative overflow-hidden">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-500 uppercase tracking-tight">Allowed-to-Paid Difference</span>
-              <div className="w-8 h-8 rounded-lg bg-blue-100 text-[#003883] flex items-center justify-center">
+              <div className="w-8 h-8 rounded-lg bg-blue-100 text-portal-accent flex items-center justify-center">
                 <DollarSign className="w-4 h-4" />
               </div>
             </div>
             <div className="mt-2.5">
-              <div className="text-2xl font-black text-[#0c2340] tracking-tight">
+              <div className="text-2xl font-black text-portal-ink tracking-tight">
                 {metrics ? formatCurrency(metrics.total_allowed_shortfall, metrics.currency) : '...'}
               </div>
               <p className="mt-1 text-[11px] font-semibold text-emerald-700 flex items-center gap-1">
@@ -417,7 +417,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
               </div>
             </div>
             <div className="mt-2.5">
-              <div className="text-2xl font-black text-[#0c2340] tracking-tight">
+              <div className="text-2xl font-black text-portal-ink tracking-tight">
                 {claims ? linkedClaimCount : '—'}
               </div>
               <p className="mt-1 text-[11px] font-medium text-slate-500 truncate">
@@ -435,7 +435,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
               </div>
             </div>
             <div className="mt-2.5">
-              <div className="text-2xl font-black text-[#0c2340] tracking-tight">
+              <div className="text-2xl font-black text-portal-ink tracking-tight">
                 {metrics ? formatCurrency(metrics.total_paid, metrics.currency) : '...'}
               </div>
               <p className="mt-1 text-[11px] font-medium text-slate-500">
@@ -453,7 +453,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
               </div>
             </div>
             <div className="mt-2.5">
-              <div className="text-2xl font-black text-[#0c2340] tracking-tight">
+              <div className="text-2xl font-black text-portal-ink tracking-tight">
                 {claims ? `${eligibleClaimCount} ${eligibleClaimCount === 1 ? 'claim' : 'claims'}` : '—'}
               </div>
               <p className="mt-1 text-[11px] font-semibold text-indigo-700">
@@ -510,7 +510,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
         <section className="lg:col-span-1 rounded-2xl bg-white border border-slate-200/90 p-5 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-4">
-              <h3 className="font-bold text-[#0c2340] text-sm sm:text-base">Dispute Pipeline Lifecycle</h3>
+              <h3 className="font-bold text-portal-ink text-sm sm:text-base">Dispute Pipeline Lifecycle</h3>
               <span className="text-xs font-bold text-slate-500">
                 {claims ? `${disputes.size} distinct dispute ${disputes.size === 1 ? 'case' : 'cases'}` : 'Count unavailable'}
               </span>
@@ -526,7 +526,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
                       onClick={() => setSelectedStatusFilter(selectedStatusFilter === statusKey ? 'ALL' : statusKey)}
                       className={`cursor-pointer rounded-xl border p-3 transition-all ${
                         selectedStatusFilter === statusKey
-                          ? 'border-[#003883] bg-blue-50/40 ring-1 ring-[#003883]/20'
+                          ? 'border-portal-accent bg-blue-50/40 ring-1 ring-portal-accent/20'
                           : 'border-slate-100 bg-slate-50/60 hover:bg-slate-100/70'
                       }`}
                     >
@@ -555,7 +555,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
             <button
               type="button"
               onClick={() => onNavigate('eligibility-batching')}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#003883] hover:bg-[#002860] text-white py-2.5 px-4 text-xs font-bold transition-colors shadow-xs"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-portal-accent hover:bg-portal-accent-hover text-white py-2.5 px-4 text-xs font-bold transition-colors shadow-xs"
             >
               <span>Batch Eligible Claims in A07</span>
               <ArrowRight className="w-4 h-4" />
@@ -568,7 +568,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
           <div>
             <div className="flex items-center justify-between mb-4">
               <div>
-                <h3 className="font-bold text-[#0c2340] text-sm sm:text-base">Payer Exposure Breakdown</h3>
+                <h3 className="font-bold text-portal-ink text-sm sm:text-base">Payer Exposure Breakdown</h3>
                 <p className="text-xs text-slate-500">Allowed-to-paid differences on dispute-linked claims</p>
               </div>
               <span className="text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full border border-blue-100">
@@ -599,7 +599,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
                           <td className="py-2.5 px-3 text-center font-bold text-slate-600">
                             {payer.claim_count}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-bold text-[#0c2340] tabular-nums">
+                          <td className="py-2.5 px-3 text-right font-bold text-portal-ink tabular-nums">
                             {formatCurrencyExact(payer.total_allowed_shortfall, payer.currency)}
                           </td>
                           <td className="py-2.5 px-3 text-right">
@@ -619,7 +619,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
             <button
               type="button"
               onClick={() => onNavigate('claims')}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#003883] hover:text-[#002860]"
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-portal-accent hover:text-portal-accent-hover"
             >
               <span>Inspect all claims in workspace</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -634,7 +634,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
       <section aria-labelledby="inventory-heading" className="rounded-2xl bg-white border border-slate-200/90 shadow-xs overflow-hidden">
         <header className="p-4 sm:p-5 border-b border-slate-200/80 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-slate-50/40">
           <div>
-            <h2 id="inventory-heading" className="font-bold text-[#0c2340] text-sm sm:text-base">
+            <h2 id="inventory-heading" className="font-bold text-portal-ink text-sm sm:text-base">
               {organization ? `${organization.organization_name} · Claims Linked to Disputes` : 'Claims Linked to Disputes'}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -651,7 +651,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
                 value={searchFilter}
                 onChange={(e) => setSearchFilter(e.target.value)}
                 placeholder="Filter claim, CPT, payer..."
-                className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#003883] w-48 sm:w-60"
+                className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-portal-accent w-48 sm:w-60"
               />
             </div>
 
@@ -659,7 +659,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
             <select
               value={activeStatusFilter}
               onChange={(e) => setSelectedStatusFilter(e.target.value)}
-              className="text-xs bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#003883]"
+              className="text-xs bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-portal-accent"
             >
               <option value="ALL">All Dispute Statuses</option>
               {Array.from(disputeStatusCounts.keys(), status => (
@@ -708,9 +708,9 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
                       className="hover:bg-blue-50/25 transition-colors group"
                     >
                       {/* Claim Number */}
-                      <td className="py-3 px-4 font-bold text-[#0c2340]">
+                      <td className="py-3 px-4 font-bold text-portal-ink">
                         <div className="flex items-center gap-1.5">
-                          <FileText className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#003883]" />
+                          <FileText className="w-3.5 h-3.5 text-slate-400 group-hover:text-portal-accent" />
                           <span>{claim.claim_number}</span>
                         </div>
                         <span className="block text-[10px] font-normal text-slate-400 mt-0.5">
@@ -749,7 +749,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
                       </td>
 
                       {/* Underpayment */}
-                      <td className="py-3 px-4 text-right font-bold text-[#0c2340] tabular-nums">
+                      <td className="py-3 px-4 text-right font-bold text-portal-ink tabular-nums">
                         {formatCurrencyExact(claim.allowed_shortfall, claim.currency)}
                       </td>
 
@@ -782,7 +782,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
                         <button
                           type="button"
                           onClick={() => onNavigate('claims', claim.dispute_claim_id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-[#003883] hover:text-white text-slate-700 font-semibold text-[11px] transition-colors shadow-2xs"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-portal-accent hover:text-white text-slate-700 font-semibold text-[11px] transition-colors shadow-2xs"
                         >
                           <span>Analyze</span>
                           <ArrowRight className="w-3 h-3" />
@@ -802,7 +802,7 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
             <button
               type="button"
               onClick={() => onNavigate('claims')}
-              className="font-bold text-[#003883] hover:underline"
+              className="font-bold text-portal-accent hover:underline"
             >
               Open Full Claims Workspace &rarr;
             </button>
@@ -816,13 +816,13 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div
           onClick={() => onNavigate('claims')}
-          className="cursor-pointer rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs hover:border-[#003883] hover:shadow-sm transition-all group"
+          className="cursor-pointer rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs hover:border-portal-accent hover:shadow-sm transition-all group"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-blue-700 uppercase tracking-tight">Claim & Remittance Studio</span>
-            <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#003883] transition-transform group-hover:translate-x-1" />
+            <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-portal-accent transition-transform group-hover:translate-x-1" />
           </div>
-          <h4 className="font-bold text-[#0c2340] text-sm mt-1">A01 Intake & A02/A03 Underpayment</h4>
+          <h4 className="font-bold text-portal-ink text-sm mt-1">A01 Intake & A02/A03 Underpayment</h4>
           <p className="text-xs text-slate-500 mt-1">
             Run detailed financial analysis, examine CARC/RARC denial codes, and inspect remittance line items.
           </p>
@@ -830,13 +830,13 @@ export function DashboardView({ onNavigate, selectedHospitalId }: {
 
         <div
           onClick={() => onNavigate('eligibility-batching')}
-          className="cursor-pointer rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs hover:border-[#003883] hover:shadow-sm transition-all group"
+          className="cursor-pointer rounded-2xl bg-white border border-slate-200/90 p-4 shadow-xs hover:border-portal-accent hover:shadow-sm transition-all group"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-indigo-700 uppercase tracking-tight">Statutory IDR Readiness</span>
             <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 transition-transform group-hover:translate-x-1" />
           </div>
-          <h4 className="font-bold text-[#0c2340] text-sm mt-1">A05 Eligibility, A06 Deadlines & A07 Batching</h4>
+          <h4 className="font-bold text-portal-ink text-sm mt-1">A05 Eligibility, A06 Deadlines & A07 Batching</h4>
           <p className="text-xs text-slate-500 mt-1">
             Review 30-day open negotiation countdowns, statutory Federal IDR eligibility, and batched dispute packages.
           </p>
