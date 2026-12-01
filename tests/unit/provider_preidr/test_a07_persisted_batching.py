@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from backend.app.core.database import get_db
@@ -14,16 +14,17 @@ from backend.app.modules.provider_preidr.agents.a06_deadline_intelligence.schema
     A06DeadlineRequest,
     ReviewedDeadlineFact,
 )
-from backend.app.modules.provider_preidr.agents.a07_batching_intelligence import persisted_candidates
+from backend.app.modules.provider_preidr.agents.a07_batching_intelligence import persisted_batching, persisted_candidates
 from backend.app.modules.provider_preidr.agents.a07_batching_intelligence.assessment_repository import BatchAssessmentRepository
 from backend.app.modules.provider_preidr.agents.a07_batching_intelligence.schemas import (
     BatchReviewRequest, HumanReviewStatus, PersistedBatchRequest, PersistedCandidateSelection,
 )
-from backend.app.modules.provider_preidr.api.application import app
 from backend.app.modules.provider_preidr.services.provider_context import ProviderContext, get_provider_context
 
 
 router = import_module("backend.app.modules.provider_preidr.agents.a07_batching_intelligence.router")
+app = FastAPI()
+app.include_router(router.router, prefix="/api/v1/provider-preidr")
 
 
 def _fact(event_date):
@@ -93,6 +94,7 @@ class EvidenceSession:
         self.claim = claim
         self.line = line
         self.answers = iter([None, eligibility, deadline, None])
+        self.evidence_is_current = True
 
     def scalar(self, statement, params=None):
         return next(self.answers)
@@ -104,6 +106,8 @@ class EvidenceSession:
         return SimpleNamespace(provider_organization_id=self.claim.provider_organization_id, linked_dispute_id=None)
 
     def execute(self, statement, params):
+        if "checksum" in params:
+            return SimpleNamespace(scalar_one=lambda: self.evidence_is_current)
         return SimpleNamespace(mappings=lambda: SimpleNamespace(one_or_none=lambda: {"npi": "1992837465"}))
 
 
@@ -122,9 +126,24 @@ class AssessmentSession:
         self.commits += 1
 
     def scalar(self, statement):
-        values = set(statement.compile().params.values())
+        params = statement.compile().params
+        if statement.is_insert:
+            if any(row.tenant_id == params["tenant_id"] and row.input_hash == params["input_hash"]
+                   for row in self.records):
+                return None
+            from backend.app.modules.provider_preidr.models.batch_assessment import BatchAssessmentRecord
+            row = BatchAssessmentRecord(**params)
+            self.add(row)
+            return row
+        values = set(params.values())
         return next((row for row in self.records
                      if row.assessment_id in values and row.tenant_id in values), None)
+
+    def scalars(self, statement):
+        values = set(statement.compile().params.values())
+        return SimpleNamespace(one=lambda: next(
+            row for row in self.records if row.tenant_id in values and row.input_hash in values
+        ))
 
 
 def _select(fixture):
@@ -148,6 +167,8 @@ def _wire(monkeypatch, source):
     monkeypatch.setattr(router, "find_organization_membership", lambda *args, **kwargs: SimpleNamespace(
         is_active=True, role_name="PROVIDER_REVIEWER",
     ))
+    for name in ("current_evaluation_date", "load_owned_claim", "resolve_candidate"):
+        monkeypatch.setattr(persisted_batching, name, getattr(router, name))
 
 
 def test_two_claim_assessment_review_and_repository_round_trip(monkeypatch, source):
@@ -170,6 +191,9 @@ def test_two_claim_assessment_review_and_repository_round_trip(monkeypatch, sour
     assert reviewed.reviewed_by == str(provider.user_id)
     assert reviewed.proposed_batches[0].human_review_status == "APPROVED"
     assert BatchAssessmentRepository().get_assessment(str(provider.organization_id), result.assessment_id, db=db) == reviewed
+    replay = router._run_batch(PersistedBatchRequest(candidates=list(map(_select, fixtures))), provider, db)
+    assert replay == reviewed
+    assert len(db.records) == 1
     with pytest.raises(HTTPException, match="cannot be reviewed"):
         router.review_assessment(UUID(result.assessment_id), BatchReviewRequest(
             reviewer_decision=HumanReviewStatus.REJECTED,
@@ -178,6 +202,32 @@ def test_two_claim_assessment_review_and_repository_round_trip(monkeypatch, sour
     regenerated = router.regenerate_assessment(UUID(result.assessment_id), provider, db)
     assert regenerated.assessment_id != result.assessment_id
     assert regenerated.human_review_status == "PENDING"
+
+
+def test_a07_rejects_superseded_a06_document(source):
+    fixtures, _, as_of = source
+    fixture = fixtures[0]
+    session = EvidenceSession(*fixture)
+    session.evidence_is_current = False
+    with pytest.raises(persisted_candidates.CandidateUnresolved, match="source document changed"):
+        persisted_candidates.resolve_candidate(session, fixture[0], _select(fixture), as_of)
+
+
+def test_graph_a07_uses_the_persisted_batch_operation(monkeypatch, source):
+    from backend.app.modules.provider_preidr.agents.a07_batching_intelligence.persisted_batching import node_a07_batching_intelligence
+
+    fixtures, provider, _ = source
+    _wire(monkeypatch, source)
+    db = AssessmentSession()
+    ids = [fixture[0].canonical_claim_id for fixture in fixtures]
+    result = node_a07_batching_intelligence({
+        "run_batching_intelligence": True, "batching_claim_ids": ids,
+        "organization_id": provider.organization_id, "db_session": db,
+    })
+    assert result["batching_status"] == "ELIGIBLE"
+    assert result["batching_assessment_id"] == str(db.records[0].assessment_id)
+    assert set(result["batched_groups"][0]["claim_ids"]) == set(map(str, ids))
+    assert db.commits == 0
 
 
 def test_stale_and_missing_pins_are_unresolved_and_reloaded(monkeypatch, source):

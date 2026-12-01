@@ -17,6 +17,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import io
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
@@ -37,16 +38,16 @@ from backend.app.modules.provider_preidr.agents.a08_document_intake.schemas impo
     A08IntakeOutput,
     DocumentCategory,
 )
-from backend.app.modules.provider_preidr.services.document_processing.checksum import calculate_sha256
-from backend.app.modules.provider_preidr.services.document_processing.document_service import (
+from backend.app.modules.provider_preidr.services.A08_document_processing.checksum import calculate_sha256
+from backend.app.modules.provider_preidr.services.A08_document_processing.document_service import (
     DocumentAccessDeniedError,
     DocumentConflictError,
     DocumentNotFoundError,
     DocumentService,
 )
-from backend.app.modules.provider_preidr.services.document_processing.repository import DocumentRepository
-from backend.app.modules.provider_preidr.services.document_processing.storage import LocalDocumentStorage
-from backend.app.modules.provider_preidr.services.document_processing.validator import DocumentValidator
+from backend.app.modules.provider_preidr.services.A08_document_processing.repository import DocumentRepository
+from backend.app.modules.provider_preidr.services.A08_document_processing.storage import LocalDocumentStorage
+from backend.app.modules.provider_preidr.services.A08_document_processing.validator import DocumentValidator
 from backend.app.modules.provider_preidr.services.provider_context import (
     ProviderContext,
     get_provider_context,
@@ -666,7 +667,7 @@ def test_api_oversized_file_rejected_streaming(test_app, monkeypatch):
     client = TestClient(test_app)
 
     # Create dummy bytes exceeding limit
-    from backend.app.modules.provider_preidr.agents.document_intake import router as r_mod
+    from backend.app.modules.provider_preidr.agents.a08_document_intake import router as r_mod
     monkeypatch.setattr(r_mod, "MAX_UPLOAD_SIZE", 100)  # set low limit for test
 
     res = client.post(
@@ -702,7 +703,7 @@ def test_a01_to_a08_claim_association_contract():
 
 def test_a08_to_a09_handoff_contract(tmp_path):
     """Verify that A09 retrieval service can retrieve the exact document version persisted by A08."""
-    from backend.app.modules.provider_preidr.services.document_intelligence.retrieval_service import (
+    from backend.app.modules.provider_preidr.services.A09_document_intelligence.retrieval_service import (
         DocumentRetrievalService,
     )
 
@@ -742,3 +743,44 @@ def test_a08_to_a09_handoff_contract(tmp_path):
     assert retrieved["mime_type"] == "application/pdf"
     assert retrieved["checksum"] == calculate_sha256(pdf_bytes)
     assert retrieved["file_bytes"] == pdf_bytes
+
+
+def test_upload_validates_claim_scope_and_deduplicates_only_the_same_association(monkeypatch):
+    service = DocumentService()
+    repository = Mock()
+    storage = Mock()
+    service.repository = repository
+    service.storage = storage
+    org, claim, dispute, user = (str(uuid4()) for _ in range(4))
+    monkeypatch.setattr(service, "_validate_dispute_access", lambda **kwargs: dispute)
+    inputs = {
+        "organization_id": org, "claim_id": claim, "dispute_id": dispute, "uploaded_by": user,
+        "document_type": "CLINICAL_RECORD", "filename": "test.pdf", "file_bytes": b"%PDF-1.4 test",
+    }
+    repository.validate_canonical_claim_ownership.return_value = None
+    repository.claim_exists_for_any_org.return_value = True
+    with pytest.raises(DocumentAccessDeniedError, match="another provider"):
+        service.upload_document(**inputs)
+    repository.validate_canonical_claim_ownership.assert_called_with(claim_id=claim, organization_id=org)
+    repository.validate_canonical_claim_ownership.return_value = {"registration_version": 2}
+    repository.find_claim_scope.return_value = SimpleNamespace(linked_dispute_id=uuid4(), registration_version=2)
+    with pytest.raises(DocumentConflictError, match="not linked"):
+        service.upload_document(**inputs)
+    storage.save.assert_not_called()
+
+    repository.find_claim_scope.return_value.linked_dispute_id = dispute
+    repository.find_by_checksum.return_value = None
+    assert service.upload_document(**inputs, metadata={"canonical_claim_version": 999})["duplicate"] is False
+    stored = repository.create_document_with_version.call_args.kwargs
+    assert stored["metadata"]["canonical_claim_version"] == 2
+    assert stored["metadata"]["claim_id"] == claim
+    assert stored["dispute_id"] == dispute
+
+    repository.find_by_checksum.return_value = {
+        "document_id": uuid4(), "dispute_id": dispute, "metadata": {"claim_id": claim},
+    }
+    assert service.upload_document(**inputs)["duplicate"] is True
+    repository.find_by_checksum.return_value["metadata"]["claim_id"] = str(uuid4())
+    with pytest.raises(DocumentConflictError, match="different claim"):
+        service.upload_document(**inputs)
+    storage.save.assert_called_once()

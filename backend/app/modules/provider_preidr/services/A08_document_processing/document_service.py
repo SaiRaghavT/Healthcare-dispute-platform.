@@ -85,7 +85,7 @@ class DocumentService:
         self,
         claim_id: str,
         organization_id: str,
-    ) -> str:
+    ) -> tuple[str, dict]:
         """Validate canonical claim existence and organization ownership."""
         try:
             clean_claim_id = str(UUID(str(claim_id)))
@@ -102,7 +102,7 @@ class DocumentService:
                 raise DocumentAccessDeniedError("Claim belongs to another provider organization.")
             raise DocumentNotFoundError(f"Canonical claim {clean_claim_id} not found.")
 
-        return clean_claim_id
+        return clean_claim_id, claim_record
 
     @staticmethod
     def _duplicate_response(
@@ -161,6 +161,13 @@ class DocumentService:
                     "This document is already associated with another dispute."
                 )
 
+        existing_meta = existing_document.get("metadata") or {}
+        existing_claim_id = existing_meta.get("claim_id") or existing_meta.get("canonical_claim_id")
+        if existing_dispute_id != dispute_id or (str(existing_claim_id) if existing_claim_id else None) != claim_id:
+            raise DocumentConflictError(
+                "This document already exists with a different claim or dispute association."
+            )
+
         return self._duplicate_response(
             existing_document=existing_document,
             checksum=checksum,
@@ -181,6 +188,8 @@ class DocumentService:
         metadata: dict | None = None,
     ) -> dict:
         doc_metadata = dict(metadata or {})
+        for key in ("claim_id", "canonical_claim_id", "canonical_claim_version"):
+            doc_metadata.pop(key, None)
 
         # 1. Validate file format and constraints
         validation = self.validator.validate(
@@ -191,12 +200,14 @@ class DocumentService:
 
         # 2. Validate canonical claim ownership before writing file to storage
         if claim_id is not None and str(claim_id).strip():
-            claim_id = self._validate_claim_access(
+            claim_id, claim_record = self._validate_claim_access(
                 claim_id=str(claim_id).strip(),
                 organization_id=organization_id,
             )
             doc_metadata["claim_id"] = str(claim_id)
             doc_metadata["canonical_claim_id"] = str(claim_id)
+            if claim_record.get("registration_version") is not None:
+                doc_metadata["canonical_claim_version"] = claim_record["registration_version"]
 
         # 3. Validate dispute access before storing the file
         if dispute_id is not None and str(dispute_id).strip():
@@ -205,6 +216,11 @@ class DocumentService:
                 organization_id=organization_id,
                 uploaded_by=uploaded_by,
             )
+            if claim_id is not None:
+                scope = self.repository.find_claim_scope(claim_id, organization_id)
+                if scope is None or str(scope.linked_dispute_id) != dispute_id:
+                    raise DocumentConflictError("The canonical claim is not linked to this dispute.")
+                doc_metadata["canonical_claim_version"] = scope.registration_version
 
         # 4. Calculate SHA-256 checksum from original bytes
         checksum = calculate_sha256(file_bytes)

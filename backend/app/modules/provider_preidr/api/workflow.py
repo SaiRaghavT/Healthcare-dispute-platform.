@@ -103,6 +103,7 @@ class WorkflowRunResponse(BaseModel):
     potential_underpayment_amount: str | None = None
     deadline_analysis: dict | None = None
     batching_status: str | None = None
+    batching_assessment_id: UUID | None = None
     unresolved_batch_claims: list[dict] = Field(default_factory=list)
     halt_reason: str | None = None
     errors: list[str] = Field(default_factory=list)
@@ -121,12 +122,15 @@ def run_claim_workflow(
     run_claim_analysis: bool = Query(False),
     run_underpayment_detection: bool = Query(False),
     run_batching_intelligence: bool = Query(False),
+    batch_claim_ids: list[UUID] | None = Query(None, max_length=99),
     provider: ProviderContext = Depends(get_provider_context),
     db: Session = Depends(get_db),
     principal: AuthPrincipal = Depends(require_permission("claim:view")),
 ):
     """Execute the connected agent flow across A01 -> A08 -> A09 -> A10 -> Remittance -> A02 -> A03."""
     org_id = provider.organization_id
+    if run_batching_intelligence and batch_claim_ids and "claim:import" not in principal.permissions:
+        raise HTTPException(status_code=403, detail="Batch assessment permission is required.")
     if run_claim_analysis and (
         "analysis:execute" not in principal.permissions
         or not organization_membership_allows_a02(
@@ -167,6 +171,7 @@ def run_claim_workflow(
         "run_claim_analysis": run_claim_analysis,
         "run_underpayment_detection": run_underpayment_detection,
         "run_batching_intelligence": run_batching_intelligence,
+        "batching_claim_ids": [clean_claim_id, *batch_claim_ids] if batch_claim_ids else [],
         "is_claim_registered": True,
         "canonical_claim": claim.normalized_claim,
         **facts,
@@ -177,7 +182,7 @@ def run_claim_workflow(
 
     try:
         result = graph.invoke(initial_state)
-        if result.get("underpayment_assessment_id"):
+        if result.get("underpayment_assessment_id") or result.get("batching_assessment_id"):
             db.commit()
 
         return WorkflowRunResponse(
@@ -203,6 +208,7 @@ def run_claim_workflow(
                 ),
             }) if run_deadline_intelligence else None,
             batching_status=result.get("batching_status", "UNRESOLVED") if run_batching_intelligence else None,
+            batching_assessment_id=result.get("batching_assessment_id"),
             unresolved_batch_claims=result.get("unresolved_batch_claims", []),
             halt_reason=result.get("halt_reason"),
             errors=result.get("errors", []),

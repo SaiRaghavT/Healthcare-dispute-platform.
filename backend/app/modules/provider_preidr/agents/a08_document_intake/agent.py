@@ -71,20 +71,22 @@ class DocumentIntakeAgent:
         rec_uri = (doc_record.get("storage_uri") if doc_record else None) or result.get("storage_uri", "")
         rec_checksum = (doc_record.get("content_sha256") if doc_record else None) or result.get("checksum", "")
         rec_created = (doc_record.get("created_at") if doc_record else None) or datetime.now(timezone.utc)
-        rec_meta = (doc_record.get("metadata") if doc_record else None) or metadata
+        rec_meta = (doc_record.get("metadata") or {}) if doc_record else metadata
+        rec_type = (doc_record.get("document_type") if doc_record else None) or category_str
+        rec_uploader = doc_record.get("uploaded_by") if doc_record else uploaded_by
 
         return A08DocumentRecord(
             document_id=doc_id,
             organization_id=organization_id,
             claim_id=claim_id,
             dispute_id=dispute_id,
-            document_type=category_str,
+            document_type=rec_type,
             document_name=rec_doc_name,
             mime_type=rec_mime,
             storage_uri=rec_uri,
             content_sha256=rec_checksum,
             file_size_bytes=len(file_bytes),
-            uploaded_by=uploaded_by,
+            uploaded_by=UUID(str(rec_uploader)) if rec_uploader else None,
             created_at=rec_created,
             metadata=rec_meta,
             is_duplicate=is_dup,

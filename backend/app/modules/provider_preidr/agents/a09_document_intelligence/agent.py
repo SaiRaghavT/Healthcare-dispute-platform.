@@ -115,20 +115,25 @@ class DocumentIntelligenceAgent:
 
         if doc_type in {"EOB", "ERA"}:
             try:
-                metadata_result = self.service.extract_metadata(extracted_docs, doc_type)
-                meta = metadata_result.get("metadata", {})
-                for k, v in meta.items():
-                    if v is not None:
-                        entities.append(
-                            ExtractedEntity(
-                                field_name=k,
-                                extracted_value=str(v),
-                                confidence=Decimal("0.95"),
-                                page_number=1,
-                            )
-                        )
-                # Financial validation
-                financial_validation = self.service.validate_financial_data(metadata_result)
+                metadata: dict[str, Any] = {}
+                conflicting_fields: set[str] = set()
+                for page in extracted_docs:
+                    metadata_result = self.service.extract_metadata([page], doc_type)
+                    for field, value in metadata_result.get("metadata", {}).items():
+                        if field not in metadata or metadata[field] is None:
+                            metadata[field] = value
+                        if value is None:
+                            continue
+                        if metadata[field] != value:
+                            conflicting_fields.add(field)
+                        entities.append(ExtractedEntity(
+                            field_name=field, extracted_value=str(value), confidence=Decimal("0.95"),
+                            page_number=page.metadata["page_number"],
+                        ))
+                if conflicting_fields:
+                    processing_warnings.append("CONFLICTING_EOB_FIELDS_REVIEW_REQUIRED")
+                else:
+                    financial_validation = self.service.validate_financial_data({"metadata": metadata})
             except Exception as exc:
                 logger.warning("EOB metadata extraction failed for %s: %s", document_id, exc)
                 processing_warnings.append("METADATA_EXTRACTION_FAILED")
@@ -136,22 +141,24 @@ class DocumentIntelligenceAgent:
         # 3b. LLM Semantic Understanding (Medical necessity, denial reasons, and unstructured codes)
         if self.llm_service.is_available():
             try:
-                combined_text = "\n".join(d.page_content for d in extracted_docs)
-                llm_type, llm_conf, llm_entities = self.llm_service.analyze_document_text(
-                    text=combined_text,
-                    page_number=1,
-                )
-                if (doc_type == "OTHER" or llm_conf > confidence) and llm_type != "OTHER":
-                    doc_type = llm_type
-                    confidence = llm_conf
-
                 existing_fields = {e.field_name for e in entities}
-                for le in llm_entities:
-                    if le.field_name not in existing_fields or le.field_name in {"carc", "rarc", "denial_reason"}:
-                        entities.append(le)
+                for page in extracted_docs:
+                    llm_type, llm_conf, llm_entities = self.llm_service.analyze_document_text(
+                        text=page.page_content, page_number=page.metadata["page_number"],
+                    )
+                    if (doc_type == "OTHER" or llm_conf > confidence) and llm_type != "OTHER":
+                        doc_type = llm_type
+                        confidence = llm_conf
+                    entities.extend(
+                        entity for entity in llm_entities
+                        if entity.field_name not in existing_fields or entity.field_name in {"carc", "rarc", "denial_reason"}
+                    )
             except Exception as exc:
                 logger.warning("LLM semantic extraction failed for %s: %s", document_id, exc)
                 processing_warnings.append("LLM_EXTRACTION_FAILED")
+
+        if confidence < Decimal("0.5") or any(entity.confidence < Decimal("0.5") for entity in entities):
+            processing_warnings.append("LOW_CONFIDENCE_REVIEW_REQUIRED")
 
         # 4. Text preview & chunking / vector indexing (graceful fallback if vector DB offline)
         ocr_preview = "\n".join(d.page_content for d in extracted_docs[:2])[:2000]

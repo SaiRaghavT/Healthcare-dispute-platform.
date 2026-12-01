@@ -46,6 +46,47 @@ def load_owned_claim(
     ))
 
 
+def _focal_plan_id(db: Session, claim: CanonicalClaim, *, patient: str, payer: str, service_dates: list[date]) -> str | None:
+    insurance = claim.normalized_claim.get("insurance") or []
+    focal = [item for item in insurance if item.get("focal") is True]
+    if len(focal) != 1:
+        return None
+    reference = (focal[0].get("coverage") or {}).get("reference") or ""
+    parts = reference.split("/")
+    if len(parts) != 2 or parts[0] != "Coverage" or not parts[1]:
+        return None
+    rows = db.execute(text("""
+        SELECT raw_source FROM public.patient_coverage
+        WHERE CAST(patient_id AS text) = :patient AND CAST(payer_organization_id AS text) = :payer
+          AND source_system = :source AND external_coverage_id = :coverage
+          AND (coverage_start_date IS NULL OR coverage_start_date <= :first_service)
+          AND (coverage_end_date IS NULL OR coverage_end_date >= :last_service)
+    """), {
+        "patient": patient, "payer": payer, "source": claim.source_system, "coverage": parts[1],
+        "first_service": min(service_dates), "last_service": max(service_dates),
+    }).scalars().all()
+    if len(rows) != 1:
+        return None
+    coverage = rows[0]
+    if (not isinstance(coverage, dict) or coverage.get("resourceType") != "Coverage"
+        or coverage.get("id") != parts[1] or coverage.get("status") != "active"):
+        return None
+    classes = coverage.get("class")
+    if not isinstance(classes, list):
+        return None
+    plan_codes = {
+        item["value"].strip()
+        for item in classes
+        if isinstance(item, dict) and isinstance(item.get("value"), str) and item["value"].strip()
+        and isinstance(item.get("type"), dict) and isinstance(item["type"].get("coding"), list)
+        and any(isinstance(coding, dict) and coding.get("system") == "http://terminology.hl7.org/CodeSystem/coverage-class"
+                and coding.get("code") == "plan" for coding in item["type"]["coding"])
+    }
+    if len(plan_codes) != 1:
+        return None
+    return json.dumps([claim.source_system, plan_codes.pop()], separators=(",", ":"))
+
+
 def _deadline_context(db, claim, deadline, eligibility, as_of):
     try:
         result = A06DeadlineOutput.model_validate(deadline.result)
@@ -110,6 +151,31 @@ def _deadline_context(db, claim, deadline, eligibility, as_of):
         raise CandidateUnresolved("A06 is missing the current reviewed receipt event.")
     if context.get("deadline_prior_dispute_incomplete"):
         raise CandidateUnresolved("Reviewed prior dispute evidence is incomplete.")
+
+    for fact in facts.values():
+        current = db.execute(text("""
+            SELECT EXISTS (
+                SELECT 1 FROM public.document AS document
+                JOIN public.document_version AS version ON version.document_id = document.document_id
+                WHERE document.document_id = :document_id AND document.organization_id = :organization_id
+                  AND CAST(document.dispute_id AS text) IS NOT DISTINCT FROM :dispute_id
+                  AND version.metadata->>'claim_id' = :claim_id
+                  AND version.version_number = :version
+                  AND version.content_sha256 = :checksum
+                  AND document.content_sha256 = :checksum
+                  AND NOT EXISTS (
+                      SELECT 1 FROM public.document_version AS newer
+                      WHERE newer.document_id = document.document_id AND newer.version_number > version.version_number
+                  )
+            )
+        """), {
+            "document_id": fact["document_id"], "organization_id": claim.provider_organization_id,
+            "dispute_id": None if fact["scope_key"] == "claim" else fact["scope_key"],
+            "claim_id": str(claim.canonical_claim_id), "version": fact["document_version"],
+            "checksum": fact["document_sha256"],
+        }).scalar_one()
+        if not current:
+            raise CandidateUnresolved("A reviewed A06 source document changed. Review the current document version.")
 
     periods = [
         item for item in result.milestones
@@ -192,9 +258,8 @@ def resolve_candidate(
     coverage = eligibility.coverage_type.upper()
     plan_type = "SELF_INSURED" if "SELF_INSURED" in coverage or "SELF_FUNDED" in coverage else None
     plan_id = data.get("plan_id")
-    if (not all(isinstance(value, str) and value.strip() for value in (npi, payer, patient))
-        or (plan_type == "SELF_INSURED" and not (isinstance(plan_id, str) and plan_id.strip()))):
-        raise CandidateUnresolved("Persisted provider, payer, patient or applicable plan identity is missing.")
+    if not all(isinstance(value, str) and value.strip() for value in (npi, payer, patient)):
+        raise CandidateUnresolved("Persisted provider, payer or patient identity is missing.")
 
     intake_lines = {row.line_number: row for row in db.scalars(select(ClaimIntakeLine).where(
         ClaimIntakeLine.intake_id == claim.intake_id,
@@ -227,6 +292,10 @@ def resolve_candidate(
         raise CandidateUnresolved("A persisted canonical service line could not be validated.") from exc
     if not lines or seen != set(intake_lines):
         raise CandidateUnresolved("Canonical service-line membership is incomplete.")
+    if plan_type == "SELF_INSURED" and not (isinstance(plan_id, str) and plan_id.strip()):
+        plan_id = _focal_plan_id(db, claim, patient=patient, payer=payer, service_dates=[line.service_date for line in lines])
+        if plan_id is None:
+            raise CandidateUnresolved("A unique active plan from persisted focal Coverage is required for this claim.")
 
     cooling = result.cooling_off_assessment
     candidate = BatchCandidateClaim(

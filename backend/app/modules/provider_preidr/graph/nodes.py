@@ -6,6 +6,9 @@ import logging
 from typing import Any, Dict, List
 from uuid import UUID
 
+from backend.app.modules.provider_preidr.agents.a07_batching_intelligence.persisted_batching import (
+    node_a07_batching_intelligence as node_a07_batching_intelligence,
+)
 from backend.app.modules.provider_preidr.agents.a08_document_intake.agent import (
     DocumentIntakeAgent,
 )
@@ -880,21 +883,3 @@ def node_a06_deadline_intelligence(state: ProviderPreIdrState) -> Dict[str, Any]
             "current_step": "a06_deadline_intelligence",
             "errors": state.get("errors", []) + [f"A06 Error: {exc}"],
         }
-
-
-def node_a07_batching_intelligence(state: ProviderPreIdrState) -> Dict[str, Any]:
-    """Fail closed until authorized, persisted batching candidates are available."""
-    requested = state.get("run_batching_intelligence", False)
-    return {
-        "current_step": "a07_batching_intelligence",
-        "batching_assessment_id": None,
-        "batching_status": "UNRESOLVED" if requested else "SKIPPED",
-        "proposed_batches_count": 0,
-        "batched_groups": [],
-        "incompatible_batch_claims": [],
-        "unresolved_batch_claims": ([{
-            "claim_id": str(state["claim_id"]),
-            "status": "UNASSESSED",
-            "reason": "Authorized persisted batching candidates are required.",
-        }] if requested and state.get("claim_id") else []),
-    }

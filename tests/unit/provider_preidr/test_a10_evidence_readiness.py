@@ -140,7 +140,7 @@ def test_a10_assess_claim_with_zero_documents_returns_insufficient_or_not_ready(
 
 
 def test_a10_claim_assessment_does_not_fabricate_documents_or_chunks():
-    response = EvidenceReadinessAgent().assess_claim(
+    response = EvidenceReadinessAgent(document_service=FakeDocService([])).assess_claim(
         claim_id=uuid4(),
         organization_id=uuid4(),
         stage=EvidenceStage.INITIATION,
@@ -148,7 +148,11 @@ def test_a10_claim_assessment_does_not_fabricate_documents_or_chunks():
 
     assert response.readiness_status == EvidenceReadinessStatus.INSUFFICIENT_DATA
     assert response.evaluated_document_ids == []
-    assert response.findings == []
+    assert response.findings
+    assert all(
+        finding.status == EvidenceRequirementStatus.MISSING and not finding.matched_documents
+        for finding in response.findings
+    )
     assert response.limitations
 
 
@@ -325,6 +329,25 @@ def test_a10_retrieval_uses_persisted_a09_result_and_scoped_chunks():
     assert len(entity_matches) == 1
     assert entity_matches[0].requires_review is True
     assert entity_matches[0].source_reference.page_number == 1
+
+
+def test_a10_matching_keeps_both_pages_of_conflicting_payment_evidence():
+    requirement = next(
+        item for item in get_evidence_checklist(stage=EvidenceStage.INITIATION)
+        if item.requirement_code == "IDR_INITIATION_INITIAL_PAYMENT"
+    )
+    document = EvidenceDocumentInput(
+        document_id=uuid4(), dispute_id=uuid4(), document_type="EOB",
+        processing_status=DocumentProcessingStatus.PARTIAL,
+        extracted_metadata={"entities": [
+            {"field_name": "paid_amount", "extracted_value": "15.00", "page_number": 2},
+            {"field_name": "paid_amount", "extracted_value": "25.00", "page_number": 5},
+        ]},
+    )
+    matches = match_evidence(requirements=[requirement], documents=[document], chunks=[])
+
+    assert [item.source_reference.page_number for item in matches] == [2, 5]
+    assert all(item.conflict_detected and item.requires_review for item in matches)
 
 
 def test_a10_human_review_resolves_candidate_and_recalculates_readiness(monkeypatch):
@@ -663,7 +686,7 @@ def test_a10_claim_scoped_retrieval_evaluates_processed_documents_and_chunks(mon
             ]
 
     monkeypatch.setattr(
-        "backend.app.modules.provider_preidr.services.evidence_readiness.evidence_retrieval.VectorStore.retrieve_chunks_for_documents",
+        "backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidence_retrieval.VectorStore.retrieve_chunks_for_documents",
         lambda self, organization_id, document_ids, page_size=100: [
             {
                 "point_id": "pt-1",

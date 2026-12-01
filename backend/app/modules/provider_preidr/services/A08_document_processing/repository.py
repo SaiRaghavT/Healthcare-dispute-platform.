@@ -172,6 +172,24 @@ class DocumentRepository:
 
         return dict(result) if result else None
 
+    def find_claim_scope(self, claim_id: str, organization_id: str):
+        """Look up the exact canonical claim and its existing dispute association."""
+        from backend.app.modules.provider_preidr.models.canonical_claim import CanonicalClaim
+        from backend.app.modules.provider_preidr.models.claim_intake import ClaimIntake
+
+        engine, _ = self._database("document")
+        query = (
+            select(CanonicalClaim.registration_version, ClaimIntake.linked_dispute_id)
+            .join(ClaimIntake, ClaimIntake.intake_id == CanonicalClaim.intake_id)
+            .where(
+                CanonicalClaim.canonical_claim_id == UUID(claim_id),
+                CanonicalClaim.provider_organization_id == UUID(organization_id),
+                ClaimIntake.provider_organization_id == UUID(organization_id),
+            )
+        )
+        with engine.connect() as connection:
+            return connection.execute(query).one_or_none()
+
     def create_document_with_version(
         self,
         organization_id: str,

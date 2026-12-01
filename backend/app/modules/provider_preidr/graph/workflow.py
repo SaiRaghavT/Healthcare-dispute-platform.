@@ -39,6 +39,8 @@ def route_after_remittance_bridge(state: ProviderPreIdrState) -> str:
         return "a02_claim_analysis"
     if state.get("run_deadline_intelligence") and state.get("verified_payment_receipt_date"):
         return "a05_federal_idr_eligibility"
+    if state.get("run_batching_intelligence") and state.get("batching_claim_ids"):
+        return "a07_batching_intelligence"
     return END
 
 
@@ -109,6 +111,7 @@ def build_provider_preidr_graph() -> StateGraph:
         {
             "a02_claim_analysis": "a02_claim_analysis",
             "a05_federal_idr_eligibility": "a05_federal_idr_eligibility",
+            "a07_batching_intelligence": "a07_batching_intelligence",
             END: END,
         },
     )

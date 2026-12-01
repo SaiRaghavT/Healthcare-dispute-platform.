@@ -107,6 +107,7 @@ REQUIREMENT_KEYWORDS: dict[str, tuple[str, ...]] = {
         "initial payment",
         "plan payment",
         "amount paid",
+        "paid amount",
     ),
     "IDR_INITIATION_PLAN_INFORMATION": (
         "plan name",
@@ -580,6 +581,17 @@ def match_evidence(
         if not isinstance(entities, list):
             continue
 
+        # Compare only deterministic fields within the same source document.
+        # Different documents may describe different claims or payment events.
+        comparable_values: dict[str, set[str]] = {}
+        for entity in entities:
+            if not isinstance(entity, dict) or entity.get("source_context"):
+                continue
+            field = entity.get("field_name")
+            value = entity.get("extracted_value")
+            if field in {"claim_number", "date_of_service", "billed_amount", "allowed_amount", "paid_amount", "patient_responsibility"} and value:
+                comparable_values.setdefault(field, set()).add(str(value))
+
         for entity in entities:
             if not isinstance(entity, dict):
                 continue
@@ -587,7 +599,7 @@ def match_evidence(
             field_name = str(entity.get("field_name") or "")
             value = str(entity.get("extracted_value") or "")
             source_context = str(entity.get("source_context") or "")
-            candidate_text = " ".join((field_name, value, source_context)).strip()
+            candidate_text = " ".join((field_name.replace("_", " "), value, source_context)).strip()
             if not candidate_text:
                 continue
 
@@ -623,7 +635,7 @@ def match_evidence(
                         is_relevant=True,
                         is_complete=False,
                         is_readable=True,
-                        conflict_detected=False,
+                        conflict_detected=len(comparable_values.get(field_name, ())) > 1,
                         requires_review=True,
                         relevance_score=None,
                     )

@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from uuid import uuid4
 
 from fastapi import FastAPI
@@ -32,11 +33,8 @@ def app_with_provider_context():
 def test_upload_malformed_dispute_is_rejected_before_read_or_service(monkeypatch):
     service_calls = []
     read_calls = []
-    monkeypatch.setattr(
-        intake_router.document_service,
-        "upload_document",
-        lambda **kwargs: service_calls.append(kwargs),
-    )
+    monkeypatch.setattr(intake_router.DocumentIntakeAgent, "ingest_document",
+                        lambda self, **kwargs: service_calls.append(kwargs))
     original_read = StarletteUploadFile.read
 
     async def count_read(self, *args, **kwargs):
@@ -58,30 +56,34 @@ def test_upload_malformed_dispute_is_rejected_before_read_or_service(monkeypatch
 def test_upload_without_dispute_preserves_legacy_service_contract(monkeypatch):
     captured = {}
 
-    def upload(**kwargs):
+    def upload(self, **kwargs):
         captured.update(kwargs)
-        return {"document_id": str(DOC_ID), "duplicate": False}
+        return SimpleNamespace(document_id=DOC_ID, is_duplicate=False, claim_id=None,
+                               dispute_id=None, storage_uri="test.pdf", content_sha256="a" * 64,
+                               document_name="evidence.pdf", document_type="CLINICAL_RECORD")
 
-    monkeypatch.setattr(intake_router.document_service, "upload_document", upload)
+    monkeypatch.setattr(intake_router.DocumentIntakeAgent, "ingest_document", upload)
     response = TestClient(app_with_provider_context()).post(
         "/api/v1/provider-preidr/documents/upload",
         files={"file": ("evidence.pdf", b"fake pdf", "application/pdf")},
     )
 
     assert response.status_code == 200
-    assert captured["organization_id"] == str(ORG_ID)
-    assert captured["uploaded_by"] == str(USER_ID)
+    assert captured["organization_id"] == ORG_ID
+    assert captured["uploaded_by"] == USER_ID
     assert captured["dispute_id"] is None
 
 
 def test_upload_with_dispute_passes_authenticated_association(monkeypatch):
     captured = {}
 
-    def upload(**kwargs):
+    def upload(self, **kwargs):
         captured.update(kwargs)
-        return {"document_id": str(DOC_ID), "dispute_id": str(DISPUTE_ID)}
+        return SimpleNamespace(document_id=DOC_ID, is_duplicate=False, claim_id=None,
+                               dispute_id=DISPUTE_ID, storage_uri="test.pdf", content_sha256="a" * 64,
+                               document_name="evidence.pdf", document_type="CLINICAL_RECORD")
 
-    monkeypatch.setattr(intake_router.document_service, "upload_document", upload)
+    monkeypatch.setattr(intake_router.DocumentIntakeAgent, "ingest_document", upload)
     response = TestClient(app_with_provider_context()).post(
         "/api/v1/provider-preidr/documents/upload",
         files={"file": ("evidence.pdf", b"fake pdf", "application/pdf")},
@@ -89,26 +91,22 @@ def test_upload_with_dispute_passes_authenticated_association(monkeypatch):
     )
 
     assert response.status_code == 200
-    assert captured["organization_id"] == str(ORG_ID)
-    assert captured["uploaded_by"] == str(USER_ID)
-    assert captured["dispute_id"] == str(DISPUTE_ID)
+    assert captured["organization_id"] == ORG_ID
+    assert captured["uploaded_by"] == USER_ID
+    assert captured["dispute_id"] == DISPUTE_ID
 
 
 def test_a09_process_uses_authenticated_organization(monkeypatch):
     captured = {}
 
-    class FakeService:
-        def process_document(self, *, document_id, organization_id):
-            captured.update(document_id=document_id, organization_id=organization_id)
-            return {"document_id": document_id}
+    def process_document(self, *, document_id, organization_id):
+        captured.update(document_id=document_id, organization_id=organization_id)
+        return SimpleNamespace(model_dump=lambda **kwargs: {"document_id": str(document_id)})
 
-        def close(self):
-            pass
-
-    monkeypatch.setattr(intelligence_router, "DocumentIntelligenceService", FakeService)
+    monkeypatch.setattr(intelligence_router.DocumentIntelligenceAgent, "process_document", process_document)
     response = TestClient(app_with_provider_context()).post(
         f"/api/v1/provider-preidr/document-intelligence/process/{DOC_ID}"
     )
 
     assert response.status_code == 200
-    assert captured["organization_id"] == str(ORG_ID)
+    assert captured == {"document_id": DOC_ID, "organization_id": ORG_ID}
