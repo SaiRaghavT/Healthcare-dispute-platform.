@@ -1,45 +1,21 @@
-import { mockDisputes } from '../data/mockData'
 import { findDuplicateDisputes, getAmountInDispute, getMissingIntakeFields } from './workflowService'
 
 const STORAGE_KEY = 'payer-portal-demo-disputes'
 
-function mergeSavedDispute(saved) {
-  const defaults = mockDisputes.find((item) => item.id === saved.id)
-  if (!defaults) return saved
-  const merged = { ...defaults, ...saved }
-  for (const key of ['claim', 'memberInfo', 'providerInfo', 'eligibility', 'negotiation', 'idr', 'closure']) {
-    merged[key] = { ...defaults[key], ...saved[key] }
-  }
-  for (const key of ['tasks', 'documents', 'communications']) {
-    const savedItems = saved[key] ?? []
-    const savedIds = new Set(savedItems.map((item) => item.id ?? item.name ?? item.subject))
-    merged[key] = [...savedItems, ...(defaults[key] ?? []).filter((item) => !savedIds.has(item.id ?? item.name ?? item.subject))]
-  }
-  if (merged.status === 'Needs More Info') merged.status = 'Needs information'
-  return merged
-}
-
 export async function getDisputes() {
   const saved = localStorage.getItem(STORAGE_KEY)
-  if (!saved) {
-    return structuredClone(mockDisputes)
-  }
+  if (!saved) return []
 
   const parsed = JSON.parse(saved)
   if (!Array.isArray(parsed) || parsed.some((item) => !item || typeof item.id !== 'string')) {
-    throw new Error('Saved demo dispute data is invalid. Reset the demo data to continue.')
+    throw new Error('Saved dispute data is invalid.')
   }
-  return parsed.map(mergeSavedDispute)
+  return parsed
 }
 
 export async function saveDisputes(disputes) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(disputes))
   return disputes
-}
-
-export async function resetDisputes() {
-  localStorage.removeItem(STORAGE_KEY)
-  return structuredClone(mockDisputes)
 }
 
 export async function updateDispute(disputeId, updater) {
@@ -55,7 +31,7 @@ export async function updateDispute(disputeId, updater) {
   return updated
 }
 
-export function createMockIntakeDispute(input, disputes) {
+export function createIntakeDispute(input, disputes) {
   const candidate = {
     id: `PD-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
     claimId: input.claimId.trim(),
@@ -67,7 +43,6 @@ export function createMockIntakeDispute(input, disputes) {
   const duplicates = findDuplicateDisputes(candidate, disputes)
   if (duplicates.length) return { duplicates, dispute: null }
 
-  const template = structuredClone(mockDisputes[0])
   const amount = input.amount === '' ? '' : Number(input.amount)
   const billedAmount = input.billedAmount === '' ? '' : Number(input.billedAmount)
   const allowedAmount = input.allowedAmount === '' ? '' : Number(input.allowedAmount)
@@ -81,14 +56,13 @@ export function createMockIntakeDispute(input, disputes) {
     deadline: input.deadline,
   })
   const intakeDispute = {
-    ...template,
     ...candidate,
-    reason: input.reason.trim() || 'New dispute intake',
+    reason: input.reason.trim(),
     amount,
     currentStage: missing.length ? 'Dispute Intake' : 'Pre-IDR Review',
     status: missing.length ? 'Needs information' : 'Pending',
     deadline: input.deadline,
-    assignedUser: input.assignedUser,
+    assignedUser: input.assignedUser.trim(),
     priority: input.priority,
     claimType: input.claimType.trim(),
     pos: input.placeOfService.trim(),
@@ -99,7 +73,7 @@ export function createMockIntakeDispute(input, disputes) {
     memberResponsibility,
     claimReviewComplete: false,
     providerInfo: { name: candidate.provider, taxId: '', npi: '', specialty: '', address: '' },
-    memberInfo: { name: candidate.member, memberId: '', plan: '', coveragePeriod: '', payer: 'BlueCross Payer Network' },
+    memberInfo: { name: candidate.member, memberId: '', plan: '', coveragePeriod: '', payer: '' },
     claim: {
       claimType: input.claimType.trim(),
       serviceDate: input.serviceDate,
@@ -113,14 +87,14 @@ export function createMockIntakeDispute(input, disputes) {
     },
     serviceLines: [],
     eligibility: {
-      status: 'Needs review',
+      status: 'Unknown',
       checklist: [
         { label: 'Member active on date of service', done: false },
         { label: 'Network status confirmed', done: false },
         { label: 'Benefit eligibility reviewed', done: false },
         { label: 'QPA comparison completed', done: false },
       ],
-      reviewFindings: 'Eligibility review has not started.',
+      reviewFindings: '',
       qpaAmount: allowedAmount,
       billedAmount,
       paidAmount,
@@ -144,13 +118,13 @@ export function createMockIntakeDispute(input, disputes) {
       status: 'Not started',
       initiationDeadline: '',
       submissionStatus: 'Not started',
-      selectedEntity: 'Mock IDR Reviewer - National Dispute Center',
+      selectedEntity: '',
       checklist: [
         { label: 'Eligibility packet complete', done: false },
         { label: 'Claim documentation attached', done: false },
         { label: 'Provider response included', done: false },
       ],
-      requiredDocuments: ['Claim record', 'Eligibility packet', 'Negotiation history'],
+      requiredDocuments: [],
       determination: 'Pending',
       finalAmount: 0,
       paymentStatus: 'Not started',
@@ -162,7 +136,7 @@ export function createMockIntakeDispute(input, disputes) {
     documents: [],
     tasks: [],
     communications: [],
-    auditHistory: [{ date: new Date().toISOString().slice(0, 10), action: 'Dispute intake created', user: 'Brendan Pierce' }],
+    auditHistory: [{ date: new Date().toISOString().slice(0, 10), action: 'Dispute intake created', user: input.assignedUser.trim() || 'Unassigned' }],
   }
   return { dispute: intakeDispute, duplicates: [] }
 }
