@@ -10,18 +10,16 @@ from backend.app.core.human_auth import require_permission
 from backend.app.modules.provider_preidr.repositories.organization_membership_repository import find_organization_membership
 from backend.app.modules.provider_preidr.services.provider_context import ProviderContext, get_provider_context
 
-from .agent import a07_agent
 from .assessment_repository import batch_repository
+from .persisted_batching import assess_persisted_batch
 from .persisted_candidates import CandidateUnresolved, current_evaluation_date, load_owned_claim, resolve_candidate
 from .schemas import (
     BatchAssessmentResult,
-    BatchGenerationRequest,
     BatchReviewRequest,
     BatchingEligibilityStatus,
     HumanReviewStatus,
     PersistedBatchRequest,
     PersistedCandidateSelection,
-    UnresolvedClaim,
 )
 
 router = APIRouter(
@@ -31,43 +29,15 @@ router = APIRouter(
 )
 
 
-def _run_batch(request: PersistedBatchRequest, provider: ProviderContext, db: Session) -> BatchAssessmentResult:
-    as_of = current_evaluation_date()
-    organization = provider.organization_id
-    claim_ids = {item.canonical_claim_id for item in request.candidates}
-    if len(claim_ids) != len(request.candidates):
-        raise HTTPException(422, "Choose at least two distinct canonical claims.")
-
-    candidates = []
-    evidence = []
-    unresolved = []
-    for selected in request.candidates:
-        claim = load_owned_claim(db, organization, selected.canonical_claim_id)
-        if claim is None:
-            raise HTTPException(404, "Canonical claim unavailable in this provider organization.")
-        try:
-            candidate, references = resolve_candidate(db, claim, selected, as_of)
-        except CandidateUnresolved as exc:
-            unresolved.append(UnresolvedClaim(claim_id=str(selected.canonical_claim_id), reason=str(exc)))
-            continue
-        candidates.append(candidate)
-        evidence.append(references)
-
-    result = a07_agent.service.generate_and_validate_batches(BatchGenerationRequest(
-        tenant_id=str(organization), claims=candidates, as_of_date=as_of, use_llm_assist=False,
-    ))
-    groups = [group for group in result.proposed_batches if len(set(group.claim_ids)) >= 2]
-    singleton_lines = {line for group in result.proposed_batches if len(set(group.claim_ids)) < 2
-                       for line in group.line_item_ids}
-    result = result.model_copy(update={
-        "candidate_selections": tuple(request.candidates),
-        "candidate_evidence": tuple(evidence),
-        "total_claims_evaluated": len(request.candidates),
-        "proposed_batches": groups,
-        "unresolved_claims": [*result.unresolved_claims, *unresolved],
-        "unassigned_line_items": sorted(set(result.unassigned_line_items) | singleton_lines),
-    })
-    saved = batch_repository.save_assessment(result, db=db)
+def _run_batch(
+    request: PersistedBatchRequest, provider: ProviderContext, db: Session, *, regenerate: bool = False,
+) -> BatchAssessmentResult:
+    try:
+        saved = assess_persisted_batch(request, provider.organization_id, db, regenerate=regenerate)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     db.commit()
     return saved
 
@@ -185,4 +155,4 @@ def regenerate_assessment(
     return _run_batch(PersistedBatchRequest(candidates=[
         PersistedCandidateSelection(canonical_claim_id=selection.canonical_claim_id)
         for selection in existing.candidate_selections
-    ]), provider, db)
+    ]), provider, db, regenerate=True)

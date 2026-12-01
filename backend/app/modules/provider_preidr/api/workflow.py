@@ -14,6 +14,8 @@ from backend.app.core.database import get_db
 from backend.app.core.human_auth import AuthPrincipal, require_permission
 from backend.app.modules.provider_preidr.agents.a06_deadline_intelligence.assessment_repository import resolve_workflow_events
 from backend.app.modules.provider_preidr.models.canonical_claim import CanonicalClaim
+from backend.app.modules.provider_preidr.models.claim_intake import ClaimIntake
+from backend.app.modules.provider_preidr.graph.preparation import PreparationRequest
 from backend.app.modules.provider_preidr.services.auth_audit.organization_membership_authorization import (
     organization_membership_allows_a02,
     organization_membership_allows_a03,
@@ -30,6 +32,57 @@ router = APIRouter(
     prefix="/workflow",
     tags=["Workflow Orchestration"],
 )
+
+
+@router.post("/claims/{claim_id}/preparation/run")
+def run_preparation_stage(
+    claim_id: UUID,
+    request: PreparationRequest,
+    provider: ProviderContext = Depends(get_provider_context),
+    db: Session = Depends(get_db),
+    principal: AuthPrincipal = Depends(require_permission("claim:view")),
+) -> dict:
+    """Run one explicit A11–A15 stage from saved inputs; resume with returned references."""
+    required = {"underpayment:execute"} if request.stage != "a11" else set()
+    if request.stage == "a13":
+        required.add("negotiation:floor")
+    if not required.issubset(principal.permissions):
+        raise HTTPException(status_code=403, detail="Required preparation permissions are missing.")
+
+    row = db.execute(
+        select(CanonicalClaim.normalized_claim, ClaimIntake.linked_dispute_id)
+        .join(ClaimIntake, ClaimIntake.intake_id == CanonicalClaim.intake_id)
+        .where(
+            CanonicalClaim.canonical_claim_id == claim_id,
+            CanonicalClaim.provider_organization_id == provider.organization_id,
+            ClaimIntake.provider_organization_id == provider.organization_id,
+        )
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Canonical claim not found.")
+    dispute_id = getattr(request.inputs, "dispute_id", None)
+    if dispute_id is not None:
+        if row.linked_dispute_id != dispute_id:
+            raise HTTPException(status_code=409, detail="The preparation dispute does not match the workflow claim.")
+        require_active_dispute_party(dispute_id=dispute_id, organization_id=provider.organization_id)
+
+    try:
+        result = build_provider_preidr_graph().invoke({
+            "organization_id": provider.organization_id,
+            "claim_id": claim_id,
+            "actor_user_id": provider.user_id,
+            "db_session": db,
+            "canonical_claim": row.normalized_claim,
+            "preparation_request": request,
+        })
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception:
+        db.rollback()
+        raise
+    return {"stage": request.stage, "result": result["preparation_result"]}
 
 
 class WorkflowRunResponse(BaseModel):
@@ -50,6 +103,7 @@ class WorkflowRunResponse(BaseModel):
     potential_underpayment_amount: str | None = None
     deadline_analysis: dict | None = None
     batching_status: str | None = None
+    batching_assessment_id: UUID | None = None
     unresolved_batch_claims: list[dict] = Field(default_factory=list)
     halt_reason: str | None = None
     errors: list[str] = Field(default_factory=list)
@@ -68,12 +122,15 @@ def run_claim_workflow(
     run_claim_analysis: bool = Query(False),
     run_underpayment_detection: bool = Query(False),
     run_batching_intelligence: bool = Query(False),
+    batch_claim_ids: list[UUID] | None = Query(None, max_length=99),
     provider: ProviderContext = Depends(get_provider_context),
     db: Session = Depends(get_db),
     principal: AuthPrincipal = Depends(require_permission("claim:view")),
 ):
     """Execute the connected agent flow across A01 -> A08 -> A09 -> A10 -> Remittance -> A02 -> A03."""
     org_id = provider.organization_id
+    if run_batching_intelligence and batch_claim_ids and "claim:import" not in principal.permissions:
+        raise HTTPException(status_code=403, detail="Batch assessment permission is required.")
     if run_claim_analysis and (
         "analysis:execute" not in principal.permissions
         or not organization_membership_allows_a02(
@@ -114,6 +171,7 @@ def run_claim_workflow(
         "run_claim_analysis": run_claim_analysis,
         "run_underpayment_detection": run_underpayment_detection,
         "run_batching_intelligence": run_batching_intelligence,
+        "batching_claim_ids": [clean_claim_id, *batch_claim_ids] if batch_claim_ids else [],
         "is_claim_registered": True,
         "canonical_claim": claim.normalized_claim,
         **facts,
@@ -124,7 +182,7 @@ def run_claim_workflow(
 
     try:
         result = graph.invoke(initial_state)
-        if result.get("underpayment_assessment_id"):
+        if result.get("underpayment_assessment_id") or result.get("batching_assessment_id"):
             db.commit()
 
         return WorkflowRunResponse(
@@ -150,6 +208,7 @@ def run_claim_workflow(
                 ),
             }) if run_deadline_intelligence else None,
             batching_status=result.get("batching_status", "UNRESOLVED") if run_batching_intelligence else None,
+            batching_assessment_id=result.get("batching_assessment_id"),
             unresolved_batch_claims=result.get("unresolved_batch_claims", []),
             halt_reason=result.get("halt_reason"),
             errors=result.get("errors", []),

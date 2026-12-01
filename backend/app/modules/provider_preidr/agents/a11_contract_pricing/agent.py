@@ -264,6 +264,13 @@ class ContractPricingAgent:
             if self.retrieval_service is None:
                 retrieval.close()
 
+    def analyze_and_persist_candidates(
+        self, *, request: ContractPricingRequest, organization_id: UUID, db: Session,
+    ) -> ContractPricingResponse:
+        """Run pricing discovery and persist candidates in the caller's transaction."""
+        analysis = self.analyze_dispute(request=request, organization_id=organization_id, db=db)
+        return self.persist_analysis_candidates(response=analysis, organization_id=organization_id, db=db)
+
     @staticmethod
     def persist_analysis_candidates(
         *,

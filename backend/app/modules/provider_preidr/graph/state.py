@@ -19,6 +19,8 @@ class ProviderPreIdrState(TypedDict, total=False):
     raw_payload: Optional[Dict[str, Any]]
     db_session: Optional[Any]
     actor_user_id: Optional[UUID]
+    preparation_request: Any
+    preparation_result: dict[str, Any]
     
     # -------------------------------------------------------------------------
     # A01: Claim Intake & Validation
@@ -145,6 +147,7 @@ class ProviderPreIdrState(TypedDict, total=False):
     unresolved_batch_claims: List[Dict[str, Any]]
     batching_llm_metadata: Optional[Dict[str, Any]]
     run_batching_intelligence: bool
+    batching_claim_ids: list[UUID]
     use_ollama_batching: Optional[bool]
 
     # -------------------------------------------------------------------------

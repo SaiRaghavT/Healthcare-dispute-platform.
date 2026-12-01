@@ -10,8 +10,8 @@ from backend.app.core.database import get_db
 from backend.app.core.human_auth import require_permission
 from backend.app.modules.provider_preidr.services.A14_payer_intelligence.comparison import compare_profiles
 from backend.app.modules.provider_preidr.services.A14_payer_intelligence.methodology import METHODOLOGY
-from backend.app.modules.provider_preidr.services.A14_payer_intelligence.repository import append_profile, get_profile
-from backend.app.modules.provider_preidr.services.A14_payer_intelligence.service import analyze_payer_cohort
+from backend.app.modules.provider_preidr.services.A14_payer_intelligence.repository import get_profile
+from backend.app.modules.provider_preidr.services.A14_payer_intelligence.service import PayerProfileBlocked, run_payer_profile
 from backend.app.modules.provider_preidr.services.provider_context import ProviderContext, get_provider_context
 
 from .schemas import (
@@ -35,15 +35,13 @@ def read_methodology() -> PayerMethodology:
 def _save(
     db: Session, provider: ProviderContext, request: PayerCohortRequest, profile_id: UUID, version: int,
 ) -> SavedPayerProfile:
-    result = analyze_payer_cohort(db, request=request, authorized_organization_id=provider.organization_id)
-    if not result.in_scope_claim_count:
-        raise HTTPException(status_code=409, detail="No claims match the payer, dates, and organization.")
-    saved = append_profile(
-        db, organization_id=provider.organization_id, profile_id=profile_id, version=version,
-        created_by=provider.user_id, cohort=request, result=result,
-    )
-    if saved is None:
-        raise HTTPException(status_code=409, detail="A newer payer profile version already exists.")
+    try:
+        saved = run_payer_profile(
+            db, request=request, organization_id=provider.organization_id, created_by=provider.user_id,
+            profile_id=profile_id, version=version,
+        )
+    except PayerProfileBlocked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     db.commit()
     return saved
 

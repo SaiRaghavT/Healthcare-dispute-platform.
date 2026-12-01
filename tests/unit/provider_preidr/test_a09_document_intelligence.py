@@ -142,6 +142,31 @@ def test_a09_process_eob_document():
     assert "carc_code" in field_names
 
 
+def test_a09_preserves_actual_eob_pages_and_flags_conflicting_values(monkeypatch):
+    from backend.app.modules.provider_preidr.services.A09_document_intelligence.metadata_extractor import MetadataExtractor
+
+    document_id, organization_id = uuid4(), uuid4()
+    doc_service = FakeDocService([{"document_id": str(document_id)}])
+    intel_service = FakeIntelService()
+    intel_service.extractions[str(document_id)] = [
+        Document(page_content="Explanation of Benefits\nPaid Amount: $15.00", metadata={"page_number": 2}),
+        Document(page_content="Paid Amount: $25.00", metadata={"page_number": 5}),
+    ]
+    monkeypatch.setattr(intel_service, "extract_metadata", lambda pages, kind: MetadataExtractor().extract_eob_metadata(
+        "\n".join(page.page_content for page in pages)
+    ))
+    agent = DocumentIntelligenceAgent(intelligence_service=intel_service, document_service=doc_service)
+    monkeypatch.setattr(agent.llm_service, "is_available", lambda: False)
+    result = agent.process_document(document_id=document_id, organization_id=organization_id)
+
+    assert [(entity.page_number, entity.extracted_value) for entity in result.extracted_entities] == [
+        (2, "15.00"), (5, "25.00"),
+    ]
+    assert result.financial_validation is None
+    assert result.processing_status == "PARTIAL"
+    assert "CONFLICTING_EOB_FIELDS_REVIEW_REQUIRED" in result.processing_warnings
+
+
 def test_a09_persists_failed_extraction_status():
     document_id = uuid4()
     organization_id = uuid4()
@@ -369,7 +394,7 @@ def test_a09_with_llm_semantic_extraction():
 
 
 def test_classifier_recognizes_era_remittance_advice_documents():
-    from backend.app.modules.provider_preidr.services.document_intelligence.document_classifier import (
+    from backend.app.modules.provider_preidr.services.A09_document_intelligence.document_classifier import (
         DocumentClassifier,
     )
 
@@ -392,7 +417,7 @@ def test_classifier_recognizes_era_remittance_advice_documents():
 
 
 def test_classifier_keeps_ordinary_contract_distinct_from_eob_and_era():
-    from backend.app.modules.provider_preidr.services.document_intelligence.document_classifier import (
+    from backend.app.modules.provider_preidr.services.A09_document_intelligence.document_classifier import (
         DocumentClassifier,
     )
 
@@ -414,7 +439,7 @@ def test_classifier_keeps_ordinary_contract_distinct_from_eob_and_era():
 
 
 def test_classifier_flags_low_confidence_or_ambiguous_documents():
-    from backend.app.modules.provider_preidr.services.document_intelligence.document_classifier import (
+    from backend.app.modules.provider_preidr.services.A09_document_intelligence.document_classifier import (
         DocumentClassifier,
     )
 
@@ -437,7 +462,7 @@ def test_classifier_flags_low_confidence_or_ambiguous_documents():
 
 
 def test_metadata_extraction_runs_only_for_valid_eob_or_era_classification():
-    from backend.app.modules.provider_preidr.services.document_intelligence.document_intelligence_service import (
+    from backend.app.modules.provider_preidr.services.A09_document_intelligence.document_intelligence_service import (
         DocumentIntelligenceService,
     )
 

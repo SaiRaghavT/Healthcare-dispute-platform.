@@ -9,10 +9,11 @@ from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
 from backend.app.core.human_auth import require_permission
 from backend.app.modules.provider_preidr.services.A12_financial_analysis.repository import (
-    append_consolidation,
     get_consolidation,
 )
-from backend.app.modules.provider_preidr.services.A12_financial_analysis.service import check_consolidation_freshness
+from backend.app.modules.provider_preidr.services.A12_financial_analysis.service import (
+    FinancialConsolidationBlocked, check_consolidation_freshness, run_financial_consolidation,
+)
 from backend.app.modules.provider_preidr.services.provider_context import ProviderContext, get_provider_context
 
 from .schemas import (
@@ -21,7 +22,6 @@ from .schemas import (
     FinancialConsolidationRevisionRequest,
     SavedFinancialConsolidation,
 )
-from .service import FinancialConsolidationBlocked, consolidate_financials
 
 
 router = APIRouter(prefix="/financial-analysis", tags=["Financial Analysis"])
@@ -36,17 +36,12 @@ def _run(
     consolidation_id: UUID, version: int,
 ) -> SavedFinancialConsolidation:
     try:
-        result = consolidate_financials(
-            db, request=request, authorized_organization_id=provider.organization_id,
+        saved = run_financial_consolidation(
+            db, request=request, organization_id=provider.organization_id, created_by=provider.user_id,
+            consolidation_id=consolidation_id, version=version,
         )
     except FinancialConsolidationBlocked as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    saved = append_consolidation(
-        db, organization_id=provider.organization_id, consolidation_id=consolidation_id,
-        version=version, created_by=provider.user_id, result=result,
-    )
-    if saved is None:
-        raise HTTPException(status_code=409, detail="A newer consolidation version already exists.")
     db.commit()
     return saved
 

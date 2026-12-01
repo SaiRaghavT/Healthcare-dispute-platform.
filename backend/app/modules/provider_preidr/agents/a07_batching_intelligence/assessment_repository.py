@@ -10,11 +10,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Dict, List, Optional
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from backend.app.modules.provider_preidr.agents.a07_batching_intelligence.schemas import (
@@ -26,7 +27,9 @@ from backend.app.modules.provider_preidr.models.batch_assessment import BatchAss
 logger = logging.getLogger(__name__)
 
 
-def compute_batch_input_hash(assessment: BatchAssessmentResult) -> str:
+def compute_batch_input_hash(
+    assessment: BatchAssessmentResult, evaluation_date: date | None = None, *, regenerate: bool = False,
+) -> str:
     """Compute deterministic SHA256 hash of claims and rule parameters for idempotency."""
     claims_digest = [
         {
@@ -45,6 +48,15 @@ def compute_batch_input_hash(assessment: BatchAssessmentResult) -> str:
         "candidate_evidence": [item.model_dump(mode="json") for item in assessment.candidate_evidence],
         "candidate_selections": [item.model_dump(mode="json") for item in assessment.candidate_selections],
     }
+    if evaluation_date is not None:
+        raw_payload.update(
+            format_version=2,
+            evaluation_date=evaluation_date.isoformat(),
+            unresolved_claims=[item.model_dump(mode="json") for item in assessment.unresolved_claims],
+        )
+        raw_payload.pop("batches")
+        if not regenerate:
+            raw_payload.pop("run_id")
     encoded = json.dumps(raw_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -58,7 +70,8 @@ class BatchAssessmentRepository:
         self._memory_store: Dict[str, Dict[str, BatchAssessmentResult]] = {}
 
     def save_assessment(
-        self, assessment: BatchAssessmentResult, db: Optional[Session] = None
+        self, assessment: BatchAssessmentResult, db: Optional[Session] = None,
+        *, evaluation_date: date | None = None, regenerate: bool = False,
     ) -> BatchAssessmentResult:
         """Persist a new batching assessment (to PostgreSQL if session provided, else in-memory)."""
         session = db or self._db
@@ -72,11 +85,11 @@ class BatchAssessmentRepository:
         metadata["_a07_persisted_inputs_v1"] = {
             key: payload[key] for key in ("candidate_selections", "candidate_evidence", "unresolved_claims")
         }
-        row = BatchAssessmentRecord(
+        values = dict(
             assessment_id=UUID(assessment.assessment_id),
             tenant_id=assessment.tenant_id,
             generation_run_id=assessment.generation_run_id,
-            input_hash=compute_batch_input_hash(assessment),
+            input_hash=compute_batch_input_hash(assessment, evaluation_date, regenerate=regenerate),
             governing_framework=assessment.governing_framework.value,
             claims_evaluated=assessment.total_claims_evaluated,
             lines_evaluated=assessment.total_lines_evaluated,
@@ -88,6 +101,20 @@ class BatchAssessmentRepository:
             human_review_status=assessment.human_review_status.value,
             created_at=assessment.created_at,
         )
+        if evaluation_date is not None:
+            model = BatchAssessmentRecord
+            row = session.scalar(
+                insert(model).values(**values)
+                .on_conflict_do_nothing(constraint="uq_a07_assessment_tenant_input")
+                .returning(model)
+            )
+            if row is None:
+                row = session.scalars(select(model).where(
+                    model.tenant_id == assessment.tenant_id,
+                    model.input_hash == values["input_hash"],
+                )).one()
+            return self._from_row(row)
+        row = BatchAssessmentRecord(**values)
         session.add(row)
         session.flush()
         return self._from_row(row)
