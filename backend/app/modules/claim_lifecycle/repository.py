@@ -222,6 +222,44 @@ def mark_dispute_initiated(claim_id: str, organization_id: str, dispute_id: str,
         connection.close()
 
 
+def mark_provider_agreed(claim_id: str, organization_id: str, actor: str, notes: str = "") -> None:
+    """Record provider agreement with payer payment and close the claim without CRM handover."""
+    connection = get_db_connection()
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE claims
+                    SET status = 'CLOSED_AGREED',
+                        provider_decision = 'AGREED',
+                        provider_decision_at = CURRENT_TIMESTAMP,
+                        provider_decision_by = %s,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = %s AND organization_id = %s AND status = 'REMITTANCE_GENERATED'
+                    """,
+                    (actor, UUID(claim_id), UUID(organization_id)),
+                )
+                if cursor.rowcount != 1:
+                    raise ValueError("Claim not found or not in REMITTANCE_GENERATED status.")
+                cursor.execute(
+                    """
+                    INSERT INTO claim_lifecycle_events
+                        (claim_id, organization_id, agent_id, from_status, to_status, actor_subject, event_data)
+                    VALUES (%s, %s, 'PROVIDER', 'REMITTANCE_GENERATED', 'CLOSED_AGREED', %s, %s)
+                    ON CONFLICT (claim_id, agent_id, to_status) DO NOTHING
+                    """,
+                    (
+                        UUID(claim_id),
+                        UUID(organization_id),
+                        actor,
+                        _json({"decision": "AGREED", "notes": notes.strip()}),
+                    ),
+                )
+    finally:
+        connection.close()
+
+
 def list_financial_records(table: str, organization_id: str, *, limit: int = 100, offset: int = 0) -> list[dict]:
     if table not in {"simulated_claim_payments", "claim_remittances"}:
         raise ValueError("Unsupported financial record table.")

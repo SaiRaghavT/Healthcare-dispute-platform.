@@ -1,9 +1,10 @@
 """Human-controlled negotiation, settlement, and IDR lifecycle for Payer CRM."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import os
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from backend.app.core.authorization import AuthenticatedActor, Permission, ROLE_PERMISSIONS
 from backend.app.core.database import get_db_connection
@@ -19,6 +20,10 @@ from backend.app.modules.payer_crm.repositories.crm_repository import (
     upsert_case_in_cursor,
 )
 from backend.app.modules.payer_preidr.agent_registry import PAYER_PREIDR_AGENT_IDS
+
+NEGOTIATION_DEADLINE_DAYS = max(1, int(os.getenv("NEGOTIATION_DEADLINE_DAYS", "30")))
+IDR_SELECTION_DEADLINE_DAYS = max(1, int(os.getenv("IDR_SELECTION_DEADLINE_DAYS", "4")))
+DEADLINE_WARNING_DAYS = max(1, int(os.getenv("DEADLINE_WARNING_DAYS", "3")))
 
 
 def _ensure_case_row_in_cursor(cursor, dispute_id: str, organization_id: str, actor: AuthenticatedActor):
@@ -159,15 +164,18 @@ def open_negotiation(dispute_id: str, actor: AuthenticatedActor, *, reason: str)
                         "Cannot open negotiation on a rejected workflow review without resubmission."
                     )
                 now = datetime.now(timezone.utc)
+                deadline_at = now + timedelta(days=NEGOTIATION_DEADLINE_DAYS)
                 cursor.execute(
                     """
                     UPDATE crm_dispute_cases
                     SET negotiation_status = 'OPEN',
                         handoff_status = 'OPEN_NEGOTIATION',
+                        negotiation_started_at = %s,
+                        negotiation_deadline_at = %s,
                         updated_at = CURRENT_TIMESTAMP
                     WHERE id = %s AND organization_id = %s
                     """,
-                    (state["case_id"], tenant_uuid),
+                    (now, deadline_at, state["case_id"], tenant_uuid),
                 )
                 cursor.execute(
                     """
@@ -361,6 +369,9 @@ def record_settlement(
                         settlement_approved_by = %s,
                         settlement_approved_at = %s,
                         settlement_fulfillment_status = 'PENDING',
+                        negotiation_completed_at = %s,
+                        payment_status = 'PENDING',
+                        payment_amount = %s,
                         updated_at = CURRENT_TIMESTAMP
                     WHERE id = %s AND organization_id = %s
                     """,
@@ -369,6 +380,8 @@ def record_settlement(
                         settlement_terms.strip(),
                         actor.subject,
                         now,
+                        now,
+                        settlement_amount,
                         state["case_id"],
                         tenant_uuid,
                     ),
@@ -500,6 +513,7 @@ def fail_negotiation(
                         f"Cannot mark negotiation failed from status '{state['negotiation_status']}'."
                     )
                 now = datetime.now(timezone.utc)
+                selection_deadline = now + timedelta(days=IDR_SELECTION_DEADLINE_DAYS)
                 next_idr_status = "READINESS_PENDING"
                 cursor.execute(
                     """
@@ -507,10 +521,13 @@ def fail_negotiation(
                     SET negotiation_status = 'FAILED',
                         handoff_status = 'IDR_ASSESSMENT',
                         idr_status = %s,
+                        negotiation_completed_at = %s,
+                        idr_selection_started_at = %s,
+                        idr_selection_deadline_at = %s,
                         updated_at = CURRENT_TIMESTAMP
                     WHERE id = %s AND organization_id = %s
                     """,
-                    (next_idr_status, state["case_id"], tenant_uuid),
+                    (next_idr_status, now, now, selection_deadline, state["case_id"], tenant_uuid),
                 )
                 cursor.execute(
                     """
@@ -661,7 +678,7 @@ def submit_idr(
         with connection:
             with connection.cursor() as cursor:
                 state = _ensure_case_row_in_cursor(cursor, dispute_id, org_id, actor)
-                if state["idr_status"] != "AUTHORIZED" or not state["idr_authorized_by"]:
+                if state["idr_status"] not in ("AUTHORIZED", "IDR_SELECTION", "EOB_SUBMITTED") or not state["idr_authorized_by"]:
                     raise InvalidLifecycleStateError(
                         "Human IDR authorization is required before submitting an IDR case."
                     )
@@ -751,6 +768,8 @@ def record_idr_outcome(
                         idr_determination_amount = %s,
                         idr_determination_notes = %s,
                         idr_determination_at = %s,
+                        payment_status = %s,
+                        payment_amount = %s,
                         updated_at = CURRENT_TIMESTAMP
                     WHERE id = %s AND organization_id = %s
                     """,
@@ -759,6 +778,8 @@ def record_idr_outcome(
                         determination_amount,
                         determination_notes.strip(),
                         now,
+                        "NOT_APPLICABLE" if determination_amount == Decimal("0") else "PENDING",
+                        determination_amount,
                         state["case_id"],
                         tenant_uuid,
                     ),
@@ -869,5 +890,475 @@ def close_case(
                     timestamp=now,
                 )
         return crm_repository.get_crm_case_detail(dispute_id, org_id)  # type: ignore[return-value]
+    finally:
+        connection.close()
+
+
+def select_idr_entity(
+    dispute_id: str,
+    actor: AuthenticatedActor,
+    *,
+    idr_entity: str,
+    selection_notes: str = "",
+) -> dict[str, Any]:
+    """Record 4-day IDR entity selection for an escalated CRM dispute case."""
+    clean_entity = idr_entity.strip()
+    if not clean_entity:
+        raise InvalidLifecycleStateError("An IDR entity name is required.")
+    org_id = str(actor.organization_id)
+    tenant_uuid = actor.organization_id
+    connection = get_db_connection()
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                state = _ensure_case_row_in_cursor(cursor, dispute_id, org_id, actor)
+                if state["negotiation_status"] != "FAILED" or state["idr_status"] not in (
+                    "READINESS_PENDING",
+                    "READY_FOR_AUTHORIZATION",
+                    "AUTHORIZED",
+                ):
+                    raise InvalidLifecycleStateError(
+                        f"Cannot select IDR entity from negotiation='{state['negotiation_status']}', idr='{state['idr_status']}'."
+                    )
+                now = datetime.now(timezone.utc)
+                cursor.execute(
+                    """
+                    UPDATE crm_dispute_cases
+                    SET idr_status = 'IDR_SELECTION',
+                        handoff_status = 'IDR_SELECTION',
+                        idr_selected_entity = %s,
+                        idr_selected_by = %s,
+                        idr_selected_at = %s,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (clean_entity, actor.subject, now, state["case_id"], tenant_uuid),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO crm_notifications
+                        (id, organization_id, case_id, dispute_id, notification_type, source, title, message, status)
+                    VALUES (%s, %s, %s, %s, 'IDR_ENTITY_SELECTED', 'SYSTEM', %s, %s, 'UNREAD')
+                    """,
+                    (
+                        uuid4(),
+                        tenant_uuid,
+                        state["case_id"],
+                        dispute_id,
+                        f"IDR Entity Selected: {clean_entity}",
+                        selection_notes.strip() or f"Selected IDR entity {clean_entity}.",
+                    ),
+                )
+                _append_negotiation_event_in_cursor(
+                    cursor,
+                    case_id=state["case_id"],
+                    organization_id=tenant_uuid,
+                    dispute_id=dispute_id,
+                    event_type="IDR_ENTITY_SELECTED",
+                    party="REVIEWER",
+                    actor_subject=actor.subject,
+                    actor_role=actor.role.value,
+                    message=selection_notes.strip() or clean_entity,
+                    decision="SELECTED",
+                    metadata={"idr_entity": clean_entity},
+                )
+                _append_dispute_audit_in_cursor(
+                    cursor,
+                    dispute_id=dispute_id,
+                    action=f"IDR entity '{clean_entity}' selected.",
+                    user_name=actor.subject,
+                    timestamp=now,
+                )
+        return crm_repository.get_crm_case_detail(dispute_id, org_id)  # type: ignore[return-value]
+    finally:
+        connection.close()
+
+
+def submit_idr_eob(
+    dispute_id: str,
+    actor: AuthenticatedActor,
+    *,
+    eob_document_ref: str,
+    submission_notes: str = "",
+) -> dict[str, Any]:
+    """Associate and record EOB submission for an IDR-authorized/selected dispute."""
+    clean_ref = eob_document_ref.strip()
+    if not clean_ref:
+        raise InvalidLifecycleStateError("An EOB document reference is required.")
+    org_id = str(actor.organization_id)
+    tenant_uuid = actor.organization_id
+    connection = get_db_connection()
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                state = _ensure_case_row_in_cursor(cursor, dispute_id, org_id, actor)
+                if state["negotiation_status"] != "FAILED" or state["idr_status"] not in (
+                    "AUTHORIZED",
+                    "IDR_SELECTION",
+                ):
+                    raise InvalidLifecycleStateError(
+                        f"EOB submission requires IDR authorization/selection (current idr='{state['idr_status']}')."
+                    )
+                now = datetime.now(timezone.utc)
+                cursor.execute(
+                    """
+                    UPDATE crm_dispute_cases
+                    SET idr_status = 'EOB_SUBMITTED',
+                        handoff_status = 'EOB_SUBMITTED',
+                        eob_submitted_at = %s,
+                        eob_submitted_by = %s,
+                        eob_document_ref = %s,
+                        eob_submission_status = 'SUBMITTED',
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (now, actor.subject, clean_ref, state["case_id"], tenant_uuid),
+                )
+                _append_negotiation_event_in_cursor(
+                    cursor,
+                    case_id=state["case_id"],
+                    organization_id=tenant_uuid,
+                    dispute_id=dispute_id,
+                    event_type="IDR_EOB_SUBMITTED",
+                    party="REVIEWER",
+                    actor_subject=actor.subject,
+                    actor_role=actor.role.value,
+                    message=submission_notes.strip() or f"Submitted EOB {clean_ref}",
+                    decision="SUBMITTED",
+                    metadata={"eob_document_ref": clean_ref},
+                )
+                _append_dispute_audit_in_cursor(
+                    cursor,
+                    dispute_id=dispute_id,
+                    action=f"EOB submitted for IDR ({clean_ref}).",
+                    user_name=actor.subject,
+                    timestamp=now,
+                )
+        return crm_repository.get_crm_case_detail(dispute_id, org_id)  # type: ignore[return-value]
+    finally:
+        connection.close()
+
+
+def process_case_payment(
+    dispute_id: str,
+    actor: AuthenticatedActor,
+    *,
+    payment_reference: str,
+    notes: str = "",
+) -> dict[str, Any]:
+    """Record simulated final payment & remittance for settled or IDR-determined cases."""
+    clean_ref = payment_reference.strip()
+    if not clean_ref:
+        raise InvalidLifecycleStateError("A payment reference is required.")
+    org_id = str(actor.organization_id)
+    tenant_uuid = actor.organization_id
+    connection = get_db_connection()
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                state = _ensure_case_row_in_cursor(cursor, dispute_id, org_id, actor)
+                cursor.execute(
+                    """
+                    SELECT payment_status, settlement_amount, idr_determination_amount
+                    FROM crm_dispute_cases
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (state["case_id"], tenant_uuid),
+                )
+                row = cursor.fetchone()
+                current_pay_status = row[0] if row else "NOT_APPLICABLE"
+                if current_pay_status in ("PROCESSED", "COMPLETED") or (
+                    state["settlement_fulfillment_status"] == "FULFILLED"
+                ):
+                    raise InvalidLifecycleStateError("Payment has already been processed for this case.")
+
+                is_settled = state["negotiation_status"] == "AGREEMENT_REACHED"
+                is_idr = state["idr_status"] == "DETERMINATION_RECORDED"
+                if not (is_settled or is_idr):
+                    raise InvalidLifecycleStateError(
+                        "Payment can only be processed after settlement agreement or IDR determination."
+                    )
+
+                amount = (row[1] if is_settled else row[2]) if row else None
+                now = datetime.now(timezone.utc)
+                remittance_ref = f"REM-SIM-{dispute_id}"
+                cursor.execute(
+                    """
+                    UPDATE crm_dispute_cases
+                    SET payment_status = 'COMPLETED',
+                        payment_reference = %s,
+                        payment_amount = %s,
+                        payment_processed_at = %s,
+                        remittance_reference = %s,
+                        settlement_fulfillment_status = CASE
+                            WHEN negotiation_status = 'AGREEMENT_REACHED' THEN 'FULFILLED'
+                            ELSE settlement_fulfillment_status
+                        END,
+                        settlement_fulfillment_reference = CASE
+                            WHEN negotiation_status = 'AGREEMENT_REACHED' THEN %s
+                            ELSE settlement_fulfillment_reference
+                        END,
+                        settlement_fulfilled_at = CASE
+                            WHEN negotiation_status = 'AGREEMENT_REACHED' THEN %s
+                            ELSE settlement_fulfilled_at
+                        END,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (clean_ref, amount, now, remittance_ref, clean_ref, now, state["case_id"], tenant_uuid),
+                )
+                cursor.execute(
+                    """
+                    UPDATE disputes
+                    SET current_stage = 'Payment & Closure',
+                        status = 'Ready to Close',
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (dispute_id, tenant_uuid),
+                )
+                _append_negotiation_event_in_cursor(
+                    cursor,
+                    case_id=state["case_id"],
+                    organization_id=tenant_uuid,
+                    dispute_id=dispute_id,
+                    event_type="PAYMENT_PROCESSED",
+                    party="REVIEWER",
+                    actor_subject=actor.subject,
+                    actor_role=actor.role.value,
+                    amount=amount,
+                    message=notes.strip() or f"Simulated payment processed ({clean_ref}).",
+                    decision="COMPLETED",
+                    metadata={"payment_reference": clean_ref, "remittance_reference": remittance_ref},
+                )
+                _append_dispute_audit_in_cursor(
+                    cursor,
+                    dispute_id=dispute_id,
+                    action=f"Simulated payment processed ({clean_ref}, remittance {remittance_ref}).",
+                    user_name=actor.subject,
+                    timestamp=now,
+                )
+        return crm_repository.get_crm_case_detail(dispute_id, org_id)  # type: ignore[return-value]
+    finally:
+        connection.close()
+
+
+def list_notifications(
+    organization_id: str,
+    *,
+    status_filter: str | None = None,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    tenant_uuid = UUID(organization_id)
+    connection = get_db_connection()
+    try:
+        with connection.cursor() as cursor:
+            if status_filter:
+                cursor.execute(
+                    """
+                    SELECT id, dispute_id, notification_type, source, title, message, status,
+                           acknowledged_by, acknowledged_at, created_at
+                    FROM crm_notifications
+                    WHERE organization_id = %s AND status = %s
+                    ORDER BY created_at DESC
+                    LIMIT %s
+                    """,
+                    (tenant_uuid, status_filter, limit),
+                )
+            else:
+                cursor.execute(
+                    """
+                    SELECT id, dispute_id, notification_type, source, title, message, status,
+                           acknowledged_by, acknowledged_at, created_at
+                    FROM crm_notifications
+                    WHERE organization_id = %s
+                    ORDER BY created_at DESC
+                    LIMIT %s
+                    """,
+                    (tenant_uuid, limit),
+                )
+            return [
+                {
+                    "id": str(r[0]),
+                    "disputeId": r[1],
+                    "notificationType": r[2],
+                    "source": r[3],
+                    "title": r[4],
+                    "message": r[5],
+                    "status": r[6],
+                    "acknowledgedBy": r[7],
+                    "acknowledgedAt": r[8].isoformat() if r[8] else None,
+                    "createdAt": r[9].isoformat() if r[9] else None,
+                }
+                for r in cursor.fetchall()
+            ]
+    finally:
+        connection.close()
+
+
+def create_notification(
+    dispute_id: str,
+    actor: AuthenticatedActor,
+    *,
+    notification_type: str,
+    source: str,
+    title: str,
+    message: str,
+) -> dict[str, Any]:
+    org_id = str(actor.organization_id)
+    tenant_uuid = actor.organization_id
+    notif_id = uuid4()
+    connection = get_db_connection()
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                state = _ensure_case_row_in_cursor(cursor, dispute_id, org_id, actor)
+                cursor.execute(
+                    """
+                    INSERT INTO crm_notifications
+                        (id, organization_id, case_id, dispute_id, notification_type, source, title, message, status)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'UNREAD')
+                    RETURNING created_at
+                    """,
+                    (
+                        notif_id,
+                        tenant_uuid,
+                        state["case_id"],
+                        dispute_id,
+                        notification_type.strip(),
+                        source.strip(),
+                        title.strip(),
+                        message.strip(),
+                    ),
+                )
+                created_at = cursor.fetchone()[0]
+        return {
+            "id": str(notif_id),
+            "disputeId": dispute_id,
+            "notificationType": notification_type.strip(),
+            "source": source.strip(),
+            "title": title.strip(),
+            "message": message.strip(),
+            "status": "UNREAD",
+            "acknowledgedBy": None,
+            "acknowledgedAt": None,
+            "createdAt": created_at.isoformat() if created_at else None,
+        }
+    finally:
+        connection.close()
+
+
+def acknowledge_notification(notification_id: str, actor: AuthenticatedActor) -> dict[str, Any]:
+    notif_uuid = UUID(notification_id)
+    tenant_uuid = actor.organization_id
+    connection = get_db_connection()
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                now = datetime.now(timezone.utc)
+                cursor.execute(
+                    """
+                    UPDATE crm_notifications
+                    SET status = 'ACKNOWLEDGED',
+                        acknowledged_by = %s,
+                        acknowledged_at = %s
+                    WHERE id = %s AND organization_id = %s
+                    RETURNING id, dispute_id, notification_type, source, title, message, status,
+                              acknowledged_by, acknowledged_at, created_at
+                    """,
+                    (actor.subject, now, notif_uuid, tenant_uuid),
+                )
+                r = cursor.fetchone()
+                if r is None:
+                    raise CaseNotFoundError("Notification was not found.")
+                return {
+                    "id": str(r[0]),
+                    "disputeId": r[1],
+                    "notificationType": r[2],
+                    "source": r[3],
+                    "title": r[4],
+                    "message": r[5],
+                    "status": r[6],
+                    "acknowledgedBy": r[7],
+                    "acknowledgedAt": r[8].isoformat() if r[8] else None,
+                    "createdAt": r[9].isoformat() if r[9] else None,
+                }
+    finally:
+        connection.close()
+
+
+def evaluate_deadlines(
+    organization_id: str,
+    *,
+    now_override: datetime | None = None,
+) -> dict[str, int]:
+    """Evaluate 30-day negotiation & 4-day IDR selection deadlines and emit idempotent notifications."""
+    tenant_uuid = UUID(organization_id)
+    now = now_override or datetime.now(timezone.utc)
+    warning_cutoff = now + timedelta(days=DEADLINE_WARNING_DAYS)
+    checked = 0
+    approaching = 0
+    expired = 0
+    created = 0
+
+    connection = get_db_connection()
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, dispute_id, negotiation_status, negotiation_deadline_at,
+                           idr_status, idr_selection_deadline_at
+                    FROM crm_dispute_cases
+                    WHERE organization_id = %s AND handed_over = TRUE AND negotiation_status != 'CLOSED'
+                    """,
+                    (tenant_uuid,),
+                )
+                for case_id, dispute_id, neg_status, neg_dl, idr_status, sel_dl in cursor.fetchall():
+                    checked += 1
+                    checks = []
+                    if neg_status in ("OPEN", "COUNTEROFFER_PENDING") and neg_dl is not None:
+                        checks.append(("NEGOTIATION_DEADLINE", neg_dl, "30-day negotiation"))
+                    if neg_status == "FAILED" and idr_status in ("READINESS_PENDING", "READY_FOR_AUTHORIZATION", "AUTHORIZED") and sel_dl is not None:
+                        checks.append(("IDR_SELECTION_DEADLINE", sel_dl, "4-day IDR selection"))
+
+                    for kind, dl, label in checks:
+                        if dl <= now:
+                            expired += 1
+                            notif_type = f"{kind}_EXPIRED"
+                            title = f"{label.title()} Deadline Expired"
+                            msg = f"Dispute {dispute_id} exceeded the {label} deadline ({dl.date().isoformat()})."
+                        elif dl <= warning_cutoff:
+                            approaching += 1
+                            notif_type = f"{kind}_APPROACHING"
+                            title = f"{label.title()} Deadline Approaching"
+                            msg = f"Dispute {dispute_id} {label} deadline is due on {dl.date().isoformat()}."
+                        else:
+                            continue
+
+                        cursor.execute(
+                            """
+                            SELECT 1 FROM crm_notifications
+                            WHERE organization_id = %s AND dispute_id = %s AND notification_type = %s
+                            LIMIT 1
+                            """,
+                            (tenant_uuid, dispute_id, notif_type),
+                        )
+                        if cursor.fetchone() is None:
+                            cursor.execute(
+                                """
+                                INSERT INTO crm_notifications
+                                    (id, organization_id, case_id, dispute_id, notification_type, source, title, message, status)
+                                VALUES (%s, %s, %s, %s, %s, 'DEADLINE_SCHEDULER', %s, %s, 'UNREAD')
+                                """,
+                                (uuid4(), tenant_uuid, case_id, dispute_id, notif_type, title, msg),
+                            )
+                            created += 1
+        return {
+            "checked": checked,
+            "approaching": approaching,
+            "expired": expired,
+            "notifications_created": created,
+        }
     finally:
         connection.close()

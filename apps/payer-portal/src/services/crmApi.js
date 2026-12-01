@@ -272,3 +272,47 @@ export async function onboardSyntheticDemoBundle(accessToken, payload = { activa
     body: JSON.stringify(payload),
   })
 }
+
+
+export async function recordProviderAgreement(accessToken, claimId, notes = 'Provider agreed with payment.') {
+  return request(`/api/claims/${encodeURIComponent(claimId)}/provider-agree`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify({ notes }),
+  })
+}
+
+export async function selectCaseIdrEntity(accessToken, disputeId, payload) {
+  return request(`/api/payer-crm/cases/${encodeURIComponent(disputeId)}/idr/select`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function submitCaseIdrEob(accessToken, disputeId, payload) {
+  return request(`/api/payer-crm/cases/${encodeURIComponent(disputeId)}/idr/eob`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function processCrmCasePayment(accessToken, disputeId, payload) {
+  return request(`/api/payer-crm/cases/${encodeURIComponent(disputeId)}/payment/process`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function getCrmNotifications(accessToken, status = '') {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : ''
+  return request(`/api/payer-crm/notifications${qs}`, accessToken)
+}
+
+export async function acknowledgeCrmNotification(accessToken, notificationId) {
+  return request(`/api/payer-crm/notifications/${encodeURIComponent(notificationId)}/acknowledge`, accessToken, {
+    method: 'POST',
+  })
+}
+
+export async function evaluateCrmDeadlines(accessToken) {
+  return request('/api/payer-crm/deadlines/evaluate', accessToken, { method: 'POST' })
+}

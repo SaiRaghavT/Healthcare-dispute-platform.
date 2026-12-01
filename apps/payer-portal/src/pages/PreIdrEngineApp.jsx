@@ -11,6 +11,7 @@ import {
   getCurrentActorContext,
   getWorkflowResult,
   initiateClaimDispute,
+  recordProviderAgreement,
   runPreIdrWorkflow,
   setCrmSessionActive,
   simulateClaimPayment,
@@ -443,7 +444,28 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
                       </div>
                       <div style={{ display: 'flex', gap: '.6rem', marginTop: 'auto' }}>
                         <button type="button" className="lc-button secondary" onClick={() => setNotice(`Decision preference saved for ${activeClaim.claim_number}.`)}>Save</button>
-                        {activeDisp && activeDisp.workflowStatus === 'COMPLETED' && hasPermission('workflow:execute') ? (
+                        {providerDecision === 'agree' && activeClaim.status === 'REMITTANCE_GENERATED' && !activeClaim.dispute_id && hasPermission('claim:dispute_initiate') ? (
+                          <button
+                            type="button"
+                            className="lc-button login-turquoise-btn"
+                            style={{ flex: 1 }}
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true); setError('')
+                              try {
+                                await recordProviderAgreement(token, activeClaim.id, 'Provider agreed with payment.')
+                                await refreshAll(token)
+                                setNotice(`Claim ${activeClaim.claim_number} closed after provider agreement.`)
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : 'Unable to close claim.')
+                              } finally {
+                                setBusy(false)
+                              }
+                            }}
+                          >
+                            Close Claim (Agreed) →
+                          </button>
+                        ) : activeDisp && activeDisp.workflowStatus === 'COMPLETED' && hasPermission('workflow:execute') ? (
                           <button type="button" className="lc-button login-turquoise-btn" style={{ flex: 1 }} disabled={busy} onClick={() => handOverToCrm(activeDisp.id)}>
                             {handedOverIds.has(activeDisp.id) ? 'Re-sync Negotiation (CRM) →' : 'Send to Negotiation (CRM) →'}
                           </button>

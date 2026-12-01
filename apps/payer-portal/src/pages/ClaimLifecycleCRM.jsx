@@ -15,7 +15,10 @@ import {
   getCrmCaseDetail,
   getCrmCases,
   getCrmDisputes,
+  getCrmNotifications,
   getCurrentActorContext,
+  acknowledgeCrmNotification,
+  evaluateCrmDeadlines,
   getLlmConfigurationStatus,
   getWorkflowResult,
   getWorkflowReview,
@@ -221,6 +224,7 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
   const [remittances, setRemittances] = useState([])
   const [disputes, setDisputes] = useState([])
   const [cases, setCases] = useState([])
+  const [notifications, setNotifications] = useState([])
   const [caseDetail, setCaseDetail] = useState(null)
   const [dashboard, setDashboard] = useState(null)
   const [llmStatus, setLlmStatus] = useState(null)
@@ -309,10 +313,12 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
       if (!me?.permissions?.includes('app:crm')) {
         throw new Error('Access denied (403): your role is not authorized for Payer CRM.')
       }
-      const [claimPage, paymentPage, remitPage, disputePage, casePage, summary, llm] = await Promise.all([
+      const [claimPage, paymentPage, remitPage, disputePage, casePage, summary, llm, notifPage] = await Promise.all([
         getClaims(accessToken), getClaimPayments(accessToken), getClaimRemittances(accessToken),
         getCrmDisputes(accessToken), getCrmCases(accessToken), getClaimDashboard(accessToken), getLlmConfigurationStatus(accessToken),
+        getCrmNotifications(accessToken).catch(() => ({ notifications: [] })),
       ])
+      setNotifications(notifPage?.notifications || [])
       const requestedPage = sessionStorage.getItem('payercrm.intendedPage')
       if (requestedPage && PAGE_META[requestedPage]) {
         const requiredPerm = ['Claims', 'Reports'].includes(requestedPage) ? 'claim:read' : 'workflow:read'
@@ -757,7 +763,7 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
       return hasPermission(requiredPermission)
     })
     : []
-  const notificationCount = cases.filter((c) => ['COUNTEROFFER_PENDING', 'FAILED'].includes(c.negotiationStatus)).length
+  const notificationCount = notifications.filter((n) => n.status === 'UNREAD').length + cases.filter((c) => ['COUNTEROFFER_PENDING', 'FAILED'].includes(c.negotiationStatus)).length
 
   if (!token) {
     return (
@@ -2164,24 +2170,75 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
             <article className="lc-panel">
               <div className="lc-panel-head">
                 <div>
-                  <h2>Provider Notifications &amp; Follow-Ups</h2>
-                  <p className="lc-muted" style={{ margin: 0 }}>Track provider counteroffers, IDR escalations, and specialist follow-up items across handed-over CRM cases.</p>
+                  <h2>Provider Notifications &amp; Deadline Alerts</h2>
+                  <p className="lc-muted" style={{ margin: 0 }}>Track provider updates, approaching 30-day negotiation / 4-day IDR selection deadlines, and acknowledgements.</p>
                 </div>
+                <button
+                  type="button"
+                  className="lc-button secondary"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true); setError('')
+                    try {
+                      const res = await evaluateCrmDeadlines(token)
+                      await refreshAll(token)
+                      setNotice(`Deadlines evaluated: ${res.checked} cases checked, ${res.notifications_created} new alerts.`)
+                    } catch (err) { setError(errorMessage(err)) }
+                    finally { setBusy(false) }
+                  }}
+                >
+                  Evaluate Deadlines
+                </button>
               </div>
-              <DataTable
-                headers={['Dispute ID', 'Claim ID', 'Provider', 'Negotiation Status', 'IDR Status', 'Updated', 'Action']}
-                rows={cases.map((item) => (
-                  <tr key={item.disputeId} onClick={() => { setNegotiationTab('discussion'); selectCase(item.disputeId, false); switchPage('Negotiation') }}>
-                    <td><strong>{item.disputeId}</strong></td>
-                    <td>{item.claimId}</td>
-                    <td>{item.provider}</td>
-                    <td><Status value={item.negotiationStatus} /></td>
-                    <td><Status value={item.idrStatus} /></td>
-                    <td>{formatShortTimestamp(item.handoffUpdatedAt)}</td>
-                    <td><button type="button" className="lc-button secondary">Open Thread</button></td>
-                  </tr>
-                ))}
-              />
+              {notifications.length ? (
+                <DataTable
+                  headers={['Dispute ID', 'Type', 'Title', 'Message', 'Status', 'Created', 'Action']}
+                  rows={notifications.map((n) => (
+                    <tr key={n.id}>
+                      <td><strong>{n.disputeId}</strong></td>
+                      <td>{n.notificationType}</td>
+                      <td>{n.title}</td>
+                      <td>{n.message}</td>
+                      <td><Status value={n.status} /></td>
+                      <td>{formatShortTimestamp(n.createdAt)}</td>
+                      <td>
+                        {n.status === 'UNREAD' && hasPermission('workflow:review') ? (
+                          <button
+                            type="button"
+                            className="lc-button secondary"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true)
+                              try {
+                                await acknowledgeCrmNotification(token, n.id)
+                                await refreshAll(token)
+                              } catch (err) { setError(errorMessage(err)) }
+                              finally { setBusy(false) }
+                            }}
+                          >
+                            Acknowledge
+                          </button>
+                        ) : <span className="lc-muted">{n.acknowledgedBy || '—'}</span>}
+                      </td>
+                    </tr>
+                  ))}
+                />
+              ) : (
+                <DataTable
+                  headers={['Dispute ID', 'Claim ID', 'Provider', 'Negotiation Status', 'IDR Status', 'Updated', 'Action']}
+                  rows={cases.map((item) => (
+                    <tr key={item.disputeId} onClick={() => { setNegotiationTab('discussion'); selectCase(item.disputeId, false); switchPage('Negotiation') }}>
+                      <td><strong>{item.disputeId}</strong></td>
+                      <td>{item.claimId}</td>
+                      <td>{item.provider}</td>
+                      <td><Status value={item.negotiationStatus} /></td>
+                      <td><Status value={item.idrStatus} /></td>
+                      <td>{formatShortTimestamp(item.handoffUpdatedAt)}</td>
+                      <td><button type="button" className="lc-button secondary">Open Thread</button></td>
+                    </tr>
+                  ))}
+                />
+              )}
             </article>
           ) : null}
 

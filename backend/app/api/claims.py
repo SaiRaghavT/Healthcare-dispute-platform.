@@ -11,7 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from psycopg2 import Error as PsycopgError
 from psycopg2.errors import UniqueViolation
 
-from backend.app.core.authorization import AuthenticatedActor, Permission, require_permission
+from backend.app.core.authorization import (
+    AuthenticatedActor,
+    Permission,
+    require_all_permissions,
+    require_permission,
+)
 from backend.app.core.database import get_db_connection
 from backend.app.modules.claim_lifecycle import repository
 from backend.app.modules.claim_lifecycle.graph import claim_workflow
@@ -32,6 +37,11 @@ class DisputeInitiation(BaseModel):
     received_date: date
     deadline: date
     assigned_reviewer: str = Field(min_length=1, max_length=128)
+
+
+class ProviderAgreementRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    notes: str = Field(default="Provider agreed with payment.", max_length=1000)
 
 
 def _public(value: Any):
@@ -240,3 +250,29 @@ def initiate_claim_dispute(
     except (PsycopgError, RuntimeError, ValueError):
         raise HTTPException(status_code=503, detail="Formal dispute initiation could not be recorded.") from None
     return _public({"dispute": registration.dispute, "claim_record_id": str(claim_id), "formal_initiation_recorded": True})
+
+
+@router.post("/{claim_id}/provider-agree")
+def record_provider_agreement(
+    claim_id: UUID,
+    payload: ProviderAgreementRequest,
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.CLAIM_DISPUTE_INITIATE, Permission.APP_PREIDR)
+    ),
+):
+    """Record provider agreement with payment and close claim without CRM handover."""
+    state = _load_claim_or_404(claim_id, actor)
+    if state["claim_status"] != "REMITTANCE_GENERATED":
+        raise HTTPException(
+            status_code=409,
+            detail="Provider agreement can be recorded only after claim remittance is generated.",
+        )
+    if state.get("dispute_id"):
+        raise HTTPException(status_code=409, detail="This claim already has a linked dispute.")
+    try:
+        repository.mark_provider_agreed(
+            str(claim_id), str(actor.organization_id), actor.subject, payload.notes
+        )
+    except (PsycopgError, RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return _public(_load_claim_or_404(claim_id, actor))

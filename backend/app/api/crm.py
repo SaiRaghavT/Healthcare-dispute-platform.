@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
 from psycopg2 import Error as PsycopgError
 
 from backend.app.core.authorization import (
@@ -46,6 +47,33 @@ from backend.app.modules.payer_preidr.services.rule_configuration_service import
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/payer-crm", tags=["Payer CRM"])
+
+
+class IdrSelectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    idr_entity: str = Field(min_length=2, max_length=200)
+    selection_notes: str = Field(default="", max_length=1000)
+
+
+class IdrEobRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    eob_document_ref: str = Field(min_length=2, max_length=256)
+    submission_notes: str = Field(default="", max_length=1000)
+
+
+class ProcessPaymentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    payment_reference: str = Field(min_length=2, max_length=128)
+    notes: str = Field(default="", max_length=1000)
+
+
+class NotificationCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dispute_id: str = Field(min_length=1, max_length=64)
+    notification_type: str = Field(default="PROVIDER_UPDATE", min_length=2, max_length=64)
+    source: str = Field(default="PROVIDER_PORTAL", min_length=2, max_length=64)
+    title: str = Field(min_length=2, max_length=200)
+    message: str = Field(min_length=2, max_length=2000)
 _SAFE_DISPUTE_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _SAFE_IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._:-]{1,256}$")
 
@@ -226,7 +254,9 @@ def sync_crm_case_handoff(
 def open_case_negotiation(
     dispute_id: str,
     payload: OpenNegotiationRequest,
-    actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_REVIEW)),
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_REVIEW, Permission.APP_CRM)
+    ),
 ) -> dict[str, Any]:
     """Open human-led negotiation for a reviewed CRM dispute case."""
     _validate_dispute_id(dispute_id)
@@ -247,6 +277,8 @@ def record_negotiation_offer(
     """Record a negotiation offer, counteroffer, acceptance, or rejection."""
     _validate_dispute_id(dispute_id)
     perms = ROLE_PERMISSIONS[actor.role]
+    if Permission.APP_CRM not in perms:
+        raise HTTPException(status_code=403, detail="Insufficient application permissions for Payer CRM.")
     is_provider_entry = payload.action_type in ("PROVIDER_OFFER", "PROVIDER_COUNTEROFFER")
     if is_provider_entry:
         if Permission.WORKFLOW_EXECUTE not in perms and Permission.WORKFLOW_REVIEW not in perms:
@@ -293,7 +325,9 @@ def record_negotiation_communication(
 def fail_case_negotiation(
     dispute_id: str,
     payload: NegotiationFailRequest,
-    actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_REVIEW)),
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_REVIEW, Permission.APP_CRM)
+    ),
 ) -> dict[str, Any]:
     """Mark open negotiation failed and route to IDR assessment without fabricating PY-16."""
     _validate_dispute_id(dispute_id)
@@ -309,7 +343,9 @@ def fail_case_negotiation(
 def record_case_settlement(
     dispute_id: str,
     payload: SettlementRequest,
-    actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_REVIEW)),
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_REVIEW, Permission.APP_CRM)
+    ),
 ) -> dict[str, Any]:
     """Record an explicitly agreed settlement and human approval."""
     _validate_dispute_id(dispute_id)
@@ -330,7 +366,9 @@ def record_case_settlement(
 def fulfill_case_settlement(
     dispute_id: str,
     payload: SettlementFulfillmentRequest,
-    actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_REVIEW)),
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_REVIEW, Permission.APP_CRM)
+    ),
 ) -> dict[str, Any]:
     """Record settlement fulfillment confirmation."""
     _validate_dispute_id(dispute_id)
@@ -349,7 +387,9 @@ def fulfill_case_settlement(
 def authorize_case_idr(
     dispute_id: str,
     payload: IdrAuthorizeRequest,
-    actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_REVIEW)),
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_REVIEW, Permission.APP_CRM)
+    ),
 ) -> dict[str, Any]:
     """Require explicit human reviewer authorization prior to IDR submission."""
     _validate_dispute_id(dispute_id)
@@ -368,7 +408,9 @@ def authorize_case_idr(
 def submit_case_idr(
     dispute_id: str,
     payload: IdrSubmitRequest,
-    actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_REVIEW)),
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_REVIEW, Permission.APP_CRM)
+    ),
 ) -> dict[str, Any]:
     """Record human-confirmed IDR submission after prior authorization."""
     _validate_dispute_id(dispute_id)
@@ -388,7 +430,9 @@ def submit_case_idr(
 def record_case_idr_outcome(
     dispute_id: str,
     payload: IdrOutcomeRequest,
-    actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_REVIEW)),
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_REVIEW, Permission.APP_CRM)
+    ),
 ) -> dict[str, Any]:
     """Record the IDR determination outcome and update CRM dispute status."""
     _validate_dispute_id(dispute_id)
@@ -408,7 +452,9 @@ def record_case_idr_outcome(
 def close_crm_case(
     dispute_id: str,
     payload: CloseCaseRequest,
-    actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_REVIEW)),
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_REVIEW, Permission.APP_CRM)
+    ),
 ) -> dict[str, Any]:
     """Explicitly close a dispute case after settlement fulfillment or IDR determination."""
     _validate_dispute_id(dispute_id)
@@ -418,3 +464,128 @@ def close_crm_case(
             dispute_id, actor, closure_notes=payload.closure_notes
         ),
     )
+
+
+
+@router.post("/cases/{dispute_id}/idr/select")
+def select_case_idr_entity(
+    dispute_id: str,
+    payload: IdrSelectRequest,
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_REVIEW, Permission.APP_CRM)
+    ),
+) -> dict[str, Any]:
+    """Record 4-day IDR entity selection for an escalated CRM dispute case."""
+    _validate_dispute_id(dispute_id)
+    return _execute_workspace_action(
+        actor,
+        lambda: negotiation_service.select_idr_entity(
+            dispute_id,
+            actor,
+            idr_entity=payload.idr_entity,
+            selection_notes=payload.selection_notes,
+        ),
+    )
+
+
+@router.post("/cases/{dispute_id}/idr/eob")
+def submit_case_idr_eob(
+    dispute_id: str,
+    payload: IdrEobRequest,
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_REVIEW, Permission.APP_CRM)
+    ),
+) -> dict[str, Any]:
+    """Associate and submit EOB documentation for an IDR case."""
+    _validate_dispute_id(dispute_id)
+    return _execute_workspace_action(
+        actor,
+        lambda: negotiation_service.submit_idr_eob(
+            dispute_id,
+            actor,
+            eob_document_ref=payload.eob_document_ref,
+            submission_notes=payload.submission_notes,
+        ),
+    )
+
+
+@router.post("/cases/{dispute_id}/payment/process")
+def process_crm_case_payment(
+    dispute_id: str,
+    payload: ProcessPaymentRequest,
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_REVIEW, Permission.APP_CRM)
+    ),
+) -> dict[str, Any]:
+    """Process simulated payment & remittance after settlement or IDR determination."""
+    _validate_dispute_id(dispute_id)
+    return _execute_workspace_action(
+        actor,
+        lambda: negotiation_service.process_case_payment(
+            dispute_id,
+            actor,
+            payment_reference=payload.payment_reference,
+            notes=payload.notes,
+        ),
+    )
+
+
+@router.get("/notifications")
+def list_crm_notifications(
+    status: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=200),
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_READ, Permission.APP_CRM)
+    ),
+) -> dict[str, Any]:
+    """List tenant-scoped provider and deadline notifications for Payer CRM."""
+    notifications = negotiation_service.list_notifications(
+        str(actor.organization_id), status_filter=status, limit=limit
+    )
+    return {"notifications": notifications}
+
+
+@router.post("/notifications", status_code=201)
+def create_crm_notification(
+    payload: NotificationCreateRequest,
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_REVIEW, Permission.APP_CRM)
+    ),
+) -> dict[str, Any]:
+    """Receive or record a provider/system notification for a handed-over CRM case."""
+    _validate_dispute_id(payload.dispute_id)
+    try:
+        return negotiation_service.create_notification(
+            payload.dispute_id,
+            actor,
+            notification_type=payload.notification_type,
+            source=payload.source,
+            title=payload.title,
+            message=payload.message,
+        )
+    except CaseNotFoundError:
+        raise HTTPException(status_code=404, detail="CRM dispute case was not found.") from None
+
+
+@router.post("/notifications/{notification_id}/acknowledge")
+def acknowledge_crm_notification(
+    notification_id: str,
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_REVIEW, Permission.APP_CRM)
+    ),
+) -> dict[str, Any]:
+    """Acknowledge a CRM notification."""
+    try:
+        return negotiation_service.acknowledge_notification(notification_id, actor)
+    except CaseNotFoundError:
+        raise HTTPException(status_code=404, detail="Notification was not found.") from None
+
+
+@router.post("/deadlines/evaluate")
+def evaluate_crm_deadlines(
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_READ, Permission.APP_CRM)
+    ),
+) -> dict[str, int]:
+    """Evaluate 30-day negotiation and 4-day IDR selection deadlines for the tenant."""
+    return negotiation_service.evaluate_deadlines(str(actor.organization_id))

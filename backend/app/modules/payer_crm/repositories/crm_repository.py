@@ -485,6 +485,31 @@ def sync_case_handoff(
                 wf_bundle = _load_workflow_bundle(
                     cursor, dispute_id, dispute_row[22], tenant_uuid
                 )
+                if wf_bundle is not None:
+                    if wf_bundle.get("overall_status") != "COMPLETED":
+                        raise InvalidLifecycleStateError(
+                            "Pre-IDR assessment must be COMPLETED before handover to CRM."
+                        )
+                    wf_state = wf_bundle.get("workflow_state") or {}
+                    evidence = wf_state.get("evidence_readiness_result") or {}
+                    if evidence.get("readiness_status") in (
+                        "NOT_READY",
+                        "INCOMPLETE",
+                        "MISSING_EVIDENCE",
+                    ):
+                        missing = (
+                            evidence.get("missing_documents")
+                            or evidence.get("missing_items")
+                            or ["Required supporting evidence is incomplete"]
+                        )
+                        raise InvalidLifecycleStateError(
+                            f"Handover blocked: incomplete evidence ({', '.join(map(str, missing))})."
+                        )
+                    eligibility = wf_state.get("eligibility_pathway_result") or {}
+                    if eligibility.get("status") == "NOT_ELIGIBLE":
+                        raise InvalidLifecycleStateError(
+                            "Handover blocked: dispute is not eligible for IDR/CRM escalation."
+                        )
                 upsert_case_in_cursor(
                     cursor,
                     dispute=dispute,
