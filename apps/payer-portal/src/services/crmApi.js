@@ -1,6 +1,17 @@
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
+const sessionState = { crm: false, preidr: false }
+
+function activeAppKey() {
+  return window.location.pathname.startsWith('/pre-idr') ? 'preidr' : 'crm'
+}
+
+export function setCrmSessionActive(active, appKey = activeAppKey()) {
+  sessionState[appKey] = Boolean(active)
+}
 
 async function request(path, accessToken, options = {}) {
+  const appKey = options.appKey || activeAppKey()
+  if (!sessionState[appKey]) throw new Error('Your sign-in session has expired. Sign in again to continue.')
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
     headers: {
@@ -12,10 +23,43 @@ async function request(path, accessToken, options = {}) {
   })
   const body = await response.json().catch(() => ({}))
   if (!response.ok) {
+    if (response.status === 401) {
+      sessionState[appKey] = false
+      window.dispatchEvent(new Event(appKey === 'preidr' ? 'preidr:unauthorized' : 'payercrm:unauthorized'))
+    }
     const detail = typeof body.detail === 'string'
       ? body.detail
       : body.detail?.message || (body.detail ? JSON.stringify(body.detail) : '')
     throw new Error(detail || `CRM API request failed (${response.status}).`)
+  }
+  return body
+}
+
+export async function loginWithCredentials(username, password) {
+  const response = await fetch(`${API_BASE_URL}/api/auth/dev-login`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const detail = typeof body.detail === 'string' ? body.detail : ''
+    throw new Error(detail || 'Invalid username or password. Please try again.')
+  }
+  return body
+}
+
+export async function requestDevDemoSession() {
+  const response = await fetch(`${API_BASE_URL}/api/auth/dev-demo-session`, {
+    method: 'POST',
+    headers: { Accept: 'application/json' },
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const detail = typeof body.detail === 'string' ? body.detail : ''
+    const err = new Error(detail || `Development demo session unavailable (${response.status}).`)
+    err.status = response.status
+    throw err
   }
   return body
 }
@@ -73,6 +117,8 @@ export async function initiateClaimDispute(accessToken, claimId, payload) {
 }
 
 export async function runPreIdrWorkflow(accessToken, dispute, claimRecordId, file) {
+  const appKey = activeAppKey()
+  if (!sessionState[appKey]) throw new Error('Your sign-in session has expired. Sign in again to continue.')
   const form = new FormData()
   form.append('dispute', JSON.stringify({ ...dispute, claimRecordId }))
   form.append('file', file)
@@ -82,7 +128,16 @@ export async function runPreIdrWorkflow(accessToken, dispute, claimRecordId, fil
     body: form,
   })
   const body = await response.json().catch(() => ({}))
-  if (!response.ok && response.status !== 207) throw new Error(body.detail?.message || body.detail || `Pre-IDR request failed (${response.status}).`)
+  if (!response.ok && response.status !== 207) {
+    if (response.status === 401) {
+      sessionState[appKey] = false
+      window.dispatchEvent(new Event(appKey === 'preidr' ? 'preidr:unauthorized' : 'payercrm:unauthorized'))
+    }
+    const detail = typeof body.detail === 'string'
+      ? body.detail
+      : body.detail?.message || (body.detail ? JSON.stringify(body.detail) : '')
+    throw new Error(detail || `Pre-IDR request failed (${response.status}).`)
+  }
   return body
 }
 

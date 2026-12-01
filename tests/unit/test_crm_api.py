@@ -53,14 +53,17 @@ def test_crm_dispute_list_returns_tenant_scoped_persisted_workflow_summary():
         with patch(
             "backend.app.api.crm.dispute_repository.list_crm_disputes",
             return_value=expected,
-        ) as list_disputes:
+        ) as list_disputes, patch(
+            "backend.app.api.crm.crm_repository.get_handed_over_dispute_ids",
+            return_value=set(),
+        ):
             response = TestClient(app).get(
                 "/api/payer-crm/disputes?limit=25&offset=5"
             )
 
         assert response.status_code == 200
         assert response.json() == {
-            "disputes": expected,
+            "disputes": [{**expected[0], "handedOverToCrm": False}],
             "limit": 25,
             "offset": 5,
             "has_more": False,
@@ -181,3 +184,163 @@ def test_development_cors_allows_only_the_local_crm_origin():
     cors = next(middleware for middleware in app.user_middleware if middleware.cls.__name__ == "CORSMiddleware")
     assert cors.kwargs["allow_origins"] == ["http://127.0.0.1:5180"]
     assert "*" not in cors.kwargs["allow_origins"]
+
+
+def test_dev_demo_session_issues_local_oidc_admin_token_in_local_or_development():
+    import jwt
+    from scripts.dev_oidc_server import ROLE_SUBJECTS, load_or_create_keypair
+
+    private_key, _ = load_or_create_keypair()
+    public_key = private_key.public_key()
+    for env_name in ("development", "local"):
+        with patch.dict(
+            "os.environ",
+            {
+                "APP_ENV": env_name,
+                "OIDC_ISSUER": "http://127.0.0.1:8081",
+                "OIDC_AUDIENCE": "healthcare-dispute-api",
+                "OIDC_JWKS_URL": "http://127.0.0.1:8081/.well-known/jwks.json",
+            },
+            clear=False,
+        ):
+            response = TestClient(app).post("/api/auth/dev-demo-session")
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["token_type"] == "Bearer"
+        assert payload["role"] == "admin"
+        claims = jwt.decode(
+            payload["access_token"],
+            public_key,
+            algorithms=["RS256"],
+            issuer="http://127.0.0.1:8081",
+            audience="healthcare-dispute-api",
+        )
+        assert claims["sub"] == ROLE_SUBJECTS["admin"]
+
+
+def test_dev_demo_session_rejected_outside_development_and_for_non_loopback():
+    for disallowed_env in ("", "staging", "production", "test"):
+        with patch.dict(
+            "os.environ",
+            {
+                "APP_ENV": disallowed_env,
+                "OIDC_ISSUER": "http://127.0.0.1:8081",
+                "OIDC_AUDIENCE": "healthcare-dispute-api",
+                "OIDC_JWKS_URL": "http://127.0.0.1:8081/.well-known/jwks.json",
+            },
+            clear=False,
+        ):
+            response = TestClient(app).post("/api/auth/dev-demo-session")
+        assert response.status_code == 403
+
+    with patch.dict(
+        "os.environ",
+        {
+            "APP_ENV": "development",
+            "OIDC_ISSUER": "https://identity.example/tenant",
+            "OIDC_AUDIENCE": "healthcare-dispute-api",
+            "OIDC_JWKS_URL": "https://identity.example/keys",
+        },
+        clear=False,
+    ):
+        non_loopback_resp = TestClient(app).post("/api/auth/dev-demo-session")
+    assert non_loopback_resp.status_code == 403
+
+
+def test_dev_login_validates_env_credentials_and_rejects_outside_development():
+    import json
+    import jwt
+    from scripts.dev_oidc_server import ROLE_SUBJECTS, load_or_create_keypair
+
+    _, jwk = load_or_create_keypair()
+    public_key = jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(jwk))
+    test_secret = "unit-test-ephemeral-secret"
+
+    with patch.dict(
+        "os.environ",
+        {
+            "APP_ENV": "development",
+            "OIDC_ISSUER": "http://127.0.0.1:8081",
+            "OIDC_AUDIENCE": "healthcare-dispute-api",
+            "OIDC_JWKS_URL": "http://127.0.0.1:8081/.well-known/jwks.json",
+            "DEV_LOGIN_USERNAME": "payer-admin",
+            "DEV_LOGIN_PASSWORD": test_secret,
+            "DEV_LOGIN_USERS_JSON": json.dumps({"payer-analyst": {"password": test_secret, "role": "analyst"}}),
+        },
+        clear=False,
+    ):
+        client = TestClient(app)
+        ok_resp = client.post("/api/auth/dev-login", json={"username": "payer-admin", "password": test_secret})
+        assert ok_resp.status_code == 200
+        claims = jwt.decode(ok_resp.json()["access_token"], public_key, algorithms=["RS256"], audience="healthcare-dispute-api")
+        assert claims["sub"] == ROLE_SUBJECTS["admin"]
+
+        analyst_resp = client.post("/api/auth/dev-login", json={"username": "payer-analyst", "password": test_secret})
+        assert analyst_resp.status_code == 200
+        analyst_claims = jwt.decode(analyst_resp.json()["access_token"], public_key, algorithms=["RS256"], audience="healthcare-dispute-api")
+        assert analyst_claims["sub"] == ROLE_SUBJECTS["analyst"]
+
+        bad_resp = client.post("/api/auth/dev-login", json={"username": "payer-admin", "password": "wrong-password"})
+        assert bad_resp.status_code == 401
+        assert bad_resp.json()["detail"] == "Invalid username or password. Please try again."
+
+    with patch.dict(
+        "os.environ",
+        {
+            "APP_ENV": "production",
+            "OIDC_ISSUER": "http://127.0.0.1:8081",
+            "OIDC_AUDIENCE": "healthcare-dispute-api",
+            "OIDC_JWKS_URL": "http://127.0.0.1:8081/.well-known/jwks.json",
+            "DEV_LOGIN_USERNAME": "payer-admin",
+            "DEV_LOGIN_PASSWORD": test_secret,
+        },
+        clear=False,
+    ):
+        prod_resp = TestClient(app).post("/api/auth/dev-login", json={"username": "payer-admin", "password": test_secret})
+        assert prod_resp.status_code == 403
+
+
+def test_application_level_authorization_enforces_preidr_vs_crm_separation():
+    client = TestClient(app)
+
+    def _override(role: Role):
+        app.dependency_overrides[get_current_actor] = lambda: AuthenticatedActor(
+            issuer="https://test-identity.example",
+            subject=f"user-{role.value.lower()}",
+            organization_id=TEST_ORGANIZATION_ID,
+            role=role,
+        )
+
+    try:
+        # 1. DISPUTE_ANALYST: Pre-IDR only (has app:preidr, lacks app:crm -> 403 on CRM cases)
+        _override(Role.DISPUTE_ANALYST)
+        me_analyst = client.get("/api/payer-crm/me")
+        assert me_analyst.status_code == 200
+        assert "app:preidr" in me_analyst.json()["permissions"]
+        assert "app:crm" not in me_analyst.json()["permissions"]
+        assert client.get("/api/payer-crm/cases").status_code == 403
+        assert client.get("/api/payer-crm/cases/PD-ANY").status_code == 403
+
+        # 2. REVIEWER & READ_ONLY_AUDITOR: CRM only (has app:crm, lacks app:preidr -> 403 on Pre-IDR execution & handover)
+        for crm_only_role in (Role.REVIEWER, Role.READ_ONLY_AUDITOR):
+            _override(crm_only_role)
+            me_crm = client.get("/api/payer-crm/me")
+            assert me_crm.status_code == 200
+            assert "app:crm" in me_crm.json()["permissions"]
+            assert "app:preidr" not in me_crm.json()["permissions"]
+            assert client.post("/api/payer-crm/cases/PD-ANY/handoff").status_code == 403
+            wf_resp = client.post(
+                "/api/payer-preidr/workflows/run",
+                data={"dispute": "{}"},
+                files={"file": ("eob.txt", b"EOB", "text/plain")},
+            )
+            assert wf_resp.status_code == 403
+
+        # 3. PAYER_ADMINISTRATOR: authorized for both applications
+        _override(Role.PAYER_ADMINISTRATOR)
+        me_admin = client.get("/api/payer-crm/me")
+        assert me_admin.status_code == 200
+        assert "app:preidr" in me_admin.json()["permissions"]
+        assert "app:crm" in me_admin.json()["permissions"]
+    finally:
+        app.dependency_overrides.clear()

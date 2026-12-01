@@ -323,9 +323,19 @@ class AuthorizationTests(unittest.TestCase):
         self.assertEqual(params[3], "DISPUTE_ANALYST")
 
     def test_role_permission_matrix_is_restrictive(self):
+        self.assertIn(Permission.TENANT_ADMIN, ROLE_PERMISSIONS[Role.PAYER_ADMINISTRATOR])
+        self.assertIn(Permission.CLAIM_SUBMIT, ROLE_PERMISSIONS[Role.DISPUTE_ANALYST])
+        self.assertIn(Permission.WORKFLOW_EXECUTE, ROLE_PERMISSIONS[Role.DISPUTE_ANALYST])
+        self.assertNotIn(Permission.TENANT_ADMIN, ROLE_PERMISSIONS[Role.DISPUTE_ANALYST])
+        self.assertIn(Permission.WORKFLOW_REVIEW, ROLE_PERMISSIONS[Role.REVIEWER])
+        self.assertNotIn(Permission.CLAIM_SUBMIT, ROLE_PERMISSIONS[Role.REVIEWER])
+        self.assertNotIn(Permission.WORKFLOW_EXECUTE, ROLE_PERMISSIONS[Role.REVIEWER])
         self.assertIn(Permission.WORKFLOW_READ, ROLE_PERMISSIONS[Role.READ_ONLY_AUDITOR])
+        self.assertIn(Permission.CLAIM_READ, ROLE_PERMISSIONS[Role.READ_ONLY_AUDITOR])
         self.assertNotIn(Permission.WORKFLOW_EXECUTE, ROLE_PERMISSIONS[Role.READ_ONLY_AUDITOR])
-        self.assertNotIn(Permission.TENANT_ADMIN, ROLE_PERMISSIONS[Role.REVIEWER])
+        self.assertNotIn(Permission.WORKFLOW_REVIEW, ROLE_PERMISSIONS[Role.READ_ONLY_AUDITOR])
+        self.assertNotIn(Permission.CLAIM_SUBMIT, ROLE_PERMISSIONS[Role.READ_ONLY_AUDITOR])
+        self.assertNotIn(Permission.TENANT_ADMIN, ROLE_PERMISSIONS[Role.READ_ONLY_AUDITOR])
 
     def test_openapi_declares_http_bearer_authentication(self):
         operation = app.openapi()["paths"]["/api/payer-preidr/workflows/run"]["post"]
@@ -356,6 +366,56 @@ class AuthorizationTests(unittest.TestCase):
             self._request(headers),
             HTTPAuthorizationCredentials(scheme="Bearer", credentials=self.token),
         )
+
+    def test_empty_membership_lookup_raises_403_no_active_membership(self):
+        connection, cursor = self._membership_connection([])
+        with patch.object(authorization, "get_db_connection", return_value=connection):
+            with self.assertRaises(HTTPException) as ctx:
+                self._direct_actor({})
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual(ctx.exception.detail, "No active organization membership.")
+        executed_sql = cursor.execute.call_args.args[0]
+        self.assertIn("m.active = TRUE AND o.active = TRUE", executed_sql)
+
+    def test_payer_crm_me_returns_expected_permissions_for_all_roles(self):
+        for role in (
+            Role.PAYER_ADMINISTRATOR,
+            Role.DISPUTE_ANALYST,
+            Role.REVIEWER,
+            Role.READ_ONLY_AUDITOR,
+        ):
+            with self.subTest(role=role):
+                app.dependency_overrides[get_current_actor] = lambda r=role: AuthenticatedActor(
+                    ISSUER, f"user-{r.value.lower()}", TENANT_A, r
+                )
+                response = self.client.get("/api/payer-crm/me")
+                self.assertEqual(response.status_code, 200)
+                body = response.json()
+                self.assertEqual(body["role"], role.value)
+                self.assertEqual(body["organization_id"], str(TENANT_A))
+                self.assertEqual(
+                    set(body["permissions"]),
+                    {perm.value for perm in ROLE_PERMISSIONS[role]},
+                )
+
+    def test_claim_lifecycle_endpoints_reject_cross_tenant_organization_header(self):
+        for path in (
+            "/api/claims",
+            "/api/claims/payments",
+            "/api/claims/remittances",
+            "/api/claims/dashboard",
+        ):
+            with self.subTest(path=path):
+                connection, _ = self._membership_connection([])
+                with patch.object(authorization, "get_db_connection", return_value=connection):
+                    response = self.client.get(
+                        path,
+                        headers={
+                            "Authorization": f"Bearer {self.token}",
+                            "X-Organization-ID": str(TENANT_B),
+                        },
+                    )
+                self.assertEqual(response.status_code, 403)
 
 
 if __name__ == "__main__":

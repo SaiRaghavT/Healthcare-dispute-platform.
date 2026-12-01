@@ -157,6 +157,30 @@ def _append_dispute_audit_in_cursor(
     )
 
 
+import threading
+
+_HANDOVER_SCHEMA_LOCK = threading.Lock()
+_HANDOVER_SCHEMA_ENSURED = False
+
+
+def _ensure_handover_columns(cursor) -> None:
+    global _HANDOVER_SCHEMA_ENSURED
+    if _HANDOVER_SCHEMA_ENSURED:
+        return
+    with _HANDOVER_SCHEMA_LOCK:
+        if _HANDOVER_SCHEMA_ENSURED:
+            return
+        cursor.execute(
+            """
+            ALTER TABLE crm_dispute_cases
+                ADD COLUMN IF NOT EXISTS handed_over BOOLEAN NOT NULL DEFAULT FALSE,
+                ADD COLUMN IF NOT EXISTS handed_over_at TIMESTAMPTZ,
+                ADD COLUMN IF NOT EXISTS handed_over_by TEXT
+            """
+        )
+        _HANDOVER_SCHEMA_ENSURED = True
+
+
 def upsert_case_in_cursor(
     cursor,
     *,
@@ -175,6 +199,7 @@ def upsert_case_in_cursor(
     idempotency_key: str | None = None,
 ) -> str:
     """Idempotently create or update the CRM case for a PY-01 dispute."""
+    _ensure_handover_columns(cursor)
     tenant_uuid = UUID(organization_id)
     dispute_id = str(dispute["id"])
     payer_name = _lookup_payer_name(cursor, tenant_uuid)
@@ -236,6 +261,9 @@ def upsert_case_in_cursor(
         existing_handoff_status=existing_handoff_status,
     )
     sealed_handoff = _seal_handoff(handoff)
+    is_explicit_handover = source_event == "MANUAL_SYNC"
+    handed_over_at_val = datetime.now(timezone.utc) if is_explicit_handover else None
+    handed_over_by_val = actor_subject if is_explicit_handover else None
 
     cursor.execute(
         """
@@ -244,11 +272,13 @@ def upsert_case_in_cursor(
             claim_number, provider_name, payer_name, workflow_execution_id,
             handoff_schema_version, handoff_status, handoff_payload,
             source_event, last_handoff_idempotency_key, py_agent_status,
+            handed_over, handed_over_at, handed_over_by,
             handoff_created_at, handoff_updated_at
         )
         VALUES (
             %s, %s, %s, %s,
             %s, %s, %s, %s,
+            %s, %s, %s,
             %s, %s, %s,
             %s, %s, %s,
             CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
@@ -265,6 +295,9 @@ def upsert_case_in_cursor(
             source_event = EXCLUDED.source_event,
             last_handoff_idempotency_key = COALESCE(EXCLUDED.last_handoff_idempotency_key, crm_dispute_cases.last_handoff_idempotency_key),
             py_agent_status = EXCLUDED.py_agent_status,
+            handed_over = crm_dispute_cases.handed_over OR EXCLUDED.handed_over,
+            handed_over_at = COALESCE(crm_dispute_cases.handed_over_at, EXCLUDED.handed_over_at),
+            handed_over_by = COALESCE(crm_dispute_cases.handed_over_by, EXCLUDED.handed_over_by),
             handoff_updated_at = CURRENT_TIMESTAMP,
             updated_at = CURRENT_TIMESTAMP
         WHERE crm_dispute_cases.organization_id = EXCLUDED.organization_id
@@ -284,6 +317,9 @@ def upsert_case_in_cursor(
             source_event,
             idempotency_key,
             Json(handoff.agent_status),
+            is_explicit_handover,
+            handed_over_at_val,
+            handed_over_by_val,
         ),
     )
     if existing is None or source_event in ("WORKFLOW_FINALIZE", "MANUAL_SYNC"):
@@ -487,6 +523,7 @@ def list_crm_cases(
     connection = get_db_connection()
     try:
         with connection.cursor() as cursor:
+            _ensure_handover_columns(cursor)
             cursor.execute(
                 """
                 SELECT d.id, d.claim_id, d.provider, d.member, d.service_date,
@@ -520,6 +557,7 @@ def list_crm_cases(
                     LIMIT 1
                 ) AS w ON TRUE
                 WHERE d.organization_id = %s
+                  AND COALESCE(c.handed_over, FALSE) = TRUE
                 ORDER BY COALESCE(c.updated_at, d.updated_at) DESC, d.id
                 LIMIT %s OFFSET %s
                 """,
@@ -531,6 +569,7 @@ def list_crm_cases(
             {
                 "caseId": str(row[20]) if row[20] else None,
                 "disputeId": row[0],
+                "handedOverToCrm": True,
                 "claimId": row[1] or "",
                 "provider": row[2] or "",
                 "member": row[3] or "",
@@ -567,6 +606,25 @@ def list_crm_cases(
         connection.close()
 
 
+def get_handed_over_dispute_ids(organization_id: str) -> set[str]:
+    tenant_uuid = UUID(organization_id)
+    connection = get_db_connection()
+    try:
+        with connection.cursor() as cursor:
+            _ensure_handover_columns(cursor)
+            cursor.execute(
+                """
+                SELECT dispute_id
+                FROM crm_dispute_cases
+                WHERE organization_id = %s AND handed_over = TRUE
+                """,
+                (tenant_uuid,),
+            )
+            return {str(row[0]) for row in cursor.fetchall()}
+    finally:
+        connection.close()
+
+
 def get_crm_case_detail(
     dispute_id: str,
     organization_id: str,
@@ -575,6 +633,7 @@ def get_crm_case_detail(
     connection = get_db_connection()
     try:
         with connection.cursor() as cursor:
+            _ensure_handover_columns(cursor)
             dispute_row = _load_dispute_row(cursor, dispute_id, tenant_uuid)
             if dispute_row is None:
                 return None
@@ -594,13 +653,15 @@ def get_crm_case_detail(
                        idr_determination_outcome, idr_determination_amount,
                        idr_determination_notes, idr_determination_at,
                        closed_by, closed_at, handoff_created_at, handoff_updated_at,
-                       workflow_execution_id, claim_record_id
+                       workflow_execution_id, claim_record_id, handed_over
                 FROM crm_dispute_cases
-                WHERE dispute_id = %s AND organization_id = %s
+                WHERE dispute_id = %s AND organization_id = %s AND handed_over = TRUE
                 """,
                 (dispute_id, tenant_uuid),
             )
             case_row = cursor.fetchone()
+            if case_row is None:
+                return None
 
             resolved_wf_uuid = (
                 case_row[29] if case_row and case_row[29] else dispute_row[22]

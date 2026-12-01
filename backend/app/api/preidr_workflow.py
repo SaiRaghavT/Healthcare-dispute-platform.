@@ -15,6 +15,7 @@ from backend.app.core.authorization import (
     AuthenticatedActor,
     Permission,
     get_current_actor,
+    require_all_permissions,
     require_permission,
 )
 from backend.app.modules.payer_preidr.services.reviewer_lifecycle_service import (
@@ -240,7 +241,9 @@ def _parse_optional_json_object(
 async def run_preidr_workflow(
     request: Request,
     http_response: Response,
-    actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_EXECUTE)),
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_EXECUTE, Permission.APP_PREIDR)
+    ),
     dispute: str = Form(..., description="JSON object containing PY-01 intake fields"),
     file: UploadFile = File(...),
     files: list[UploadFile] | None = File(

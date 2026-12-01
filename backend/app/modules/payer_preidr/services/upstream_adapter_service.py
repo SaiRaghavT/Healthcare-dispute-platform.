@@ -38,6 +38,7 @@ from backend.app.modules.payer_preidr.agents.py15_negotiation_strategy.schemas i
     NegotiationAssessmentRequest,
     NegotiationAssessmentResponse,
     PY15Config,
+    SimilarDisputeContext,
 )
 from backend.app.modules.payer_preidr.agents.py16_idr_readiness import run_py16
 from backend.app.modules.payer_preidr.agents.py16_idr_readiness.schemas import (
@@ -429,6 +430,65 @@ def run_py13_for_workflow(state: Mapping[str, Any]) -> dict[str, Any]:
     return decimal_safe_json_value(resp.model_dump(mode="json"))
 
 
+def to_py14_contract(
+    similar_result: Mapping[str, Any] | None,
+    *,
+    organization_id: str | None = None,
+) -> SimilarDisputeContext | None:
+    """Safely translate PY-14 similar_dispute_result into PY-15 SimilarDisputeContext."""
+    if not isinstance(similar_result, Mapping):
+        return None
+    raw_status = str(similar_result.get("status") or "").strip().upper()
+    if raw_status not in ("MATCHES_FOUND", "INSUFFICIENT_DATA"):
+        return None
+    matches = similar_result.get("similar_disputes")
+    match_list = [item for item in matches if isinstance(item, Mapping)] if isinstance(matches, Sequence) and not isinstance(matches, (str, bytes)) else []
+    scores = similar_result.get("similarity_scores")
+    top_score: Decimal | None = None
+    if isinstance(scores, Sequence) and not isinstance(scores, (str, bytes)) and scores:
+        top_score = _safe_decimal(scores[0])
+    elif match_list and match_list[0].get("similarity_score") is not None:
+        top_score = _safe_decimal(match_list[0].get("similarity_score"))
+
+    outcomes: list[str] = []
+    settlement_amounts: list[Decimal] = []
+    for item in match_list:
+        outcome_val = item.get("resolution_outcome") or item.get("outcome") or item.get("status")
+        if isinstance(outcome_val, str) and outcome_val.strip():
+            outcomes.append(outcome_val.strip())
+        for amt_key in ("settlement_amount", "agreed_amount", "amount"):
+            amt = _safe_decimal(item.get(amt_key))
+            if amt is not None:
+                settlement_amounts.append(amt)
+                break
+
+    def _str_list(val: Any) -> list[str]:
+        if not isinstance(val, Sequence) or isinstance(val, (str, bytes)):
+            return []
+        return [str(x).strip() for x in val if isinstance(x, str) and x.strip()]
+
+    expl = similar_result.get("similarity_explanation")
+    rationale = str(expl.get("similarity_rationale")).strip() if isinstance(expl, Mapping) and expl.get("similarity_rationale") else None
+    summary = str(similar_result.get("historical_resolution_summary")).strip() if similar_result.get("historical_resolution_summary") else None
+    try:
+        return SimilarDisputeContext(
+            status=raw_status,  # type: ignore[arg-type]
+            match_count=len(match_list),
+            top_similarity_score=top_score,
+            historical_outcomes=list(dict.fromkeys(outcomes)),
+            settlement_amounts=settlement_amounts,
+            pattern_categories=_str_list(similar_result.get("pattern_categories")),
+            recurring_issues=_str_list(similar_result.get("recurring_issues")),
+            matching_attributes=_str_list(similar_result.get("matching_attributes")),
+            historical_resolution_summary=summary,
+            similarity_rationale=rationale,
+            review_required=bool(similar_result.get("review_required", False)),
+            tenant_reference=organization_id,
+        )
+    except Exception:
+        return None
+
+
 def run_py15_for_workflow(state: Mapping[str, Any]) -> dict[str, Any]:
     dispute = dict(state.get("dispute") or {})
     dispute_id = _resolve_dispute_id(dispute)
@@ -438,18 +498,21 @@ def run_py15_for_workflow(state: Mapping[str, Any]) -> dict[str, Any]:
     py11_resp = BatchAssessmentResponse.model_validate(state["batching_result"]) if isinstance(state.get("batching_result"), Mapping) else None
     py12_resp = FinancialAssessmentResponse.model_validate(state["financial_exposure_result"]) if isinstance(state.get("financial_exposure_result"), Mapping) else None
     py13_resp = TriageAssessmentResponse.model_validate(state["dispute_triage_result"]) if isinstance(state.get("dispute_triage_result"), Mapping) else None
+    tenant_ref = str(state.get("organization_id")) if state.get("organization_id") else None
+    py14_ctx = to_py14_contract(state.get("similar_dispute_result"), organization_id=tenant_ref)
     base_payload: dict[str, Any] = {
         "dispute_id": dispute_id,
         "correlation_id": str(state.get("workflow_id") or dispute_id),
         "claim_number": str(dispute.get("claimId") or "") or None,
         "provider_id": str(dispute.get("provider") or "") or None,
-        "tenant_reference": str(state.get("organization_id")) if state.get("organization_id") else None,
+        "tenant_reference": tenant_ref,
         "py05_qpa_context": to_py05_contract(dispute, state.get("qpa_validation_result")),
         "py07_eligibility_context": to_py07_contract(dispute_id, state.get("eligibility_pathway_result")),
         "py08_deadline_context": to_py08_contract(dispute_id, state.get("deadline_compliance_result")),
         "py11_batching_context": py11_resp,
         "py12_financial_context": py12_resp,
         "py13_triage_context": py13_resp,
+        "py14_similar_dispute_context": py14_ctx,
     }
     req = NegotiationAssessmentRequest.model_validate({**base_payload, **dict(custom)})
     cfg = PY15Config.model_validate(config_raw) if config_raw else None
@@ -490,15 +553,31 @@ def run_py16_for_workflow(state: Mapping[str, Any]) -> dict[str, Any]:
             )
     approvals: list[ApprovalRequirement] = []
     rev_raw = state.get("review_lifecycle")
-    if isinstance(rev_raw, Mapping):
-        approved = bool(rev_raw.get("human_approved"))
+    if isinstance(rev_raw, Mapping) and rev_raw:
+        rev_status = str(rev_raw.get("status") or "").strip().upper()
+        approved = bool(rev_raw.get("human_approved")) and rev_status != "REJECTED"
+        approval_state = (
+            ApprovalStatus.REJECTED
+            if rev_status == "REJECTED"
+            else (ApprovalStatus.APPROVED if approved else ApprovalStatus.PENDING)
+        )
+        reviewer = rev_raw.get("current_reviewer") or rev_raw.get("decided_by")
+        decided_at = rev_raw.get("approval_timestamp") or rev_raw.get("decided_at") or rev_raw.get("last_action_timestamp")
         approvals.append(
             ApprovalRequirement(
                 approval_id="human-review-lifecycle",
                 description="Human Pre-IDR reviewer lifecycle sign-off",
-                status=ApprovalStatus.APPROVED if approved else ApprovalStatus.PENDING,
-                approved_by=str(rev_raw.get("decided_by") or "") or None,
-                approved_at=_parse_iso_datetime(rev_raw.get("decided_at")) if approved and rev_raw.get("decided_at") else None,
+                status=approval_state,
+                approved_by=str(reviewer or "") or None,
+                approved_at=_parse_iso_datetime(decided_at) if approved and decided_at else None,
+            )
+        )
+    else:
+        approvals.append(
+            ApprovalRequirement(
+                approval_id="human-review-lifecycle",
+                description="Human Pre-IDR reviewer lifecycle sign-off",
+                status=ApprovalStatus.PENDING,
             )
         )
     base_payload: dict[str, Any] = {

@@ -397,9 +397,22 @@ def _communication_draft(request):
         facts.append(CommunicationFact(source_agent=AgentName.PY13,
             source_reference=f"PY-13:{request.py13_triage_context.selected_rule_id or 'configured-policy'}",
             factual_statement=f"PY-13 assigned priority {request.py13_triage_context.priority.value} under configured rules."))
+    if request.py14_similar_dispute_context and request.py14_similar_dispute_context.status == "MATCHES_FOUND" and request.py14_similar_dispute_context.match_count > 0:
+        py14 = request.py14_similar_dispute_context
+        outcome_summary = ", ".join(py14.historical_outcomes) if py14.historical_outcomes else "none recorded"
+        facts.append(CommunicationFact(
+            source_agent=AgentName.PY14,
+            source_reference="PY-14:similar_dispute_result",
+            factual_statement=(
+                f"PY-14 identified {py14.match_count} historical similar dispute(s) "
+                f"(outcomes: {outcome_summary}); historical context is non-binding decision support."
+            ),
+        ))
     points = []
     if request.py12_financial_context and any(item.source_agent == AgentName.PY12 for item in facts):
         points.append("Discuss the PY-12 scenario figures as estimates and confirm their supplied assumptions.")
+    if request.py14_similar_dispute_context and request.py14_similar_dispute_context.status == "MATCHES_FOUND" and request.py14_similar_dispute_context.match_count > 0:
+        points.append("Reference PY-14 historical dispute patterns as non-binding context only; offers still require approved policy authority.")
     if request.py05_qpa_context and request.py05_qpa_context.findings:
         points.append("Ask the provider to address the specific QPA data-quality findings shown in the supplied PY-05 output.")
     if request.py07_eligibility_context and request.py07_eligibility_context.assessment_status.value in {"UNKNOWN", "CONFLICT"}:
@@ -448,6 +461,8 @@ def _upstream_reviews(request):
             reasons.append("PY-13 requires human review")
         if request.py13_triage_context.escalation_required:
             reasons.append("PY-13 escalation is required")
+    if request.py14_similar_dispute_context and request.py14_similar_dispute_context.review_required:
+        reasons.append("PY-14 historical similarity requires human review")
     return reasons
 
 
@@ -501,6 +516,33 @@ def assess_negotiation(request: NegotiationAssessmentRequest, config: PY15Config
         rationale.append("No unique active approved negotiation rule matched the supplied context.")
         if selection_conflict:
             rationale.append("Multiple highest-precedence rules matched; policy ambiguity prevents a strategy recommendation.")
+
+    if request.py14_similar_dispute_context and request.py14_similar_dispute_context.status == "MATCHES_FOUND" and request.py14_similar_dispute_context.match_count > 0:
+        py14 = request.py14_similar_dispute_context
+        outcomes_text = ", ".join(py14.historical_outcomes) if py14.historical_outcomes else "unspecified"
+        patterns_text = ", ".join(py14.pattern_categories) if py14.pattern_categories else "none"
+        amounts_text = ", ".join(str(a) for a in py14.settlement_amounts) if py14.settlement_amounts else "none"
+        factors.append(
+            StrategyFactor(
+                factor="historical_similarity_precedent",
+                source_agent=AgentName.PY14,
+                source_reference="PY-14:similar_dispute_result",
+                observed_value=(
+                    f"matches={py14.match_count}; outcomes={outcomes_text}; "
+                    f"settlements={amounts_text}; patterns={patterns_text}"
+                ),
+                interpretation=(
+                    "Historical tenant-scoped dispute context from PY-14; "
+                    "informs negotiation posture without overriding policy or authorizing offers."
+                ),
+            )
+        )
+        summary_note = py14.similarity_rationale or py14.historical_resolution_summary
+        rationale.append(
+            f"PY-14 historical context ({py14.match_count} match(es), outcomes: {outcomes_text}, "
+            f"settlements: {amounts_text})"
+            + (f": {summary_note}" if summary_note else ".")
+        )
 
     _, ignored_offer = select_offer_range_rules(config, as_of)
     required_authority = selected[0].financial_authority_reference if selected else None
@@ -626,6 +668,7 @@ def assess_negotiation(request: NegotiationAssessmentRequest, config: PY15Config
         py05_qpa_context=request.py05_qpa_context, py07_eligibility_context=request.py07_eligibility_context,
         py08_deadline_context=request.py08_deadline_context, py11_batching_context=request.py11_batching_context,
         financial_context=request.py12_financial_context, py13_triage_context=request.py13_triage_context,
+        py14_similar_dispute_context=request.py14_similar_dispute_context,
         prediction_status=prediction_status, prediction=prediction,
         human_review_required=bool(human_reasons), human_review_reasons=human_reasons,
         escalation_required=bool(escalation_reasons), escalation_reasons=escalation_reasons,

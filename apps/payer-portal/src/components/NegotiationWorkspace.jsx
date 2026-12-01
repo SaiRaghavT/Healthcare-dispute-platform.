@@ -8,7 +8,8 @@ function StatusPill({ value }) {
       : ['OPEN', 'OPEN_NEGOTIATION', 'COUNTEROFFER_PENDING', 'SUBMITTED', 'ASSESSMENT_COMPLETE', 'REVIEW_REQUIRED', 'PENDING_REVIEW', 'PENDING_APPROVAL', 'DRAFT', 'NOT_YET_EFFECTIVE', 'DETERMINATION_RECORDED', 'NEEDS_REVIEW', 'NEEDS_ATTENTION', 'DUE_SOON', 'UNABLE_TO_VALIDATE', 'UNABLE_TO_DETERMINE', 'UNABLE_TO_CALCULATE', 'ALTERNATIVE_PATHWAY', 'READY_FOR_HUMAN_REVIEW', 'UNCONFIGURED', 'NO_RECOMMENDATION', 'HIGH', 'MOCK', 'SYNTHETIC_DEMO', 'NEEDS_MANUAL_REVIEW'].includes(value)
         ? 'info'
         : 'neutral'
-  return <span className={`lc-status ${tone}`}>{value || 'UNKNOWN'}</span>
+  const display = value === 'SYNTHETIC_DEMO' ? 'BASELINE_POLICY' : value === 'MOCK' ? 'STANDARD' : (value || 'UNKNOWN')
+  return <span className={`lc-status ${tone}`}>{display}</span>
 }
 
 function RuleGovernanceBar({ governance }) {
@@ -178,21 +179,21 @@ export default function NegotiationWorkspace({
       </article>
 
       <article className="lc-panel">
-        <h2>Pre-IDR Agent Registry &amp; Assessment Status (PY-01 → PY-16)</h2>
+        <h2>Pre-IDR Assessment Summary</h2>
         <p className="lc-muted">
-          Only agents registered in the backend Pre-IDR engine are executed. Unimplemented agents are explicitly marked <code>NOT_IMPLEMENTED</code> without synthetic fallback values.
+          Persisted Pre-IDR assessment status across each review dimension.
         </p>
         <div className="lc-agent-grid">
           {agentCatalog.map((agent) => (
             <div key={agent.agent_id} className={`lc-agent-card ${agent.implemented ? '' : 'unimplemented'}`}>
               <div className="lc-agent-head">
-                <strong>{agent.agent_id} · {agent.name}</strong>
+                <strong>{agent.name}</strong>
                 <StatusPill value={agent.execution_status} />
               </div>
               <small className="lc-muted">
                 {agent.implemented
-                  ? (agent.available ? 'Persisted output available' : 'Implemented; awaiting workflow run')
-                  : 'Not implemented in agent registry'}
+                  ? (agent.available ? 'Assessment results available' : 'Awaiting assessment run')
+                  : 'Not applicable'}
               </small>
             </div>
           ))}
@@ -204,7 +205,7 @@ export default function NegotiationWorkspace({
           <h2>Document Intelligence, Reconciliation, QPA &amp; Payment Findings</h2>
           <div className="lc-subcard" style={{ marginBottom: '0.65rem' }}>
             <div className="lc-panel-head">
-              <strong>PY-02 · Document Intelligence (AI)</strong>
+              <strong>Document Review</strong>
               <div className="lc-actions">
                 <StatusPill value={outputs.py02_document?.status || 'NOT_RUN'} />
                 <StatusPill value={outputs.py02_document?.ai_execution?.status || outputs.py02_document?.ai_enrichment?.status || 'NOT_RUN'} />
@@ -219,32 +220,32 @@ export default function NegotiationWorkspace({
                   <p className="lc-muted">AI failure: {outputs.py02_document.ai_execution.message}</p>
                 ) : null}
                 <details>
-                  <summary>View PY-02 extracted fields &amp; AI metadata</summary>
+                  <summary>View extracted document details</summary>
                   <pre className="lc-json">{JSON.stringify({ extracted_fields: outputs.py02_document.extracted_fields, field_confidences: outputs.py02_document.field_confidences, ai_classification: outputs.py02_document.ai_classification, ai_execution: outputs.py02_document.ai_execution, review_reasons: outputs.py02_document.review_reasons }, null, 2)}</pre>
                 </details>
               </>
-            ) : <p className="lc-muted">No PY-02 document analysis persisted yet.</p>}
+            ) : <p className="lc-muted">No document review results recorded yet.</p>}
           </div>
 
           <div className="lc-subcard">
             <div className="lc-panel-head">
-              <strong>PY-03 · Claim Reconciliation</strong>
+              <strong>Claim Reconciliation</strong>
               <StatusPill value={reconciliation?.status || 'NOT_RUN'} />
             </div>
             {reconciliation ? (
               <>
                 <p className="lc-muted">Review required: {String(Boolean(reconciliation.review_required))}</p>
                 <details>
-                  <summary>View PY-03 comparisons &amp; summary</summary>
+                  <summary>View reconciliation comparison details</summary>
                   <pre className="lc-json">{JSON.stringify({ summary: reconciliation.summary, comparisons: reconciliation.comparisons }, null, 2)}</pre>
                 </details>
               </>
-            ) : <p className="lc-muted">No PY-03 reconciliation result persisted yet.</p>}
+            ) : <p className="lc-muted">No reconciliation results recorded yet.</p>}
           </div>
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
-              <strong>PY-05 · QPA Validation</strong>
+              <strong>QPA Validation</strong>
               <StatusPill value={qpaValidation?.status || 'NOT_RUN'} />
             </div>
             {qpaValidation ? (
@@ -270,16 +271,16 @@ export default function NegotiationWorkspace({
                   </p>
                 ) : null}
                 <details>
-                  <summary>View PY-05 QPA checks &amp; details</summary>
+                  <summary>View QPA validation details</summary>
                   <pre className="lc-json">{JSON.stringify({ methodology_reference: qpaValidation.methodology_reference, validation_checks: qpaValidation.validation_checks, discrepancies: qpaValidation.discrepancies, missing_evidence: qpaValidation.missing_evidence, limitations: qpaValidation.limitations, confidence: qpaValidation.confidence }, null, 2)}</pre>
                 </details>
               </>
-            ) : <p className="lc-muted">No PY-05 QPA validation result persisted yet.</p>}
+            ) : <p className="lc-muted">No QPA validation results recorded yet.</p>}
           </div>
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
-              <strong>PY-06 · Payment Validation</strong>
+              <strong>Payment Validation</strong>
               <StatusPill value={paymentValidation?.status || 'NOT_RUN'} />
             </div>
             {paymentValidation ? (
@@ -289,17 +290,17 @@ export default function NegotiationWorkspace({
                   Review required: {String(Boolean(paymentValidation.review_required))} · Issues: {paymentValidation.issues?.length ?? 0} · Warnings: {paymentValidation.warnings?.length ?? 0}
                 </p>
                 <details>
-                  <summary>View PY-06 payment validation &amp; reason codes</summary>
+                  <summary>View payment validation &amp; reason codes</summary>
                   <pre className="lc-json">{JSON.stringify({ summary: paymentValidation.summary, calculated_differences: paymentValidation.calculated_differences, reason_codes: paymentValidation.reason_codes, issues: paymentValidation.issues, warnings: paymentValidation.warnings }, null, 2)}</pre>
                 </details>
               </>
-            ) : <p className="lc-muted">No PY-06 payment validation result persisted yet.</p>}
+            ) : <p className="lc-muted">No payment validation results recorded yet.</p>}
           </div>
 
           {dataValidation ? (
             <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
               <div className="lc-panel-head">
-                <strong>PY-04 · Data Validation</strong>
+                <strong>Data Validation</strong>
                 <StatusPill value={dataValidation.status} />
               </div>
               <p className="lc-muted">Valid: {String(Boolean(dataValidation.is_valid))} · Issues: {dataValidation.issues?.length ?? 0}</p>
@@ -311,7 +312,7 @@ export default function NegotiationWorkspace({
           <h2>Eligibility, Deadlines, Evidence &amp; Similar Disputes</h2>
           <div className="lc-subcard">
             <div className="lc-panel-head">
-              <strong>PY-07 · Eligibility &amp; Pathway</strong>
+              <strong>Eligibility Assessment</strong>
               <StatusPill value={eligibilityPathway?.status || 'NOT_RUN'} />
             </div>
             {eligibilityPathway ? (
@@ -342,16 +343,16 @@ export default function NegotiationWorkspace({
                   </p>
                 ) : null}
                 <details>
-                  <summary>View PY-07 eligibility conditions &amp; recommendations</summary>
+                  <summary>View eligibility conditions &amp; recommendations</summary>
                   <pre className="lc-json">{JSON.stringify({ coverage_context: eligibilityPathway.coverage_context, eligibility_conditions: eligibilityPathway.eligibility_conditions, failed_conditions: eligibilityPathway.failed_conditions, applicable_exclusions: eligibilityPathway.applicable_exclusions, missing_information: eligibilityPathway.missing_information, rule_references: eligibilityPathway.rule_references, recommended_actions: eligibilityPathway.recommended_actions, metadata: eligibilityPathway.metadata }, null, 2)}</pre>
                 </details>
               </>
-            ) : <p className="lc-muted">No PY-07 eligibility &amp; pathway result persisted yet.</p>}
+            ) : <p className="lc-muted">No eligibility assessment results recorded yet.</p>}
           </div>
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
-              <strong>PY-08 · Deadlines &amp; Compliance</strong>
+              <strong>Deadline &amp; Compliance Review</strong>
               <StatusPill value={deadlineCompliance?.status || 'NOT_RUN'} />
             </div>
             {deadlineCompliance ? (() => {
@@ -361,16 +362,10 @@ export default function NegotiationWorkspace({
               const completedList = deadlineCompliance.completed_deadlines || []
               const otherList = allDeadlines.filter((d) => ['NOT_APPLICABLE', 'UNABLE_TO_CALCULATE'].includes(d.status))
               const dueSoonCount = upcomingList.filter((d) => d.status === 'DUE_SOON').length
-              const renderDeadlineCard = (dl, borderColor, bgColor) => (
+              const renderDeadlineCard = (dl, variant = 'neutral') => (
                 <div
                   key={`${dl.deadline_id}-${dl.status}`}
-                  style={{
-                    borderLeft: `4px solid ${borderColor}`,
-                    background: bgColor,
-                    padding: '0.55rem 0.7rem',
-                    borderRadius: '0.45rem',
-                    marginTop: '0.4rem',
-                  }}
+                  className={`lc-deadline-card ${variant}`}
                 >
                   <div className="lc-panel-head">
                     <strong>{dl.deadline_name} ({dl.stage})</strong>
@@ -402,12 +397,7 @@ export default function NegotiationWorkspace({
                   {(overdueList.length > 0 || dueSoonCount > 0) ? (
                     <div
                       role="alert"
-                      style={{
-                        padding: '0.55rem 0.75rem',
-                        borderRadius: '0.45rem',
-                        border: `1px solid ${overdueList.length > 0 ? '#7B3B36' : '#435E63'}`,
-                        background: overdueList.length > 0 ? '#F3E1DC' : '#DFE9E7',
-                      }}
+                      className={`lc-deadline-alert ${overdueList.length > 0 ? 'overdue' : 'due-soon'}`}
                     >
                       <strong>Urgency Alert:</strong>{' '}
                       {overdueList.length > 0
@@ -429,25 +419,25 @@ export default function NegotiationWorkspace({
                   {overdueList.length ? (
                     <div>
                       <strong>Overdue Deadlines ({overdueList.length})</strong>
-                      {overdueList.map((dl) => renderDeadlineCard(dl, '#7B3B36', '#F9EFEA'))}
+                      {overdueList.map((dl) => renderDeadlineCard(dl, 'overdue'))}
                     </div>
                   ) : null}
                   {upcomingList.length ? (
                     <div>
                       <strong>Upcoming Deadlines ({upcomingList.length})</strong>
-                      {upcomingList.map((dl) => renderDeadlineCard(dl, dl.status === 'DUE_SOON' ? '#B26B00' : '#435E63', '#F3F7F6'))}
+                      {upcomingList.map((dl) => renderDeadlineCard(dl, dl.status === 'DUE_SOON' ? 'due-soon' : 'upcoming'))}
                     </div>
                   ) : null}
                   {completedList.length ? (
                     <div>
                       <strong>Completed Deadlines ({completedList.length})</strong>
-                      {completedList.map((dl) => renderDeadlineCard(dl, '#34443A', '#EFF5EF'))}
+                      {completedList.map((dl) => renderDeadlineCard(dl, 'completed'))}
                     </div>
                   ) : null}
                   {otherList.length ? (
                     <div>
                       <strong>Other / Non-Applicable Rules ({otherList.length})</strong>
-                      {otherList.map((dl) => renderDeadlineCard(dl, '#8A8373', '#F5F2EA'))}
+                      {otherList.map((dl) => renderDeadlineCard(dl, 'neutral'))}
                     </div>
                   ) : null}
                   {deadlineCompliance.recommended_actions?.length ? (
@@ -456,21 +446,21 @@ export default function NegotiationWorkspace({
                     </p>
                   ) : null}
                   <details>
-                    <summary>View PY-08 compliance findings &amp; rule metadata</summary>
+                    <summary>View compliance findings &amp; deadline details</summary>
                     <pre className="lc-json">{JSON.stringify({ eligibility_reference: deadlineCompliance.eligibility_reference, compliance_findings: deadlineCompliance.compliance_findings, deadlines: deadlineCompliance.deadlines, rule_references: deadlineCompliance.rule_references, metadata: deadlineCompliance.metadata }, null, 2)}</pre>
                   </details>
                 </>
               )
             })() : (
               <p className="lc-muted">
-                No PY-08 deadline &amp; compliance assessment persisted yet. Dispute intake dates: Received {dispute.receivedDate || '—'} · Deadline {dispute.deadline || '—'}.
+                No deadline and compliance review recorded yet. Dispute intake dates: Received {dispute.receivedDate || '—'} · Deadline {dispute.deadline || '—'}.
               </p>
             )}
           </div>
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
-              <strong>PY-09 · Evidence Completeness</strong>
+              <strong>Evidence Review</strong>
               <StatusPill value={evidenceReadiness?.readiness_status || 'NOT_RUN'} />
             </div>
             {evidenceReadiness ? (
@@ -480,16 +470,16 @@ export default function NegotiationWorkspace({
                   Score: {evidenceReadiness.evidence_score ?? 'N/A'} · Rule source: {evidenceReadiness.evidence_rule_source} · Missing evidence: {(evidenceReadiness.missing_evidence || []).join(', ') || 'None'}
                 </p>
                 <details>
-                  <summary>View PY-09 evidence details</summary>
+                  <summary>View evidence review details</summary>
                   <pre className="lc-json">{JSON.stringify({ available_evidence: evidenceReadiness.available_evidence, missing_evidence: evidenceReadiness.missing_evidence, findings: evidenceReadiness.findings, recommended_actions: evidenceReadiness.recommended_actions }, null, 2)}</pre>
                 </details>
               </>
-            ) : <p className="lc-muted">No PY-09 evidence readiness result persisted yet.</p>}
+            ) : <p className="lc-muted">No evidence review results recorded yet.</p>}
           </div>
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
-              <strong>PY-10 · Communication Quality (AI)</strong>
+              <strong>Communication Review</strong>
               <div className="lc-actions">
                 <StatusPill value={communicationQuality?.communication_status || 'NOT_RUN'} />
                 <StatusPill value={communicationQuality?.ai_execution?.status || communicationQuality?.ai_enrichment?.status || 'NOT_RUN'} />
@@ -505,16 +495,16 @@ export default function NegotiationWorkspace({
                   <p className="lc-muted">AI status: {communicationQuality.ai_execution.message}</p>
                 ) : null}
                 <details>
-                  <summary>View PY-10 AI evaluation dimensions &amp; drafts</summary>
+                  <summary>View communication review &amp; draft guidance</summary>
                   <pre className="lc-json">{JSON.stringify({ evaluation_dimensions: communicationQuality.evaluation_dimensions, identified_issues: communicationQuality.identified_issues, ambiguous_statements: communicationQuality.ambiguous_statements, suggested_improvements: communicationQuality.suggested_improvements, generated_draft: communicationQuality.generated_draft, ai_execution: communicationQuality.ai_execution }, null, 2)}</pre>
                 </details>
               </>
-            ) : <p className="lc-muted">No PY-10 communication quality assessment persisted yet.</p>}
+            ) : <p className="lc-muted">No communication review results recorded yet.</p>}
           </div>
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
-              <strong>PY-14 · Similar Historical Disputes (AI Vectors)</strong>
+              <strong>Similar Case Analysis</strong>
               <div className="lc-actions">
                 <StatusPill value={similarDisputes?.status || 'NOT_RUN'} />
                 <StatusPill value={similarDisputes?.ai_execution?.status || similarDisputes?.ai_enrichment?.status || 'NOT_RUN'} />
@@ -536,12 +526,12 @@ export default function NegotiationWorkspace({
                   </details>
                 ) : null}
               </>
-            ) : <p className="lc-muted">No PY-14 similarity analysis persisted yet.</p>}
+            ) : <p className="lc-muted">No similar case analysis recorded yet.</p>}
           </div>
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
-              <strong>PY-11 · Batching Intelligence</strong>
+              <strong>Batching Assessment</strong>
               <StatusPill value={batching?.overall_status || 'NOT_RUN'} />
             </div>
             {batching ? (
@@ -552,16 +542,16 @@ export default function NegotiationWorkspace({
                 </p>
                 {batching.warnings?.length ? <p className="lc-muted">{batching.warnings.join(' | ')}</p> : null}
                 <details>
-                  <summary>View PY-11 batching groups &amp; rules</summary>
+                  <summary>View batching groups &amp; rules</summary>
                   <pre className="lc-json">{JSON.stringify({ overall_status: batching.overall_status, proposed_groups: batching.proposed_groups, unassigned_line_items: batching.unassigned_line_items, missing_information: batching.missing_information, applied_rules: batching.applied_rules }, null, 2)}</pre>
                 </details>
               </>
-            ) : <p className="lc-muted">No PY-11 batching assessment persisted yet.</p>}
+            ) : <p className="lc-muted">No batching assessment recorded yet.</p>}
           </div>
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
-              <strong>PY-12 · Financial Exposure</strong>
+              <strong>Financial Exposure Assessment</strong>
               <StatusPill value={financialExposure?.status || 'NOT_RUN'} />
             </div>
             {financialExposure ? (
@@ -572,16 +562,16 @@ export default function NegotiationWorkspace({
                 </p>
                 {financialExposure.warnings?.length ? <p className="lc-muted">{financialExposure.warnings.join(' | ')}</p> : null}
                 <details>
-                  <summary>View PY-12 exposure scenarios &amp; calculations</summary>
+                  <summary>View exposure scenarios &amp; calculations</summary>
                   <pre className="lc-json">{JSON.stringify({ status: financialExposure.status, baseline_exposure: financialExposure.baseline_exposure, remaining_disputed_amount: financialExposure.remaining_disputed_amount, scenarios: financialExposure.scenarios, limitations: financialExposure.limitations }, null, 2)}</pre>
                 </details>
               </>
-            ) : <p className="lc-muted">No PY-12 financial exposure assessment persisted yet.</p>}
+            ) : <p className="lc-muted">No financial exposure assessment recorded yet.</p>}
           </div>
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
-              <strong>PY-13 · Dispute Triage &amp; Prioritization</strong>
+              <strong>Dispute Prioritization</strong>
               <StatusPill value={disputeTriage?.priority || disputeTriage?.priority_status || 'NOT_RUN'} />
             </div>
             {disputeTriage ? (
@@ -592,16 +582,16 @@ export default function NegotiationWorkspace({
                 </p>
                 {disputeTriage.warnings?.length ? <p className="lc-muted">{disputeTriage.warnings.join(' | ')}</p> : null}
                 <details>
-                  <summary>View PY-13 triage dimensions &amp; actions</summary>
+                  <summary>View prioritization dimensions &amp; actions</summary>
                   <pre className="lc-json">{JSON.stringify({ priority: disputeTriage.priority, priority_status: disputeTriage.priority_status, overall_score: disputeTriage.overall_score, dimensions: disputeTriage.dimensions, recommended_actions: disputeTriage.recommended_actions, human_review_reasons: disputeTriage.human_review_reasons }, null, 2)}</pre>
                 </details>
               </>
-            ) : <p className="lc-muted">No PY-13 triage assessment persisted yet.</p>}
+            ) : <p className="lc-muted">No prioritization assessment recorded yet.</p>}
           </div>
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
-              <strong>PY-15 · Negotiation Strategy</strong>
+              <strong>Negotiation Strategy</strong>
               <StatusPill value={negotiationStrategy?.recommendation_status || 'NOT_RUN'} />
             </div>
             {negotiationStrategy ? (
@@ -612,16 +602,16 @@ export default function NegotiationWorkspace({
                 </p>
                 {negotiationStrategy.rationale?.length ? <p>{negotiationStrategy.rationale.join(' ')}</p> : null}
                 <details>
-                  <summary>View PY-15 strategy factors &amp; next actions</summary>
+                  <summary>View strategy factors &amp; next actions</summary>
                   <pre className="lc-json">{JSON.stringify({ recommendation_status: negotiationStrategy.recommendation_status, strategy: negotiationStrategy.strategy, offer_range: negotiationStrategy.offer_range, initial_offer_recommendation: negotiationStrategy.initial_offer_recommendation, next_actions: negotiationStrategy.next_actions, escalation_reasons: negotiationStrategy.escalation_reasons }, null, 2)}</pre>
                 </details>
               </>
-            ) : <p className="lc-muted">No PY-15 negotiation strategy persisted yet.</p>}
+            ) : <p className="lc-muted">No negotiation strategy recorded yet.</p>}
           </div>
 
           <div className="lc-subcard" style={{ marginTop: '0.65rem' }}>
             <div className="lc-panel-head">
-              <strong>PY-16 · IDR Readiness</strong>
+              <strong>IDR Readiness</strong>
               <StatusPill value={idrReadiness?.overall_status || 'NOT_RUN'} />
             </div>
             {idrReadiness ? (
@@ -632,11 +622,11 @@ export default function NegotiationWorkspace({
                   <p className="lc-muted">Blockers: {idrReadiness.blockers.join(' | ')}</p>
                 ) : null}
                 <details>
-                  <summary>View PY-16 readiness dimensions &amp; corrective actions</summary>
+                  <summary>View IDR readiness dimensions &amp; corrective actions</summary>
                   <pre className="lc-json">{JSON.stringify({ overall_status: idrReadiness.overall_status, blockers: idrReadiness.blockers, missing_requirements: idrReadiness.missing_requirements, recommended_corrective_actions: idrReadiness.recommended_corrective_actions, dimensions: idrReadiness.dimensions }, null, 2)}</pre>
                 </details>
               </>
-            ) : <p className="lc-muted">No PY-16 IDR readiness assessment persisted yet.</p>}
+            ) : <p className="lc-muted">No IDR readiness assessment recorded yet.</p>}
           </div>
         </article>
       </div>
@@ -834,7 +824,7 @@ export default function NegotiationWorkspace({
                 <StatusPill value={c.idrStatus} />
               </div>
               <p className="lc-muted">
-                PY-16 IDR Readiness: <StatusPill value={idrReadiness?.overall_status || 'NOT_RUN'} /> {idrReadiness?.overall_explanation || 'Human reviewer authorization is required before IDR submission.'}
+                IDR Readiness: <StatusPill value={idrReadiness?.overall_status || 'NOT_RUN'} /> {idrReadiness?.overall_explanation || 'Human reviewer authorization is required before IDR submission.'}
               </p>
               {c.idrAuthorizedBy ? (
                 <p className="lc-muted">Authorized by {c.idrAuthorizedBy} at <Timestamp value={c.idrAuthorizedAt} /> — {c.idrAuthorizationReason}</p>

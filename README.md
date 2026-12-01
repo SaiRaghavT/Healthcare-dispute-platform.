@@ -45,10 +45,11 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Bootstrap or upgrade the isolated development database (`healthcare_dispute_dev_db` — script refuses production DB names):
+Bootstrap or upgrade the isolated development database (`healthcare_dispute_dev_db` — script refuses production DB names), or additively seed local OIDC dev memberships (`admin`, `analyst`, `reviewer`, `auditor`, `tenant_b`) into the active non-production DB configured in `.env` (`--seed-active-db`, preserving all existing claims/disputes):
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/setup_dev_database.py
+.\.venv\Scripts\python.exe scripts/setup_dev_database.py --seed-active-db
 ```
 
 Reset synthetic demo records cleanly between demo runs:

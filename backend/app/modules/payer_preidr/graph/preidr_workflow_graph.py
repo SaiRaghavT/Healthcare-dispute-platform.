@@ -2012,7 +2012,12 @@ def run_py16(state: PreIDRWorkflowState) -> dict[str, Any]:
             checkpoint_snapshot=state.get("rule_configuration_snapshot"),
             organization_id=str(state["organization_id"]) if state.get("organization_id") else None,
         )
-        result = run_py16_for_workflow(state)
+        existing_lifecycle = state.get("review_lifecycle")
+        if isinstance(existing_lifecycle, Mapping) and existing_lifecycle:
+            lifecycle_dict = dict(existing_lifecycle)
+        else:
+            lifecycle_dict = initialize_review_lifecycle(dict(state)).model_dump(mode="python")
+        result = run_py16_for_workflow({**state, "review_lifecycle": lifecycle_dict})
         result = _validate_agent_output(
             "PY-16",
             result,
@@ -2039,7 +2044,12 @@ def run_py16(state: PreIDRWorkflowState) -> dict[str, Any]:
         )
     statuses = dict(state.get("agent_status", {}))
     statuses["PY-16"] = "COMPLETED"
-    return {"idr_readiness_result": result, "rule_configuration_snapshot": _pin_snapshot(state, "PY-16", resolved), "agent_status": statuses}
+    return {
+        "idr_readiness_result": result,
+        "review_lifecycle": lifecycle_dict,
+        "rule_configuration_snapshot": _pin_snapshot(state, "PY-16", resolved),
+        "agent_status": statuses,
+    }
 
 
 def finalize(state: PreIDRWorkflowState) -> dict[str, Any]:

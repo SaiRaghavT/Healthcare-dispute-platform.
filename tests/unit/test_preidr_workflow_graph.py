@@ -1397,6 +1397,135 @@ class PreIDRWorkflowGraphTests(unittest.TestCase):
         with self.assertRaises(asyncio.TimeoutError):
             asyncio.run(run())
 
+    def test_langgraph_passes_py14_similar_disputes_to_py15_negotiation_strategy(self):
+        py14_output = {
+            "status": "MATCHES_FOUND",
+            "similar_disputes": [
+                {"id": "HIST-LG-1", "resolution_outcome": "SETTLED", "settlement_amount": "180.00", "similarity_score": 0.92}
+            ],
+            "similarity_scores": [0.92],
+            "matching_attributes": ["procedure_code"],
+            "pattern_categories": ["QPA_UNDERPAYMENT"],
+            "historical_resolution_summary": "LangGraph historical match settled at 180.00 USD.",
+            "similarity_explanation": {"similarity_rationale": "Matching QPA dispute settled at 180.00 USD."},
+            "review_required": False,
+        }
+        state_updates = {
+            "dispute": self.dispute,
+            "document_result": self.document,
+            "reconciliation_result": self.reconciliation,
+            "validation_result": self.validation,
+            "payment_validation_result": self.payment_validation,
+            "eligibility_pathway_result": self.eligibility_pathway,
+            "deadline_compliance_result": self.deadline_compliance,
+            "evidence_readiness_result": self.evidence_readiness,
+            "communication_quality_result": self.communication_quality,
+            "agent_status": {
+                **{agent: "COMPLETED" for agent in workflow._AGENTS},
+                "PY-14": "PENDING",
+                "PY-15": "PENDING",
+                "PY-16": "PENDING",
+            },
+        }
+        with (
+            patch.object(workflow.similar_dispute_agent, "analyze", return_value=py14_output),
+            patch.object(workflow, "run_py16_for_workflow", return_value=self.idr_readiness),
+        ):
+            result = self.invoke(state_updates=state_updates)
+
+        self.assertEqual(result["workflow_status"], "COMPLETED")
+        py15_res = result["negotiation_strategy_result"]
+        self.assertIsNotNone(py15_res["py14_similar_dispute_context"])
+        self.assertEqual(py15_res["py14_similar_dispute_context"]["match_count"], 1)
+        self.assertEqual(py15_res["py14_similar_dispute_context"]["historical_outcomes"], ["SETTLED"])
+        self.assertTrue(any(f["source_agent"] == "PY-14" for f in py15_res["factors"]))
+        self.assertFalse(py15_res["execution_authorized"])
+        self.assertEqual(py15_res["approval_status"], "NOT_APPROVED")
+
+    def test_py16_initial_execution_and_resume_approval_states(self):
+        from uuid import UUID
+        from backend.app.core.authorization import AuthenticatedActor, Role
+        from backend.app.modules.payer_preidr.services.reviewer_lifecycle_service import (
+            UnauthorizedReviewActionError,
+            apply_review_action,
+        )
+
+        base_state = {
+            "dispute": self.dispute,
+            "document_result": self.document,
+            "reconciliation_result": self.reconciliation,
+            "validation_result": self.validation,
+            "payment_validation_result": self.payment_validation,
+            "eligibility_pathway_result": self.eligibility_pathway,
+            "deadline_compliance_result": self.deadline_compliance,
+            "evidence_readiness_result": self.evidence_readiness,
+            "communication_quality_result": self.communication_quality,
+            "similar_dispute_result": self.similar_dispute,
+            "agent_status": {
+                **{agent: "COMPLETED" for agent in workflow._AGENTS},
+                "PY-16": "PENDING",
+            },
+        }
+
+        # 1. Initial workflow execution: review_lifecycle absent -> PY-16 receives explicit PENDING
+        initial_res = self.invoke(state_updates=base_state)
+        self.assertEqual(initial_res["workflow_status"], "COMPLETED")
+        self.assertEqual(initial_res["review_lifecycle"]["status"], "PENDING_REVIEW")
+        self.assertFalse(initial_res["review_lifecycle"]["human_approved"])
+        py16_init = initial_res["idr_readiness_result"]
+        self.assertFalse(py16_init["is_submission_authorization"])
+        approvals_init = py16_init["audit_inputs"]["approvals"]
+        self.assertEqual(len(approvals_init), 1)
+        self.assertEqual(approvals_init[0]["approval_id"], "human-review-lifecycle")
+        self.assertEqual(approvals_init[0]["status"], "PENDING")
+
+        # 2. Resume with existing PENDING_REVIEW -> preserved
+        pending_lifecycle = dict(initial_res["review_lifecycle"])
+        pending_res = self.invoke(state_updates={**base_state, "review_lifecycle": pending_lifecycle})
+        self.assertEqual(pending_res["review_lifecycle"]["status"], "PENDING_REVIEW")
+        self.assertFalse(pending_res["review_lifecycle"]["human_approved"])
+        self.assertEqual(pending_res["idr_readiness_result"]["audit_inputs"]["approvals"][0]["status"], "PENDING")
+
+        # 3. Resume with APPROVED -> preserved, PY-16 sees APPROVED, still no auto IDR authorization
+        approved_lifecycle = {
+            "status": "APPROVED",
+            "current_reviewer": "senior-reviewer-1",
+            "last_action": "APPROVE",
+            "last_action_timestamp": "2026-11-10T10:00:00+00:00",
+            "last_decision_reason": "Approved by human reviewer.",
+            "human_approved": True,
+            "approval_timestamp": "2026-11-10T10:00:00+00:00",
+            "history": [],
+        }
+        approved_res = self.invoke(state_updates={**base_state, "review_lifecycle": approved_lifecycle})
+        self.assertEqual(approved_res["review_lifecycle"]["status"], "APPROVED")
+        self.assertTrue(approved_res["review_lifecycle"]["human_approved"])
+        self.assertEqual(approved_res["idr_readiness_result"]["audit_inputs"]["approvals"][0]["status"], "APPROVED")
+        self.assertEqual(approved_res["idr_readiness_result"]["audit_inputs"]["approvals"][0]["approved_by"], "senior-reviewer-1")
+        self.assertFalse(approved_res["idr_readiness_result"]["is_submission_authorization"])
+
+        # 4. Resume with REJECTED -> remains REJECTED, PY-16 sees REJECTED
+        rejected_lifecycle = {
+            "status": "REJECTED",
+            "current_reviewer": "senior-reviewer-1",
+            "last_action": "REJECT",
+            "last_action_timestamp": "2026-11-10T11:00:00+00:00",
+            "last_decision_reason": "Rejected by human reviewer.",
+            "human_approved": False,
+            "approval_timestamp": None,
+            "history": [],
+        }
+        rejected_res = self.invoke(state_updates={**base_state, "review_lifecycle": rejected_lifecycle})
+        self.assertEqual(rejected_res["review_lifecycle"]["status"], "REJECTED")
+        self.assertFalse(rejected_res["review_lifecycle"]["human_approved"])
+        self.assertEqual(rejected_res["idr_readiness_result"]["audit_inputs"]["approvals"][0]["status"], "REJECTED")
+        self.assertFalse(rejected_res["idr_readiness_result"]["is_submission_authorization"])
+
+        # 5. Unauthorized user cannot approve
+        analyst = AuthenticatedActor("https://idp.test", "analyst-1", UUID("00000000-0000-0000-0000-000000000001"), Role.DISPUTE_ANALYST)
+        with self.assertRaises(UnauthorizedReviewActionError):
+            apply_review_action("wf-1", "00000000-0000-0000-0000-000000000001", analyst, "APPROVE", "Unauthorized attempt")
+
 
 if __name__ == "__main__":
     unittest.main()

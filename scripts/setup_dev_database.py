@@ -227,6 +227,92 @@ def seed_synthetic_dev_data(conn, issuer: str):
     print("[+] Synthetic development organizations and memberships successfully seeded.")
 
 
+def seed_active_database_memberships(conn, issuer: str, db_name: str):
+    """Additively seed local OIDC dev role memberships into the configured non-production DB.
+
+    Resolves the existing primary active demo organization (without deleting or modifying
+    existing claims, disputes, workflows, or negotiation cases) and provisions Tenant B for
+    cross-tenant isolation testing.
+    """
+    app_env = os.getenv("APP_ENV", "development").strip().lower()
+    if app_env == "production" or "prod" in db_name.lower():
+        raise RuntimeError(
+            f"SAFETY ABORT: Refusing to seed local OIDC test identities into '{db_name}' (APP_ENV={app_env})."
+        )
+
+    print(f"[*] Additively seeding local OIDC dev memberships in '{db_name}' for issuer '{issuer}'...")
+    with conn.cursor() as cur:
+        cur.execute("SELECT to_regclass('organizations'), to_regclass('organization_memberships')")
+        orgs_tbl, mems_tbl = cur.fetchone()
+        if orgs_tbl is None or mems_tbl is None:
+            raise RuntimeError(
+                f"Database '{db_name}' is missing organizations/organization_memberships tables (apply migrations 001-009 first)."
+            )
+
+        # Prefer existing primary demo org ('Synthetic PY Pre-IDR Verification'), or first active non-E2E org.
+        cur.execute(
+            """
+            SELECT id, name
+            FROM organizations
+            WHERE active = TRUE
+              AND name NOT LIKE 'CLAIM_LIFECYCLE_E2E_%%'
+              AND name NOT LIKE 'CRM_BROWSER_E2E_%%'
+              AND name NOT LIKE 'P6_AUDIT_%%'
+              AND id <> %s
+            ORDER BY (name = 'Synthetic PY Pre-IDR Verification') DESC, created_at ASC
+            LIMIT 1
+            """,
+            (TENANT_B_ID,),
+        )
+        primary_row = cur.fetchone()
+        if primary_row is None:
+            primary_org_id = TENANT_A_ID
+            primary_org_name = "Synthetic Dev Health Plan Alpha"
+            cur.execute(
+                """
+                INSERT INTO organizations (id, name, active)
+                VALUES (%s, %s, TRUE)
+                ON CONFLICT (id) DO UPDATE SET active = TRUE
+                """,
+                (primary_org_id, primary_org_name),
+            )
+        else:
+            primary_org_id, primary_org_name = primary_row
+
+        # Ensure an isolated secondary tenant exists for tenant_b testing.
+        cur.execute(
+            """
+            INSERT INTO organizations (id, name, active)
+            VALUES (%s, %s, TRUE)
+            ON CONFLICT (id) DO UPDATE SET active = TRUE
+            """,
+            (TENANT_B_ID, "Synthetic Dev Health Plan Beta"),
+        )
+
+        role_subjects = [
+            ("admin@dev-payer.example", primary_org_id, "PAYER_ADMINISTRATOR"),
+            ("analyst@dev-payer.example", primary_org_id, "DISPUTE_ANALYST"),
+            ("reviewer@dev-payer.example", primary_org_id, "REVIEWER"),
+            ("auditor@dev-payer.example", primary_org_id, "READ_ONLY_AUDITOR"),
+            ("admin@tenant-b.example", TENANT_B_ID, "PAYER_ADMINISTRATOR"),
+        ]
+        for subject, org_id, role in role_subjects:
+            cur.execute(
+                """
+                INSERT INTO organization_memberships (issuer, subject, organization_id, role, active)
+                VALUES (%s, %s, %s, %s, TRUE)
+                ON CONFLICT (issuer, subject, organization_id)
+                DO UPDATE SET role = EXCLUDED.role, active = TRUE, updated_at = CURRENT_TIMESTAMP
+                """,
+                (issuer, subject, org_id, role),
+            )
+            org_label = primary_org_name if org_id == primary_org_id else "Synthetic Dev Health Plan Beta"
+            print(f"    - Seeded: {subject} -> {role} (Org: {org_label} [{org_id}])")
+
+    conn.commit()
+    print(f"[+] Active non-production memberships ready in '{db_name}' (existing demo records preserved).")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Bootstrap isolated development database.")
     parser.add_argument(
@@ -244,7 +330,28 @@ def main():
         action="store_true",
         help="Safely delete synthetic demo transaction rows in healthcare_dispute_dev_db and re-seed memberships.",
     )
+    parser.add_argument(
+        "--seed-active-db",
+        action="store_true",
+        help="Additively seed local OIDC dev memberships into DB_NAME from .env without modifying existing demo data.",
+    )
     args = parser.parse_args()
+
+    if args.seed_active_db:
+        if args.reset_demo_data:
+            print("ERROR: --reset-demo-data cannot be combined with --seed-active-db.")
+            sys.exit(1)
+        active_db = os.getenv("DB_NAME", TARGET_DEV_DB).strip() or TARGET_DEV_DB
+        cfg = _get_postgres_config()
+        print("=" * 70)
+        print(f"  ADDITIVE LOCAL OIDC MEMBERSHIP SEED: {active_db}")
+        print("=" * 70)
+        conn = psycopg2.connect(dbname=active_db, **cfg)
+        try:
+            seed_active_database_memberships(conn, args.issuer, active_db)
+        finally:
+            conn.close()
+        return
 
     if args.target_db != TARGET_DEV_DB:
         print(f"ERROR: Target database must be '{TARGET_DEV_DB}' for safety reasons.")

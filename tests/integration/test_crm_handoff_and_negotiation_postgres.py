@@ -380,6 +380,12 @@ def test_failed_negotiation_human_idr_lifecycle_postgres():
             dispute_id = r1.json()["data"]["dispute"]["id"]
             assert r2.json()["data"]["dispute"]["id"] == dispute_id
 
+            assert client.get(f"/api/payer-crm/cases/{dispute_id}").status_code == 404
+            assert client.post(
+                f"/api/payer-crm/cases/{dispute_id}/handoff",
+                headers={"Idempotency-Key": f"handoff-idr-{org_id.hex}"},
+            ).status_code == 200
+
             assert client.post(
                 f"/api/payer-crm/cases/{dispute_id}/negotiation/open",
                 json={"reason": "Open negotiation for IDR escalation test."},
@@ -1049,6 +1055,11 @@ def test_tenant_rule_configuration_lifecycle_rbac_and_isolation_postgres():
             assert py07_out["configuration_governance"]["ruleset_version"] == "2026.PG.1"
 
             dispute_id = wf.json()["data"]["dispute"]["id"]
+            assert client.get(f"/api/payer-crm/cases/{dispute_id}").status_code == 404
+            assert client.post(
+                f"/api/payer-crm/cases/{dispute_id}/handoff",
+                headers={"Idempotency-Key": f"handoff-rule-pg-{org_a.hex}"},
+            ).status_code == 200
             case_detail = client.get(f"/api/payer-crm/cases/{dispute_id}")
             assert case_detail.status_code == 200
             gov_list = case_detail.json()["configurationGovernance"]
@@ -1263,6 +1274,11 @@ def test_phase5_full_configured_demo_onboarding_to_closure_lifecycle_postgres():
             assert set(wf_data["rule_configuration_snapshot"].keys()) >= set(CONFIGURABLE_AGENT_IDS)
 
             dispute_id = wf_data["dispute"]["id"]
+            assert client.get(f"/api/payer-crm/cases/{dispute_id}").status_code == 404
+            assert client.post(
+                f"/api/payer-crm/cases/{dispute_id}/handoff",
+                headers={"Idempotency-Key": f"handoff-p5-e2e-{org_a.hex}"},
+            ).status_code == 200
             detail = client.get(f"/api/payer-crm/cases/{dispute_id}")
             assert detail.status_code == 200
             gov_by_agent = {g["agent_id"]: g for g in detail.json()["configurationGovernance"]}

@@ -519,3 +519,126 @@ def test_communication_draft_separates_facts_from_suggested_language():
     assert draft.suggested_talking_points
     assert draft.approval_status == "NOT_APPROVED"
     assert draft.send_authorized is False
+
+
+def test_py15_consumes_py14_similar_dispute_result_via_workflow_adapter():
+    from backend.app.modules.payer_preidr.services.upstream_adapter_service import run_py15_for_workflow
+
+    state = {
+        "workflow_id": "wf-py14-py15",
+        "organization_id": "11111111-1111-1111-1111-111111111111",
+        "dispute": {"id": "D-15", "claimId": "CL-15", "provider": "Provider A"},
+        "negotiation_config": config(offer=True),
+        "eligibility_pathway_result": {
+            "agent_id": "PY-07",
+            "status": "ELIGIBLE",
+            "selected_pathway": "FEDERAL_IDR",
+            "federal_idr_eligibility": "ELIGIBLE",
+            "review_required": False,
+        },
+        "deadline_compliance_result": {
+            "agent_id": "PY-08",
+            "status": "COMPLETED",
+            "deadlines": [{"status": "UPCOMING", "explanation": "Test deadline"}],
+            "review_required": False,
+        },
+        "financial_exposure_result": py12("PASS"),
+        "similar_dispute_result": {
+            "status": "MATCHES_FOUND",
+            "similar_disputes": [
+                {"id": "HIST-1", "resolution_outcome": "SETTLED", "settlement_amount": "62.50", "similarity_score": 0.91},
+                {"id": "HIST-2", "outcome": "SETTLED", "agreed_amount": "70.00", "similarity_score": 0.84},
+            ],
+            "similarity_scores": [0.91, 0.84],
+            "matching_attributes": ["procedure_code", "payer_plan"],
+            "pattern_categories": ["QPA_UNDERPAYMENT"],
+            "recurring_issues": ["Underpayment vs QPA"],
+            "historical_resolution_summary": "Prior matching disputes settled near 62.50-70.00 USD.",
+            "similarity_explanation": {"similarity_rationale": "Consistent QPA underpayment pattern."},
+            "review_required": False,
+        },
+    }
+    res = run_py15_for_workflow(state)
+    assert res["strategy"] == "NEGOTIATE"
+    assert res["py14_similar_dispute_context"]["status"] == "MATCHES_FOUND"
+    assert res["py14_similar_dispute_context"]["match_count"] == 2
+    assert res["py14_similar_dispute_context"]["historical_outcomes"] == ["SETTLED"]
+    assert any(f["source_agent"] == "PY-14" and "SETTLED" in f["observed_value"] for f in res["factors"])
+    assert any("Consistent QPA underpayment pattern." in r for r in res["rationale"])
+    assert any(f["source_agent"] == "PY-14" for f in res["communication_draft"]["factual_evidence"])
+    assert res["approval_status"] == "NOT_APPROVED"
+    assert res["execution_authorized"] is False
+    assert res["is_settlement_approved"] is False
+    assert res["is_offer_submitted"] is False
+    assert res["is_idr_submitted"] is False
+    assert res["payment_authorized"] is False
+
+
+def test_py15_handles_missing_and_invalid_py14_output_safely():
+    from backend.app.modules.payer_preidr.services.upstream_adapter_service import run_py15_for_workflow
+
+    base_state = {
+        "workflow_id": "wf-py14-missing",
+        "organization_id": "11111111-1111-1111-1111-111111111111",
+        "dispute": {"id": "D-15", "claimId": "CL-15", "provider": "Provider A"},
+        "negotiation_config": config(offer=True),
+        "eligibility_pathway_result": {
+            "agent_id": "PY-07",
+            "status": "ELIGIBLE",
+            "selected_pathway": "FEDERAL_IDR",
+            "federal_idr_eligibility": "ELIGIBLE",
+            "review_required": False,
+        },
+        "deadline_compliance_result": {
+            "agent_id": "PY-08",
+            "status": "COMPLETED",
+            "deadlines": [{"status": "UPCOMING", "explanation": "Test deadline"}],
+            "review_required": False,
+        },
+        "financial_exposure_result": py12("PASS"),
+    }
+    res_missing = run_py15_for_workflow(base_state)
+    assert res_missing["strategy"] == "NEGOTIATE"
+    assert res_missing["py14_similar_dispute_context"] is None
+
+    res_malformed = run_py15_for_workflow({**base_state, "similar_dispute_result": {"status": "BOGUS", "similar_disputes": "bad"}})
+    assert res_malformed["strategy"] == "NEGOTIATE"
+    assert res_malformed["py14_similar_dispute_context"] is None
+
+
+def test_py15_enforces_py14_tenant_boundary_and_human_review():
+    from pydantic import ValidationError
+    from backend.app.modules.payer_preidr.agents.py15_negotiation_strategy.schemas import NegotiationAssessmentRequest
+
+    mismatch_payload = base(**full_context(
+        tenant_reference="11111111-1111-1111-1111-111111111111",
+        py14_similar_dispute_context={
+            "status": "MATCHES_FOUND",
+            "match_count": 1,
+            "tenant_reference": "22222222-2222-2222-2222-222222222222",
+        },
+    ))
+    with pytest.raises(ValidationError, match="tenant_reference"):
+        NegotiationAssessmentRequest.model_validate(mismatch_payload)
+
+    mismatch = run_py15(mismatch_payload, config())
+    assert mismatch.recommendation_status == "VALIDATION_ERROR"
+    assert mismatch.validation_errors
+
+    review_flagged = run_py15(
+        base(**full_context(
+            tenant_reference="11111111-1111-1111-1111-111111111111",
+            py14_similar_dispute_context={
+                "status": "MATCHES_FOUND",
+                "match_count": 1,
+                "historical_outcomes": ["SETTLED"],
+                "review_required": True,
+                "tenant_reference": "11111111-1111-1111-1111-111111111111",
+            },
+        )),
+        config(),
+    )
+    assert review_flagged.human_review_required is True
+    assert "PY-14 historical similarity requires human review" in review_flagged.human_review_reasons
+    assert review_flagged.execution_authorized is False
+    assert review_flagged.approval_status == "NOT_APPROVED"

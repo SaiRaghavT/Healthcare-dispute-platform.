@@ -142,10 +142,41 @@ class LocalDevAuthIntegrationTests(unittest.TestCase):
         self.assertIn("Invalid or expired bearer token", response.json()["detail"])
 
     # -------------------------------------------------------------------------
-    # 4. Verify valid synthetic identity authenticates successfully
+    # 4. Verify valid synthetic identity authenticates successfully across roles
     # -------------------------------------------------------------------------
     def test_valid_synthetic_identity_succeeds(self):
         admin_token = mint_token(subject="admin@dev-payer.example")
+        me_resp = self.client.get(
+            "/api/payer-crm/me",
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+        self.assertEqual(me_resp.status_code, 200)
+        me_data = me_resp.json()
+        self.assertEqual(me_data["subject"], "admin@dev-payer.example")
+        self.assertEqual(me_data["role"], "PAYER_ADMINISTRATOR")
+        self.assertEqual(me_data["organization_id"], str(TENANT_A_ID))
+        self.assertIn("tenant:admin", me_data["permissions"])
+
+        dash_resp = self.client.get(
+            "/api/claims/dashboard",
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+        self.assertEqual(dash_resp.status_code, 200)
+
+        for role_alias, expected_role in (
+            ("analyst@dev-payer.example", "DISPUTE_ANALYST"),
+            ("reviewer@dev-payer.example", "REVIEWER"),
+            ("auditor@dev-payer.example", "READ_ONLY_AUDITOR"),
+        ):
+            tok = mint_token(subject=role_alias)
+            role_resp = self.client.get(
+                "/api/payer-crm/me",
+                headers={"Authorization": f"Bearer {tok}"},
+            )
+            self.assertEqual(role_resp.status_code, 200)
+            self.assertEqual(role_resp.json()["role"], expected_role)
+            self.assertEqual(role_resp.json()["organization_id"], str(TENANT_A_ID))
+
         non_existent_wf = str(uuid4())
         # Call protected endpoint: authenticates and queries DB, returning 404 for non-existent WF
         response = self.client.get(
@@ -156,7 +187,7 @@ class LocalDevAuthIntegrationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
 
     # -------------------------------------------------------------------------
-    # 5. Verify missing tenant membership returns 403
+    # 5. Verify missing and inactive tenant memberships return 403
     # -------------------------------------------------------------------------
     def test_missing_tenant_membership_returns_403(self):
         # Identity has a valid signature and issuer, but is NOT in organization_memberships table
@@ -167,6 +198,56 @@ class LocalDevAuthIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 403)
         self.assertIn("No active organization membership", response.json()["detail"])
+
+    def test_inactive_membership_and_inactive_org_return_403(self):
+        inactive_subject = f"inactive-{uuid4().hex[:8]}@dev-payer.example"
+        inactive_org = uuid4()
+        conn = get_db_connection()
+        try:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "INSERT INTO organizations (id, name, active) VALUES (%s, %s, TRUE)",
+                        (inactive_org, f"Inactive Membership Org {inactive_org.hex[:6]}"),
+                    )
+                    cur.execute(
+                        """
+                        INSERT INTO organization_memberships (issuer, subject, organization_id, role, active)
+                        VALUES (%s, %s, %s, 'PAYER_ADMINISTRATOR', FALSE)
+                        """,
+                        (DEFAULT_ISSUER, inactive_subject, inactive_org),
+                    )
+            token = mint_token(subject=inactive_subject)
+            resp_inactive_mem = self.client.get(
+                "/api/payer-crm/me",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            self.assertEqual(resp_inactive_mem.status_code, 403)
+            self.assertIn("No active organization membership", resp_inactive_mem.json()["detail"])
+
+            # Reactivate membership but deactivate organization -> still blocked with 403
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "UPDATE organization_memberships SET active = TRUE WHERE issuer = %s AND subject = %s",
+                        (DEFAULT_ISSUER, inactive_subject),
+                    )
+                    cur.execute(
+                        "UPDATE organizations SET active = FALSE WHERE id = %s",
+                        (inactive_org,),
+                    )
+            resp_inactive_org = self.client.get(
+                "/api/payer-crm/me",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            self.assertEqual(resp_inactive_org.status_code, 403)
+            self.assertIn("No active organization membership", resp_inactive_org.json()["detail"])
+        finally:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM organization_memberships WHERE subject = %s", (inactive_subject,))
+                    cur.execute("DELETE FROM organizations WHERE id = %s", (inactive_org,))
+            conn.close()
 
     # -------------------------------------------------------------------------
     # 6. Verify cross-tenant access is blocked
@@ -293,6 +374,37 @@ class LocalDevAuthIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(review_resp.status_code, 200)
         self.assertEqual(review_resp.json()["status"], "PENDING_REVIEW")
+
+    # -------------------------------------------------------------------------
+    # 9. Verify development-only automatic Demo Admin session & prod/staging guard
+    # -------------------------------------------------------------------------
+    def test_dev_demo_session_authenticates_with_real_jwks_and_blocks_non_dev(self):
+        with unittest.mock.patch.dict(os.environ, {"APP_ENV": "staging"}, clear=False):
+            staging_resp = self.client.post("/api/auth/dev-demo-session")
+            self.assertEqual(staging_resp.status_code, 403)
+
+        with unittest.mock.patch.dict(os.environ, {"APP_ENV": "production"}, clear=False):
+            prod_resp = self.client.post("/api/auth/dev-demo-session")
+            self.assertEqual(prod_resp.status_code, 403)
+
+        with unittest.mock.patch.dict(os.environ, {"APP_ENV": "development"}, clear=False):
+            session_resp = self.client.post("/api/auth/dev-demo-session")
+        self.assertEqual(session_resp.status_code, 200, session_resp.text)
+        demo_token = session_resp.json()["access_token"]
+
+        me_resp = self.client.get(
+            "/api/payer-crm/me",
+            headers={"Authorization": f"Bearer {demo_token}"},
+        )
+        self.assertEqual(me_resp.status_code, 200)
+        self.assertEqual(me_resp.json()["role"], "PAYER_ADMINISTRATOR")
+        self.assertEqual(me_resp.json()["organization_id"], str(TENANT_A_ID))
+
+        dash_resp = self.client.get(
+            "/api/claims/dashboard",
+            headers={"Authorization": f"Bearer {demo_token}"},
+        )
+        self.assertEqual(dash_resp.status_code, 200)
 
 
 if __name__ == "__main__":

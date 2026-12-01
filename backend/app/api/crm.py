@@ -12,6 +12,7 @@ from backend.app.core.authorization import (
     Permission,
     ROLE_PERMISSIONS,
     get_current_actor,
+    require_all_permissions,
     require_permission,
 )
 from backend.app.core.llm.llm_config import (
@@ -67,6 +68,8 @@ def _with_allowed_actions(detail: dict[str, Any], actor: AuthenticatedActor) -> 
 def _execute_workspace_action(actor: AuthenticatedActor, fn):
     try:
         detail = fn()
+        if detail is None:
+            raise CaseNotFoundError("CRM dispute case was not found.")
         return _with_allowed_actions(detail, actor)
     except CaseNotFoundError:
         raise HTTPException(status_code=404, detail="CRM dispute case was not found.") from None
@@ -103,6 +106,8 @@ def list_crm_disputes(
         disputes = dispute_repository.list_crm_disputes(
             str(actor.organization_id), limit=limit, offset=offset
         )
+        handed_ids = crm_repository.get_handed_over_dispute_ids(str(actor.organization_id))
+        disputes = [{**d, "handedOverToCrm": d.get("id") in handed_ids} for d in disputes]
     except (PsycopgError, RuntimeError, ValueError) as error:
         logger.warning("CRM dispute list unavailable error_type=%s", type(error).__name__)
         raise HTTPException(status_code=503, detail="CRM disputes are temporarily unavailable.") from None
@@ -153,7 +158,9 @@ def crm_llm_status(
 def list_crm_cases(
     limit: int = Query(default=100, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_READ)),
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_READ, Permission.APP_CRM)
+    ),
 ) -> dict[str, Any]:
     """List tenant-scoped CRM dispute cases with handoff and negotiation status."""
     try:
@@ -174,7 +181,9 @@ def list_crm_cases(
 @router.get("/cases/{dispute_id}")
 def get_crm_case_detail(
     dispute_id: str,
-    actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_READ)),
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_READ, Permission.APP_CRM)
+    ),
 ) -> dict[str, Any]:
     """Return full Pre-IDR handoff, linked claim, agent outputs, and negotiation history."""
     _validate_dispute_id(dispute_id)
@@ -193,7 +202,9 @@ def get_crm_case_detail(
 @router.post("/cases/{dispute_id}/handoff")
 def sync_crm_case_handoff(
     dispute_id: str,
-    actor: AuthenticatedActor = Depends(require_permission(Permission.WORKFLOW_EXECUTE)),
+    actor: AuthenticatedActor = Depends(
+        require_all_permissions(Permission.WORKFLOW_EXECUTE, Permission.APP_PREIDR)
+    ),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict[str, Any]:
     """Idempotently synchronize a dispute and its PY workflow outputs into CRM."""

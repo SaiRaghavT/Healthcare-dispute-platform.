@@ -40,6 +40,8 @@ class Permission(str, Enum):
     WORKFLOW_READ = "workflow:read"
     WORKFLOW_REVIEW = "workflow:review"
     TENANT_ADMIN = "tenant:admin"
+    APP_PREIDR = "app:preidr"
+    APP_CRM = "app:crm"
 
 
 ROLE_PERMISSIONS = {
@@ -57,6 +59,7 @@ ROLE_PERMISSIONS = {
             Permission.DISPUTE_VALIDATION,
             Permission.WORKFLOW_EXECUTE,
             Permission.WORKFLOW_READ,
+            Permission.APP_PREIDR,
         }
     ),
     Role.REVIEWER: frozenset(
@@ -67,9 +70,10 @@ ROLE_PERMISSIONS = {
             Permission.DISPUTE_VALIDATION,
             Permission.WORKFLOW_READ,
             Permission.WORKFLOW_REVIEW,
+            Permission.APP_CRM,
         }
     ),
-    Role.READ_ONLY_AUDITOR: frozenset({Permission.WORKFLOW_READ, Permission.CLAIM_READ}),
+    Role.READ_ONLY_AUDITOR: frozenset({Permission.WORKFLOW_READ, Permission.CLAIM_READ, Permission.APP_CRM}),
 }
 
 
@@ -236,6 +240,16 @@ def get_current_actor(
 def require_permission(permission: Permission):
     def authorize(actor: AuthenticatedActor = Depends(get_current_actor)):
         if permission not in ROLE_PERMISSIONS[actor.role]:
+            raise HTTPException(status_code=403, detail="Insufficient permissions.")
+        return actor
+
+    return authorize
+
+
+def require_all_permissions(*permissions: Permission):
+    def authorize(actor: AuthenticatedActor = Depends(get_current_actor)):
+        granted = ROLE_PERMISSIONS[actor.role]
+        if any(permission not in granted for permission in permissions):
             raise HTTPException(status_code=403, detail="Insufficient permissions.")
         return actor
 

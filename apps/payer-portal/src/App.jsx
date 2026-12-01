@@ -10,6 +10,7 @@ import { closeDispute, prepareIdrSubmission, recordIdrDetermination, recordPayme
 import { getDocuments, resetDocuments, saveDocuments } from './services/documentService'
 import { createAuditEntry, DISPUTE_STAGES, findDuplicateDisputes, getAmountInDispute, getDaysRemaining, getDisputeNextAction, getIdrReadiness, getMissingClaimReviewFields, getMissingIntakeFields } from './services/workflowService'
 import ClaimLifecycleCRM from './pages/ClaimLifecycleCRM'
+import PreIdrEngineApp from './pages/PreIdrEngineApp'
 
 const currency = new Intl.NumberFormat('en-US', {
   style: 'currency',
@@ -276,7 +277,15 @@ export function LegacyApp() {
 }
 
 function App() {
-  return <ClaimLifecycleCRM />
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/pre-idr/*" element={<PreIdrEngineApp />} />
+        <Route path="/crm/*" element={<ClaimLifecycleCRM />} />
+        <Route path="*" element={<ClaimLifecycleCRM />} />
+      </Routes>
+    </BrowserRouter>
+  )
 }
 
 function ScrollToTop() {

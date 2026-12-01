@@ -13,8 +13,10 @@ This runbook provides reliable startup, database reset, and 10 reproducible synt
 2. **Database Schema & Synthetic Tenants** (`001`–`009` applied):
    ```powershell
    .\.venv\Scripts\python.exe scripts/setup_dev_database.py
+   # When running the backend against DB_NAME=healthcare_dispute_db in .env, additively seed local OIDC dev memberships:
+   .\.venv\Scripts\python.exe scripts/setup_dev_database.py --seed-active-db
    ```
-   Seeds Tenant A (`11111111-1111-1111-1111-111111111111`) with 4 roles and Tenant B (`22222222-2222-2222-2222-222222222222`) for isolation testing.
+   Seeds Tenant A (`11111111-1111-1111-1111-111111111111` in dev DB, or existing active demo organization in `.env` DB) with 4 roles and Tenant B (`22222222-2222-2222-2222-222222222222`) for isolation testing without touching existing claims or disputes.
 3. **Resetting Demo Data Before Rehearsals / Live Demos:**
    ```powershell
    .\.venv\Scripts\python.exe scripts/setup_dev_database.py --reset-demo-data

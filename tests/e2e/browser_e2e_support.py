@@ -22,10 +22,28 @@ from backend.app.core.database import get_db_connection
 ISSUER = "http://127.0.0.1:9100"
 AUDIENCE = "payer-crm-browser-e2e"
 SUBJECT = "browser-e2e-user"
+ROLE_SUBJECTS = {
+    "admin": "browser-e2e-admin",
+    "analyst": "browser-e2e-analyst",
+    "reviewer": "browser-e2e-reviewer",
+    "auditor": "browser-e2e-auditor",
+}
+ROLE_VALUES = {
+    "admin": "PAYER_ADMINISTRATOR",
+    "analyst": "DISPUTE_ANALYST",
+    "reviewer": "REVIEWER",
+    "auditor": "READ_ONLY_AUDITOR",
+}
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 AUTH_CODES: dict[str, dict[str, str]] = {}
+REFRESH_TOKENS: dict[str, str] = {}
 REFRESH_COUNT = 0
+FAILED_REFRESH_COUNT = 0
 LAST_AUTH_KEYS: list[str] = []
+NEXT_SUBJECT = SUBJECT
+NEXT_TOKEN_TTL = 3600
+FAIL_NEXT_LOGIN = False
+FAIL_REFRESH = False
 
 
 def _b64url(value: int) -> str:
@@ -40,7 +58,7 @@ class OidcHandler(BaseHTTPRequestHandler):
         encoded = json.dumps(payload).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "http://127.0.0.1:5181")
+        self.send_header("Access-Control-Allow-Origin", self._allowed_origin())
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Content-Length", str(len(encoded)))
@@ -49,13 +67,17 @@ class OidcHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "http://127.0.0.1:5181")
+        self.send_header("Access-Control-Allow-Origin", self._allowed_origin())
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.end_headers()
 
+    def _allowed_origin(self):
+        origin = self.headers.get("Origin", "")
+        return origin if origin in {"http://127.0.0.1:5181", "http://127.0.0.1:5183"} else "http://127.0.0.1:5181"
+
     def do_GET(self):
-        global REFRESH_COUNT, LAST_AUTH_KEYS
+        global LAST_AUTH_KEYS, NEXT_SUBJECT, NEXT_TOKEN_TTL, FAIL_NEXT_LOGIN
         path = urlparse(self.path).path
         if path == "/.well-known/openid-configuration":
             self._json({
@@ -82,21 +104,58 @@ class OidcHandler(BaseHTTPRequestHandler):
             if any(key not in query for key in required):
                 self._json({"error": "authorization_request_incomplete", "missing": [key for key in required if key not in query]}, 400)
                 return
+            if FAIL_NEXT_LOGIN:
+                FAIL_NEXT_LOGIN = False
+                target = query["redirect_uri"][0] + "?" + urlencode({
+                    "error": "access_denied",
+                    "error_description": "Invalid username or password.",
+                    "state": query["state"][0],
+                })
+                self.send_response(302)
+                self.send_header("Location", target)
+                self.end_headers()
+                return
             code = uuid4().hex
-            AUTH_CODES[code] = {"challenge": query["code_challenge"][0], "nonce": query.get("nonce", [""])[0]}
+            AUTH_CODES[code] = {
+                "challenge": query["code_challenge"][0],
+                "nonce": query.get("nonce", [""])[0],
+                "subject": NEXT_SUBJECT,
+                "token_ttl": str(NEXT_TOKEN_TTL),
+            }
+            NEXT_SUBJECT = SUBJECT
+            NEXT_TOKEN_TTL = 3600
             target = query["redirect_uri"][0] + "?" + urlencode({"code": code, "state": query["state"][0]})
             self.send_response(302)
             self.send_header("Location", target)
             self.end_headers()
             return
         if path == "/status":
-            self._json({"refresh_count": REFRESH_COUNT, "authorization_query_keys": LAST_AUTH_KEYS})
+            self._json({
+                "refresh_count": REFRESH_COUNT,
+                "failed_refresh_count": FAILED_REFRESH_COUNT,
+                "authorization_query_keys": LAST_AUTH_KEYS,
+            })
             return
         self._json({"error": "not_found"}, 404)
 
     def do_POST(self):
-        global REFRESH_COUNT
+        global REFRESH_COUNT, FAILED_REFRESH_COUNT, NEXT_SUBJECT, NEXT_TOKEN_TTL, FAIL_NEXT_LOGIN, FAIL_REFRESH
         body = parse_qs(self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode())
+        if urlparse(self.path).path == "/test/control":
+            control = json.loads(body.get("payload", ["{}"])[0]) if body else {}
+            if "subject" in control:
+                if control["subject"] not in (*ROLE_SUBJECTS.values(), SUBJECT):
+                    self._json({"error": "unknown_test_subject"}, 400)
+                    return
+                NEXT_SUBJECT = control["subject"]
+            if "token_ttl" in control:
+                NEXT_TOKEN_TTL = max(1, min(int(control["token_ttl"]), 3600))
+            if "fail_login" in control:
+                FAIL_NEXT_LOGIN = bool(control["fail_login"])
+            if "fail_refresh" in control:
+                FAIL_REFRESH = bool(control["fail_refresh"])
+            self._json({"ok": True})
+            return
         grant = body.get("grant_type", [""])[0]
         if grant == "authorization_code":
             code = body.get("code", [""])[0]
@@ -107,20 +166,31 @@ class OidcHandler(BaseHTTPRequestHandler):
                 self._json({"error": "invalid_grant"}, 400)
                 return
             nonce = data["nonce"]
-        elif grant == "refresh_token" and body.get("refresh_token", [""])[0].startswith("browser-refresh-"):
+            subject = data["subject"]
+            token_ttl = int(data["token_ttl"])
+        elif grant == "refresh_token" and body.get("refresh_token", [""])[0] in REFRESH_TOKENS:
+            refresh_token = body.get("refresh_token", [""])[0]
+            if FAIL_REFRESH:
+                FAIL_REFRESH = False
+                FAILED_REFRESH_COUNT += 1
+                self._json({"error": "invalid_grant", "error_description": "Refresh token expired."}, 400)
+                return
             REFRESH_COUNT += 1
             nonce = None
+            subject = REFRESH_TOKENS[refresh_token]
+            token_ttl = 3600
         else:
             self._json({"error": "unsupported_grant_type"}, 400)
             return
 
         now = int(time.time())
-        token_ttl = 40 if grant == "authorization_code" else 3600
-        claims = {"iss": ISSUER, "sub": SUBJECT, "aud": AUDIENCE, "iat": now, "exp": now + token_ttl}
+        claims = {"iss": ISSUER, "sub": subject, "aud": AUDIENCE, "iat": now, "exp": now + token_ttl}
         access_token = jwt.encode(claims, KEY, algorithm="RS256", headers={"kid": "browser-e2e"})
-        response = {"access_token": access_token, "token_type": "Bearer", "expires_in": token_ttl, "refresh_token": "browser-refresh-test-only", "scope": "openid profile email offline_access"}
+        refresh_token = f"browser-refresh-{uuid4().hex}"
+        REFRESH_TOKENS[refresh_token] = subject
+        response = {"access_token": access_token, "token_type": "Bearer", "expires_in": token_ttl, "refresh_token": refresh_token, "scope": "openid profile email offline_access"}
         if grant == "authorization_code":
-            id_claims = {**claims, "email": "browser-e2e@example.invalid"}
+            id_claims = {**claims, "email": f"{subject}@example.invalid"}
             if nonce:
                 id_claims["nonce"] = nonce
             response["id_token"] = jwt.encode(id_claims, KEY, algorithm="RS256", headers={"kid": "browser-e2e"})
@@ -134,7 +204,11 @@ def seed_tenant():
         with connection:
             with connection.cursor() as cursor:
                 cursor.execute("INSERT INTO organizations (id,name,active) VALUES (%s,%s,TRUE)", (organization_id, f"CRM_BROWSER_E2E_{organization_id.hex}"))
-                cursor.execute("INSERT INTO organization_memberships (issuer,subject,organization_id,role,active) VALUES (%s,%s,%s,'PAYER_ADMINISTRATOR',TRUE)", (ISSUER, SUBJECT, organization_id))
+                cursor.executemany(
+                    "INSERT INTO organization_memberships (issuer,subject,organization_id,role,active) VALUES (%s,%s,%s,%s,TRUE)",
+                    [(ISSUER, subject, organization_id, ROLE_VALUES[role]) for role, subject in ROLE_SUBJECTS.items()]
+                    + [(ISSUER, SUBJECT, organization_id, 'PAYER_ADMINISTRATOR')],
+                )
         print(json.dumps({"organization_id": str(organization_id)}))
     finally:
         connection.close()
