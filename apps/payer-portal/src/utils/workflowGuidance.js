@@ -1,11 +1,10 @@
 export const NAV_ITEMS = [
   { id: 'Dashboard', label: 'Dashboard' },
-  { id: 'Claims', label: 'Claims' },
+  { id: 'Negotiation', label: 'Negotiations' },
   { id: 'Disputes', label: 'Disputes' },
-  { id: 'Pre-IDR', label: 'Pre-IDR' },
-  { id: 'CRM', label: 'CRM' },
-  { id: 'Negotiation', label: 'Negotiation' },
-  { id: 'IDR', label: 'IDR' },
+  { id: 'IDR', label: 'IDR Management' },
+  { id: 'Notifications', label: 'Notifications' },
+  { id: 'Payments', label: 'Payments & EOB' },
   { id: 'Reports', label: 'Reports' },
 ]
 
@@ -18,36 +17,32 @@ export const NAV_GROUPS = [
 
 export const PAGE_META = {
   Dashboard: {
-    group: 'Payer Dispute Specialist',
-    description: 'Overview of claims, active disputes, Pre-IDR assessments, negotiations, IDR cases, and urgent deadlines.',
-  },
-  Claims: {
-    group: 'Payer Dispute Specialist',
-    description: 'Provider claim submission, payer intake/adjudication/payment processing, and underpayment variance analysis.',
-  },
-  Disputes: {
-    group: 'Payer Dispute Specialist',
-    description: 'Provider-initiated dispute intake and supporting document review.',
-  },
-  'Pre-IDR': {
-    group: 'Payer Dispute Specialist',
-    description: 'Pre-IDR eligibility, compliance deadlines, evidence readiness, financial exposure, triage, and case analysis.',
-  },
-  CRM: {
-    group: 'Payer Dispute Specialist',
-    description: 'Manage dispute communication threads, evidence follow-ups, and specialist action tasks.',
+    group: 'Negotiation, IDR & Payment',
+    description: 'Overview of handed-over disputes, active negotiations, IDR cases, payments, and upcoming deadlines.',
   },
   Negotiation: {
-    group: 'Payer Dispute Specialist',
-    description: 'Conduct open negotiations, record payer offers and provider counteroffers, and finalize settlements.',
+    group: 'Negotiation, IDR & Payment',
+    description: 'Dispute Negotiation & IDR — manage offers, counteroffers, 30-day tracking, and settlement decisions.',
+  },
+  Disputes: {
+    group: 'Negotiation, IDR & Payment',
+    description: 'Review handed-over disputes, Pre-IDR assessment packages, and provider evidence.',
   },
   IDR: {
-    group: 'Payer Dispute Specialist',
+    group: 'Negotiation, IDR & Payment',
     description: 'Track IDR package readiness, mandatory human authorization, determinations, and payment fulfillment.',
   },
+  Notifications: {
+    group: 'Negotiation, IDR & Payment',
+    description: 'Provider communications, re-raised disputes, and specialist follow-up notifications.',
+  },
+  Payments: {
+    group: 'Negotiation, IDR & Payment',
+    description: 'EOB submissions, settlement fulfillment, and final payment reconciliation.',
+  },
   Reports: {
-    group: 'Payer Dispute Specialist',
-    description: 'Operational summaries and drill-down analytics across claims, disputes, negotiations, and IDR outcomes.',
+    group: 'Negotiation, IDR & Payment',
+    description: 'Operational summaries and drill-down analytics across handed-over disputes, negotiations, and IDR outcomes.',
   },
 }
 

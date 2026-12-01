@@ -6,6 +6,6 @@ import ClaimLifecycleCRM from '../../payer-portal/src/pages/ClaimLifecycleCRM'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <ClaimLifecycleCRM />
+    <ClaimLifecycleCRM standalone />
   </StrictMode>,
 )

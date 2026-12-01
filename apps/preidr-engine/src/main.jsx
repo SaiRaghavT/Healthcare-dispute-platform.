@@ -6,6 +6,6 @@ import PreIdrEngineApp from '../../payer-portal/src/pages/PreIdrEngineApp'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <PreIdrEngineApp />
+    <PreIdrEngineApp standalone />
   </StrictMode>,
 )

@@ -3,14 +3,21 @@
 import hmac
 import json
 import os
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 from urllib.parse import urlparse
 
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.app.core.authorization import _oidc_configuration
 from scripts.dev_oidc_server import ROLE_SUBJECTS, mint_token
+
+ROOT_DIR = Path(__file__).resolve().parent.parent.parent
+DEFAULT_DEV_CREDENTIALS_FILE = ROOT_DIR / "dev_credentials.json"
+_PASSWORD_HASHER = PasswordHasher()
 
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
@@ -27,22 +34,55 @@ def _is_loopback_url(url: str) -> bool:
 class DevLoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=256)
     password: str = Field(min_length=1, max_length=256)
+    app: Literal["preidr", "crm"] | None = None
 
 
-def _dev_login_credentials_configured() -> bool:
-    if os.getenv("DEV_LOGIN_USERNAME", "").strip() and os.getenv("DEV_LOGIN_PASSWORD", ""):
-        return True
-    raw_users = os.getenv("DEV_LOGIN_USERS_JSON", "").strip()
-    if not raw_users:
+def _load_dev_credentials_file() -> dict[str, Any]:
+    raw_path = os.getenv("DEV_CREDENTIALS_FILE", "").strip()
+    path = Path(raw_path) if raw_path else DEFAULT_DEV_CREDENTIALS_FILE
+    if not path.is_file():
+        return {}
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+        return parsed if isinstance(parsed, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _verify_argon2_hash(password_hash: str, password: str) -> bool:
+    if not password_hash:
         return False
     try:
-        parsed = json.loads(raw_users)
-        return isinstance(parsed, dict) and len(parsed) > 0
-    except json.JSONDecodeError:
+        return bool(_PASSWORD_HASHER.verify(password_hash, password))
+    except (VerifyMismatchError, VerificationError, InvalidHashError):
         return False
 
 
-def _resolve_dev_login_role(username: str, password: str) -> str | None:
+def _resolve_dev_login_account(
+    username: str,
+    password: str,
+    requested_app: str | None,
+) -> dict[str, str] | None:
+    clean_user = username.strip()
+
+    # 1. File-backed Argon2id credential store (separate Pre-IDR & CRM accounts)
+    file_users = _load_dev_credentials_file()
+    file_entry = file_users.get(clean_user)
+    if isinstance(file_entry, dict):
+        if _verify_argon2_hash(str(file_entry.get("password_hash") or ""), password):
+            account_app = str(file_entry.get("app") or "").strip().lower()
+            if account_app and requested_app != account_app:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Access denied (403): this account is not authorized for this application.",
+                )
+            subject = str(file_entry.get("subject") or "").strip()
+            role = str(file_entry.get("role") or "").strip()
+            if subject and role:
+                return {"subject": subject, "role": role, "app": account_app}
+        return None
+
+    # 2. Environment-configured single user (for automated tests)
     expected_user = os.getenv("DEV_LOGIN_USERNAME", "").strip()
     expected_pass = os.getenv("DEV_LOGIN_PASSWORD", "")
     default_role = os.getenv("DEV_LOGIN_ROLE", "admin").strip().lower() or "admin"
@@ -50,11 +90,12 @@ def _resolve_dev_login_role(username: str, password: str) -> str | None:
         expected_user
         and expected_pass
         and default_role in ROLE_SUBJECTS
-        and hmac.compare_digest(username.strip().encode("utf-8"), expected_user.encode("utf-8"))
+        and hmac.compare_digest(clean_user.encode("utf-8"), expected_user.encode("utf-8"))
         and hmac.compare_digest(password.encode("utf-8"), expected_pass.encode("utf-8"))
     ):
-        return default_role
+        return {"subject": ROLE_SUBJECTS[default_role], "role": default_role, "app": requested_app or ""}
 
+    # 3. Environment-configured JSON user map (Argon2id hash or plaintext for test harnesses)
     raw_users = os.getenv("DEV_LOGIN_USERS_JSON", "").strip()
     if raw_users:
         try:
@@ -62,16 +103,26 @@ def _resolve_dev_login_role(username: str, password: str) -> str | None:
         except json.JSONDecodeError:
             users_map = {}
         if isinstance(users_map, dict):
-            entry = users_map.get(username.strip())
+            entry = users_map.get(clean_user)
             if isinstance(entry, dict):
+                entry_hash = str(entry.get("password_hash") or "")
                 entry_pass = str(entry.get("password") or "")
                 entry_role = str(entry.get("role") or "admin").strip().lower()
-                if (
-                    entry_pass
-                    and entry_role in ROLE_SUBJECTS
-                    and hmac.compare_digest(password.encode("utf-8"), entry_pass.encode("utf-8"))
-                ):
-                    return entry_role
+                entry_app = str(entry.get("app") or "").strip().lower()
+                valid = (
+                    _verify_argon2_hash(entry_hash, password)
+                    if entry_hash
+                    else (bool(entry_pass) and hmac.compare_digest(password.encode("utf-8"), entry_pass.encode("utf-8")))
+                )
+                if valid:
+                    if entry_app and requested_app != entry_app:
+                        raise HTTPException(
+                            status_code=403,
+                            detail="Access denied (403): this account is not authorized for this application.",
+                        )
+                    subject = str(entry.get("subject") or ROLE_SUBJECTS.get(entry_role, "")).strip()
+                    if subject:
+                        return {"subject": subject, "role": entry_role, "app": entry_app}
     return None
 
 
@@ -113,15 +164,15 @@ def dev_credential_login(payload: DevLoginRequest) -> dict[str, Any]:
             detail="Development credential login requires loopback local OIDC endpoints.",
         )
 
-    role = _resolve_dev_login_role(payload.username, payload.password)
-    if role is None:
+    account = _resolve_dev_login_account(payload.username, payload.password, payload.app)
+    if account is None:
         raise HTTPException(
             status_code=401,
             detail="Invalid username or password. Please try again.",
         )
 
     token = mint_token(
-        subject=ROLE_SUBJECTS[role],
+        subject=account["subject"],
         issuer=issuer,
         audience=audience,
         lifetime_seconds=1800,
@@ -130,7 +181,8 @@ def dev_credential_login(payload: DevLoginRequest) -> dict[str, Any]:
         "access_token": token,
         "token_type": "Bearer",
         "expires_in": 1800,
-        "role": role,
+        "role": account["role"],
+        "app": account["app"],
     }
 
 

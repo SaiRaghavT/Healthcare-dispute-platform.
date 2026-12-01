@@ -4,9 +4,11 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:800
 const managerPromises = {}
 const redirectPromises = {}
 
-export async function getOidcManager(appKey = 'crm') {
-  if (!managerPromises[appKey]) {
-    managerPromises[appKey] = fetch(`${API_BASE_URL}/api/auth/config`)
+export async function getOidcManager(appKey = 'crm', redirectPath = null) {
+  const targetPath = redirectPath || window.location.pathname
+  const cacheKey = `${appKey}:${targetPath}`
+  if (!managerPromises[cacheKey]) {
+    managerPromises[cacheKey] = fetch(`${API_BASE_URL}/api/auth/config`)
       .then(async (response) => {
         if (!response.ok) throw new Error(`OIDC configuration request failed (${response.status}).`)
         return response.json()
@@ -16,8 +18,8 @@ export async function getOidcManager(appKey = 'crm') {
         return new UserManager({
           authority: config.authority,
           client_id: config.client_id,
-          redirect_uri: `${window.location.origin}${window.location.pathname}`,
-          post_logout_redirect_uri: `${window.location.origin}${window.location.pathname}`,
+          redirect_uri: `${window.location.origin}${targetPath}`,
+          post_logout_redirect_uri: `${window.location.origin}${targetPath}`,
           response_type: 'code',
           scope: 'openid profile email offline_access',
           automaticSilentRenew: true,
@@ -29,11 +31,11 @@ export async function getOidcManager(appKey = 'crm') {
         })
       })
       .catch((error) => {
-        delete managerPromises[appKey]
+        delete managerPromises[cacheKey]
         throw error
       })
   }
-  return managerPromises[appKey]
+  return managerPromises[cacheKey]
 }
 
 export function handleOidcRedirect(manager, appKey = 'crm') {

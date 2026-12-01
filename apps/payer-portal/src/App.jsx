@@ -276,14 +276,57 @@ export function LegacyApp() {
   )
 }
 
+function PortalRoutes() {
+  const navigate = useNavigate()
+  const [handoffAuth, setHandoffAuth] = useState(null)
+
+  const handleNavigateApp = (targetApp, token) => {
+    setHandoffAuth({ app: targetApp, token })
+    navigate(targetApp === 'preidr' ? '/pre-idr' : '/crm')
+  }
+
+  const consumeInitialToken = () => setHandoffAuth(null)
+
+  return (
+    <Routes>
+      <Route
+        path="/pre-idr/*"
+        element={
+          <PreIdrEngineApp
+            initialToken={handoffAuth?.app === 'preidr' ? handoffAuth.token : ''}
+            onConsumeInitialToken={consumeInitialToken}
+            onNavigateApp={handleNavigateApp}
+          />
+        }
+      />
+      <Route
+        path="/crm/*"
+        element={
+          <ClaimLifecycleCRM
+            initialToken={handoffAuth?.app === 'crm' ? handoffAuth.token : ''}
+            onConsumeInitialToken={consumeInitialToken}
+            onNavigateApp={handleNavigateApp}
+          />
+        }
+      />
+      <Route
+        path="*"
+        element={
+          <PreIdrEngineApp
+            initialToken={handoffAuth?.app === 'preidr' ? handoffAuth.token : ''}
+            onConsumeInitialToken={consumeInitialToken}
+            onNavigateApp={handleNavigateApp}
+          />
+        }
+      />
+    </Routes>
+  )
+}
+
 function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="/pre-idr/*" element={<PreIdrEngineApp />} />
-        <Route path="/crm/*" element={<ClaimLifecycleCRM />} />
-        <Route path="*" element={<ClaimLifecycleCRM />} />
-      </Routes>
+      <PortalRoutes />
     </BrowserRouter>
   )
 }

@@ -34,7 +34,7 @@ function start(executable, args, options = {}) {
 }
 
 async function waitFor(url, label) {
-  for (let attempt = 0; attempt < 80; attempt += 1) {
+  for (let attempt = 0; attempt < 160; attempt += 1) {
     try {
       const response = await fetch(url)
       if (response.ok) return response
@@ -93,8 +93,8 @@ async function configureTestOidc(settings) {
 
 async function signInBrowserRole(page, subject) {
   await configureTestOidc({ subject })
-  await page.goto(webBase)
-  await page.getByRole('button', { name: 'Continue with your organization' }).click()
+  await page.goto(`${webBase}/crm`)
+  await page.getByRole('button', { name: 'Sign In', exact: true }).click()
   await page.getByRole('button', { name: 'Refresh', exact: true }).waitFor({ timeout: 10000 })
 }
 
@@ -167,8 +167,16 @@ async function main() {
   })
 
   await page.goto(webBase)
+  await page.locator('.login-screen').waitFor({ timeout: 10000 })
+  assert.equal(await page.getByRole('tab', { name: 'Pre-IDR', exact: true }).getAttribute('aria-selected'), 'true', 'Pre-IDR tab must be selected by default.')
+  await page.locator('.login-brand-panel').getByRole('heading', { name: 'Pre-IDR Engine' }).waitFor()
+  await page.locator('.login-brand-panel').getByText('01 — Dispute Intake').waitFor()
+  assert.equal(await page.locator('.login-brand-panel input, .login-brand-panel button').count(), 0, 'Left partition must contain no authentication inputs or buttons.')
   await page.screenshot({ path: resolve(screenshotDir, '01-login.png'), fullPage: true })
-  await page.getByRole('button', { name: 'Continue with your organization' }).click()
+  await page.getByRole('tab', { name: 'CRM', exact: true }).click()
+  await page.locator('.login-brand-panel').getByRole('heading', { name: 'Payer CRM' }).waitFor()
+  await page.getByRole('heading', { name: 'Sign in to Payer CRM' }).waitFor()
+  await page.getByRole('button', { name: 'Sign In', exact: true }).click()
   try {
     await page.getByRole('button', { name: 'Refresh', exact: true }).waitFor({ timeout: 10000 })
   } catch {
@@ -190,7 +198,7 @@ async function main() {
   console.log('E2E: PKCE sign-in, actor role badge, welcome banner, and dashboard API passed.')
   await page.screenshot({ path: resolve(screenshotDir, '02-command-center.png'), fullPage: true })
 
-  await page.getByRole('button', { name: 'Claims', exact: true }).click()
+  await page.getByRole('button', { name: /Total Claims/ }).click()
   await page.getByRole('button', { name: 'Submit Claim', exact: true }).click()
   const claimNumber = `CRM-E2E-${tenantId.slice(0, 8)}`
   const claimFields = {
@@ -284,7 +292,7 @@ async function main() {
   handoverPreIdrPage.on('pageerror', (error) => handoverPreIdrErrors.push(error.message || error.name))
   await configureTestOidc({ subject: 'browser-e2e-admin' })
   await handoverPreIdrPage.goto(`${webBase}/pre-idr`)
-  await handoverPreIdrPage.getByRole('button', { name: 'Continue with your organization' }).click()
+  await handoverPreIdrPage.getByRole('button', { name: 'Sign In', exact: true }).click()
   await handoverPreIdrPage.locator('nav[aria-label="Pre-IDR navigation"]').waitFor({ timeout: 10000 })
   await handoverPreIdrPage.getByRole('button', { name: 'Handover to CRM', exact: true }).click()
   const preIdrRow1 = handoverPreIdrPage.getByRole('row').filter({ hasText: disputeId }).first()
@@ -304,13 +312,24 @@ async function main() {
   assert.deepEqual(handoverPreIdrErrors, [], 'Pre-IDR page must have no uncaught page errors.')
 
   const pages = [
-    'Claims', 'Disputes', 'Pre-IDR', 'CRM', 'Negotiation', 'IDR', 'Reports', 'Dashboard',
+    ['Negotiations', 'Dispute Negotiation & IDR'],
+    ['Disputes', 'Disputes'],
+    ['IDR Management', 'IDR Management'],
+    ['Notifications', 'Notifications'],
+    ['Payments & EOB', 'Payments & EOB'],
+    ['Reports', 'Reports'],
+    ['Dashboard', 'Dashboard'],
   ]
-  for (const nav of pages) {
+  for (const [nav, heading] of pages) {
     await page.getByRole('button', { name: nav, exact: true }).click()
-    await page.getByRole('heading', { level: 1, name: nav, exact: true }).waitFor()
+    try {
+      await page.getByRole('heading', { level: 1, name: heading, exact: true }).waitFor({ timeout: 8000 })
+    } catch (err) {
+      const h1s = await page.locator('h1').allTextContents().catch(() => [])
+      throw new Error(`Nav ${nav} failed: h1=${h1s.join('|')}; pageErrors=${browserErrors.join('|')}; consoleErrors=${consoleErrors.join('|')}; orig=${err.message}`)
+    }
     await page.getByLabel('Breadcrumb').waitFor()
-    await page.screenshot({ path: resolve(screenshotDir, `screen-${nav.toLowerCase()}.png`), fullPage: false })
+    await page.screenshot({ path: resolve(screenshotDir, `screen-${nav.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`), fullPage: false })
     if (nav === 'Reports') await page.getByText('Negotiation & IDR Outcome Summary', { exact: true }).waitFor()
     if (nav === 'Dashboard') {
       await page.getByText('Pending Actions', { exact: true }).waitFor()
@@ -334,20 +353,11 @@ async function main() {
   await page.getByRole('tab', { name: 'Documents', exact: true }).click()
   await page.getByRole('button', { name: /^Close Dispute Detail/ }).click()
 
-  // Part 6: Pre-IDR Preparation
-  await page.getByRole('button', { name: 'Pre-IDR', exact: true }).click()
-  await page.getByPlaceholder('Search Dispute ID or Provider').fill(claimNumber)
-  await page.locator('tbody tr').last().click()
-  await page.getByLabel('End-to-end dispute workflow').waitFor()
-  await page.getByText('Eligibility Assessment', { exact: true }).first().waitFor()
-  await page.getByText('Deadline & Compliance Review', { exact: true }).first().waitFor()
-  await page.getByText('Similar Case Analysis', { exact: true }).first().waitFor()
-  await page.getByRole('button', { name: /^Close Pre-IDR Workspace/ }).click()
-
   // Part 8: Negotiation Settlement lifecycle
-  await page.getByRole('button', { name: 'Negotiation', exact: true }).click()
+  await page.getByRole('button', { name: 'Negotiations', exact: true }).click()
+  await page.locator('ol[aria-label="Payer CRM negotiation and IDR workflow"]').waitFor()
   await page.getByPlaceholder('Search Dispute ID or Provider').fill(claimNumber)
-  await page.locator('tbody tr').last().click()
+  await page.locator('.lc-panel tbody tr').last().click()
   await page.getByRole('heading', { name: /Dispute Case/ }).waitFor()
   await page.getByText('Pre-IDR Assessment Summary', { exact: true }).waitFor()
   await page.getByText('Negotiation Strategy', { exact: true }).first().waitFor()
@@ -381,7 +391,8 @@ async function main() {
   await page.getByRole('button', { name: /^Close Negotiation Workspace/ }).click()
 
   // Second end-to-end claim -> IDR escalation, authorization, submission, outcome, and closure branch
-  await page.getByRole('button', { name: 'Claims', exact: true }).click()
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click()
+  await page.getByRole('button', { name: /Total Claims/ }).click()
   await page.getByRole('button', { name: 'Submit Claim', exact: true }).click()
   const idrClaimNumber = `CRM-IDR-${tenantId.slice(0, 8)}`
   for (const [label, value] of Object.entries({ ...claimFields, 'Claim number': idrClaimNumber, 'Billed amount': '2000.00' })) {
@@ -435,12 +446,13 @@ async function main() {
 
   // Independent logout: signing out of Pre-IDR must NOT sign out CRM.
   await handoverPreIdrPage.getByRole('button', { name: 'Sign out' }).first().click()
-  await handoverPreIdrPage.getByRole('button', { name: 'Continue with your organization' }).waitFor({ timeout: 10000 })
+  await handoverPreIdrPage.getByRole('button', { name: 'Sign In', exact: true }).waitFor({ timeout: 10000 })
   await handoverPreIdrPage.close()
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await page.locator('nav[aria-label="CRM navigation"]').waitFor()
 
-  await page.getByRole('button', { name: 'Negotiation', exact: true }).click()
+  await page.getByRole('button', { name: 'Negotiations', exact: true }).click()
+  await page.locator('ol[aria-label="Payer CRM negotiation and IDR workflow"]').waitFor()
   await page.getByPlaceholder('Search Dispute ID or Provider').fill(idrClaimNumber)
   await page.locator('tbody tr').last().click()
   await page.getByRole('heading', { name: /Dispute Case/ }).waitFor()
@@ -450,7 +462,7 @@ async function main() {
   await waitForNotice(page, 'Negotiation marked failed; moved to IDR Management.', apiFailures, apiResponses, apiRequests)
   await page.getByRole('button', { name: /^Close Negotiation Workspace/ }).click()
 
-  await page.getByRole('button', { name: 'IDR', exact: true }).click()
+  await page.getByRole('button', { name: 'IDR Management', exact: true }).click()
   await page.getByPlaceholder('Search Dispute ID or Provider').fill(idrClaimNumber)
   await page.locator('tbody tr').last().click()
   await page.getByRole('checkbox', { name: /Human reviewer explicitly authorizes IDR submission/ }).check()
@@ -510,13 +522,13 @@ async function main() {
 
   // A denied OIDC authentication response must return to the clean login screen.
   await page.getByRole('button', { name: 'Sign out', exact: true }).last().click()
-  await page.getByRole('button', { name: 'Continue with your organization' }).waitFor()
+  await page.getByRole('button', { name: 'Sign In', exact: true }).waitFor()
   assert.equal(await page.getByText(claimNumber, { exact: true }).count(), 0, 'Sign-out must clear claim data before another login attempt.')
   for (let attempt = 0; attempt < 40 && apiResponses.length < apiRequests.length; attempt += 1) await delay(100)
   await delay(500)
   const apiCallsBeforeDeniedLogin = apiRequests.length
   await configureTestOidc({ fail_login: true })
-  await page.getByRole('button', { name: 'Continue with your organization' }).click()
+  await page.getByRole('button', { name: 'Sign In', exact: true }).click()
   const deniedLoginAlert = page.getByRole('alert')
   await deniedLoginAlert.waitFor()
   assert.match(await deniedLoginAlert.textContent(), /Sign-in failed\. Check your credentials/)
@@ -536,7 +548,7 @@ async function main() {
     { alias: 'reviewer', subject: 'browser-e2e-reviewer', role: 'REVIEWER', app: 'crm', canPreIdr: false, canCrm: true, submit: false, execute: false, review: true, tenantAdmin: false },
     { alias: 'auditor', subject: 'browser-e2e-auditor', role: 'READ_ONLY_AUDITOR', app: 'crm', canPreIdr: false, canCrm: true, submit: false, execute: false, review: false, tenantAdmin: false },
   ]
-  const expectedCrmNavigation = ['Dashboard', 'Claims', 'Disputes', 'Pre-IDR', 'CRM', 'Negotiation', 'IDR', 'Reports']
+  const expectedCrmNavigation = ['Dashboard', 'Negotiations', 'Disputes', 'IDR Management', 'Notifications', 'Payments & EOB', 'Reports']
   for (const account of roleMatrix) {
     const rolePage = await browser.newPage({ viewport: { width: 1280, height: 800 } })
     const roleErrors = []
@@ -550,21 +562,21 @@ async function main() {
     if (account.app === 'preidr') {
       await configureTestOidc({ subject: account.subject })
       await rolePage.goto(`${webBase}/pre-idr`)
-      await rolePage.getByRole('button', { name: 'Continue with your organization' }).click()
+      await rolePage.getByRole('button', { name: 'Sign In', exact: true }).click()
       await rolePage.locator('nav[aria-label="Pre-IDR navigation"]').waitFor({ timeout: 10000 })
       await rolePage.getByText(new RegExp(account.role)).first().waitFor()
       // Analyst must be denied access to CRM even when navigating directly to /crm.
       await configureTestOidc({ subject: account.subject })
       await rolePage.goto(`${webBase}/crm`)
-      await rolePage.getByRole('button', { name: 'Continue with your organization' }).click()
+      await rolePage.getByRole('button', { name: 'Sign In', exact: true }).click()
       await rolePage.getByRole('alert').filter({ hasText: /Access denied \(403\)/ }).waitFor({ timeout: 10000 })
     } else {
       await signInBrowserRole(rolePage, account.subject)
       await rolePage.getByText(new RegExp(account.role)).first().waitFor()
-      const actualNavigation = await rolePage.locator('nav[aria-label="CRM navigation"] button').allTextContents()
+      const actualNavigation = await rolePage.locator('nav[aria-label="CRM navigation"] button > span:first-child').allTextContents()
       assert.deepEqual(actualNavigation, expectedCrmNavigation,
-        `${account.alias} navigation must match the 8-item continuous Payer Dispute Specialist sidebar.`)
-      await rolePage.getByRole('button', { name: 'Claims', exact: true }).click()
+        `${account.alias} navigation must match the 7-item Payer CRM sidebar.`)
+      await rolePage.getByRole('button', { name: /Total Claims/ }).click()
       assert.equal(await rolePage.getByRole('button', { name: 'Submit Claim', exact: true }).count() > 0, account.submit,
         `${account.alias} claim submission action visibility must match claim:submit.`)
       await rolePage.getByRole('button', { name: 'Disputes', exact: true }).click()
@@ -581,7 +593,7 @@ async function main() {
         // Reviewer/Auditor must be denied access to Pre-IDR even when navigating directly to /pre-idr.
         await configureTestOidc({ subject: account.subject })
         await rolePage.goto(`${webBase}/pre-idr`)
-        await rolePage.getByRole('button', { name: 'Continue with your organization' }).click()
+        await rolePage.getByRole('button', { name: 'Sign In', exact: true }).click()
         await rolePage.getByRole('alert').filter({ hasText: /Access denied \(403\)/ }).waitFor({ timeout: 10000 })
       }
     }
@@ -636,8 +648,8 @@ async function main() {
   const refreshPage = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   const successfulRefreshBefore = (await (await fetch(`${identityIssuer}/status`)).json()).refresh_count
   await configureTestOidc({ subject: 'browser-e2e-admin', token_ttl: 25 })
-  await refreshPage.goto(expiryWebBase)
-  await refreshPage.getByRole('button', { name: 'Continue with your organization' }).click()
+  await refreshPage.goto(`${expiryWebBase}/crm`)
+  await refreshPage.getByRole('button', { name: 'Sign In', exact: true }).click()
   await refreshPage.getByRole('button', { name: 'Refresh', exact: true }).waitFor({ timeout: 10000 })
   let successfulRefreshAfter = successfulRefreshBefore
   for (let attempt = 0; attempt < 120; attempt += 1) {
@@ -668,8 +680,8 @@ async function main() {
   })
   await configureTestOidc({ subject: 'browser-e2e-admin', token_ttl: 68, fail_refresh: true })
   const beforeFailedRefresh = (await (await fetch(`${identityIssuer}/status`)).json()).failed_refresh_count
-  await expiredPage.goto(expiryWebBase)
-  await expiredPage.getByRole('button', { name: 'Continue with your organization' }).click()
+  await expiredPage.goto(`${expiryWebBase}/crm`)
+  await expiredPage.getByRole('button', { name: 'Sign In', exact: true }).click()
   try {
     await expiredPage.getByRole('button', { name: 'Refresh', exact: true }).waitFor({ timeout: 20000 })
   } catch {
@@ -677,7 +689,7 @@ async function main() {
     const visibleButtons = await expiredPage.getByRole('button').allTextContents()
     throw new Error(`expiredPage initial login failed; url=${expiredPage.url()}; alerts=${currentAlerts.join('|')}; buttons=${visibleButtons.join('|')}; expiredOidc=${expiredOidc.join(',')}; console=${expiredConsole.join('||')}; apiRequests=${expiredApiRequests.join(',')}`)
   }
-  await expiredPage.getByRole('button', { name: 'Claims', exact: true }).click()
+  await expiredPage.getByRole('button', { name: 'Disputes', exact: true }).click()
   await expiredPage.getByRole('row').filter({ hasText: claimNumber }).last().waitFor()
   assert.ok(soonExpiredToken, 'Expiry scenario must capture the short-lived signed access token.')
   const tokenExpiry = JSON.parse(Buffer.from(soonExpiredToken.split('.')[1], 'base64url').toString()).exp
@@ -746,7 +758,7 @@ async function main() {
   const devPage = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   const devPageErrors = []
   devPage.on('pageerror', (err) => devPageErrors.push(err.message || err.name))
-  await devPage.goto(`${devWebBase}/?page=Claims`)
+  await devPage.goto(`${devWebBase}/crm?page=Claims`)
   // Unauthenticated direct URL access must always show the username/password login screen
   await devPage.locator('.login-screen').waitFor({ timeout: 10000 })
   await devPage.getByLabel('Email / Username').waitFor()
@@ -809,7 +821,7 @@ async function main() {
   // Application 1 (Pre-IDR Engine) independent login, navigation, and Handover to CRM -> Application 2 (Payer CRM)
   const preIdrPage = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   await preIdrPage.goto(`${devWebBase}/pre-idr`)
-  await preIdrPage.getByText('PRE-IDR ENGINE SIGN IN', { exact: true }).waitFor({ timeout: 10000 })
+  await preIdrPage.getByRole('heading', { name: 'Sign in to Pre-IDR Engine', exact: true }).waitFor({ timeout: 10000 })
   assert.equal(await preIdrPage.getByLabel('Email / Username').inputValue(), '', 'Pre-IDR login Email/Username must be empty.')
   assert.equal(await preIdrPage.getByLabel('Password', { exact: true }).inputValue(), '', 'Pre-IDR login Password must be empty.')
   await preIdrPage.getByLabel('Email / Username').fill(e2eDevUser)
@@ -817,7 +829,7 @@ async function main() {
   await preIdrPage.getByRole('button', { name: 'Sign In', exact: true }).click()
   await preIdrPage.getByRole('heading', { level: 1, name: 'Dashboard', exact: true }).waitFor({ timeout: 10000 })
   const preIdrNav = await preIdrPage.locator('nav[aria-label="Pre-IDR navigation"] button').allTextContents()
-  assert.deepEqual(preIdrNav, ['Dashboard', 'Claim Intake & Analysis', 'Disputes & Documents', 'Pre-IDR Assessment', 'Handover to CRM'])
+  assert.deepEqual(preIdrNav, ['Dashboard', 'Claim Intake', 'Analysis', 'Validation', 'Dispute Preparation', 'Handover to CRM', 'Reports'])
   await preIdrPage.getByRole('button', { name: 'Handover to CRM', exact: true }).click()
   await preIdrPage.getByText('Assessment Summary & Handover to Payer CRM', { exact: true }).waitFor()
   await preIdrPage.screenshot({ path: resolve(screenshotDir, 'app1-preidr-engine.png'), fullPage: false })
@@ -833,16 +845,16 @@ async function main() {
   // Deep-link preservation across OIDC PKCE login (authorized + unauthorized fallback)
   const deepLinkPage = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   await configureTestOidc({ subject: 'browser-e2e-admin' })
-  await deepLinkPage.goto(`${webBase}/?page=Disputes`)
-  await deepLinkPage.getByRole('button', { name: 'Continue with your organization' }).click()
+  await deepLinkPage.goto(`${webBase}/crm?page=Disputes`)
+  await deepLinkPage.getByRole('button', { name: 'Sign In', exact: true }).click()
   await deepLinkPage.getByRole('button', { name: 'Refresh', exact: true }).waitFor({ timeout: 10000 })
   await deepLinkPage.locator('header.lc-topbar h1').filter({ hasText: 'Disputes' }).waitFor({ timeout: 5000 })
   await deepLinkPage.close()
 
   const unauthorizedDeepLinkPage = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   await configureTestOidc({ subject: 'browser-e2e-reviewer' })
-  await unauthorizedDeepLinkPage.goto(`${webBase}/?page=Rule%20Configs`)
-  await unauthorizedDeepLinkPage.getByRole('button', { name: 'Continue with your organization' }).click()
+  await unauthorizedDeepLinkPage.goto(`${webBase}/crm?page=Rule%20Configs`)
+  await unauthorizedDeepLinkPage.getByRole('button', { name: 'Sign In', exact: true }).click()
   await unauthorizedDeepLinkPage.getByRole('button', { name: 'Refresh', exact: true }).waitFor({ timeout: 10000 })
   await unauthorizedDeepLinkPage.locator('header.lc-topbar h1').filter({ hasText: 'Dashboard' }).waitFor({ timeout: 5000 })
   await unauthorizedDeepLinkPage.close()

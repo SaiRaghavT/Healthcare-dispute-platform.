@@ -35,11 +35,11 @@ async function request(path, accessToken, options = {}) {
   return body
 }
 
-export async function loginWithCredentials(username, password) {
+export async function loginWithCredentials(username, password, app = null) {
   const response = await fetch(`${API_BASE_URL}/api/auth/dev-login`, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username, password, ...(app ? { app } : {}) }),
   })
   const body = await response.json().catch(() => ({}))
   if (!response.ok) {

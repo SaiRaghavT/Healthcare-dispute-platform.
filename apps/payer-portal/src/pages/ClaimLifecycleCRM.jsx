@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import NegotiationWorkspace from '../components/NegotiationWorkspace'
+import SplitLoginScreen from '../components/SplitLoginScreen'
 import {
   adjudicateClaim,
   authorizeCaseIdr,
@@ -19,7 +20,6 @@ import {
   getWorkflowResult,
   getWorkflowReview,
   initiateClaimDispute,
-  loginWithCredentials,
   openCaseNegotiation,
   recordCaseIdrOutcome,
   recordCaseSettlement,
@@ -209,10 +209,7 @@ function Modal({ open, title, subtitle, onClose, children }) {
   )
 }
 
-export default function ClaimLifecycleCRM() {
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
+export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialToken, onNavigateApp, standalone = false } = {}) {
   const [token, setToken] = useState('')
   const [oidcReady, setOidcReady] = useState(false)
   const [autoConnecting, setAutoConnecting] = useState(true)
@@ -264,7 +261,7 @@ export default function ClaimLifecycleCRM() {
   const hasPermission = (perm) => Boolean(actorProfile?.permissions?.includes(perm))
   const clearWorkspace = () => {
     setCrmSessionActive(false)
-    setToken(''); setUsername(''); setPassword(''); setShowPassword(false); setActorProfile(null)
+    setToken(''); setActorProfile(null)
     setClaims([]); setPayments([]); setRemittances([]); setDisputes([]); setCases([]); setCaseDetail(null)
     setDashboard(null); setLlmStatus(null)
     setSelectedId(''); setSelectedClaim(null); setSelectedDispute(null); setWorkflowResult(null); setReview(null)
@@ -435,35 +432,33 @@ export default function ClaimLifecycleCRM() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const signIn = async () => {
-    setBusy(true); setError('')
-    try {
-      const manager = await getOidcManager()
-      if (!manager) throw new Error('OIDC sign-in is not configured for this deployment.')
-      manager.startSilentRenew()
-      await manager.signinRedirect()
-    } catch (requestError) { setError(errorMessage(requestError)); setBusy(false) }
-  }
+  useEffect(() => {
+    if (!initialToken || token) return
+    let active = true
+    refreshAll(initialToken)
+      .then(() => {
+        if (!active) return
+        setToken(initialToken)
+        onConsumeInitialToken?.()
+      })
+      .catch((requestError) => {
+        if (active) setError(errorMessage(requestError))
+      })
+      .finally(() => {
+        if (active) setAutoConnecting(false)
+      })
+    return () => { active = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialToken])
 
-  const connect = async (event) => {
-    event.preventDefault()
-    if (busy) return
-    const trimmedUser = username.trim()
-    if (!trimmedUser || !password) return setError('Enter your username and password.')
-    setBusy(true); setError('')
-    try {
-      const auth = await loginWithCredentials(trimmedUser, password)
-      if (!auth?.access_token) throw new Error('Invalid username or password. Please try again.')
-      await refreshAll(auth.access_token)
-      setToken(auth.access_token)
-      setUsername('')
-      setPassword('')
-      setNotice('Signed in to your payer workspace.')
-    } catch (requestError) {
-      setError(errorMessage(requestError))
-    } finally {
-      setBusy(false)
+  const handleCredentialSuccess = async ({ app, token: newToken }) => {
+    if (app === 'preidr' && onNavigateApp) {
+      onNavigateApp('preidr', newToken)
+      return
     }
+    await refreshAll(newToken)
+    setToken(newToken)
+    setNotice('Signed in to your payer workspace.')
   }
 
   const disconnect = () => {
@@ -758,83 +753,29 @@ export default function ClaimLifecycleCRM() {
 
   const visibleNavItems = actorProfile
     ? NAV_ITEMS.filter((item) => {
-      const requiredPermission = ['Claims', 'Reports'].includes(item.id) ? 'claim:read' : 'workflow:read'
+      const requiredPermission = ['Payments', 'Reports'].includes(item.id) ? 'claim:read' : 'workflow:read'
       return hasPermission(requiredPermission)
     })
     : []
+  const notificationCount = cases.filter((c) => ['COUNTEROFFER_PENDING', 'FAILED'].includes(c.negotiationStatus)).length
 
   if (!token) {
     return (
-      <main className="login-screen">
-        <section className="login-brand-panel" aria-label="Payer CRM introduction">
-          <div className="login-brand"><span className="lc-mark">H</span><div><strong>Healthcare Disputes</strong><small>Payer operations platform</small></div></div>
-          <div className="login-welcome">
-            <p className="login-kicker">PAYER COMMAND CENTER</p>
-            <h1>Welcome back</h1>
-            <p>Manage claims, payment decisions, and provider disputes in one secure workspace.</p>
-          </div>
-          <p className="login-security">Secure access for authorized payer organization members.</p>
-        </section>
-        <section className="login-form-panel" aria-label="Sign in">
-          <div className="login-form-card">
-            <span className="login-overline">SIGN IN</span>
-            <h2>Access your workspace</h2>
-            <p>Your organization verifies your identity and access.</p>
-            {autoConnecting ? <div className="login-loading" role="status"><span className="login-spinner" />Checking secure sign-in…</div> : oidcReady ? (
-              <button className="lc-button primary login-submit" type="button" onClick={signIn} disabled={busy}>
-                {busy ? 'Redirecting to your organization…' : 'Continue with your organization'}
-              </button>
-            ) : (
-              <form className="login-fallback" autoComplete="off" onSubmit={connect}>
-                <label>
-                  Email / Username
-                  <input
-                    type="text"
-                    name="crm-username"
-                    autoComplete="off"
-                    value={username}
-                    onChange={(event) => setUsername(event.target.value)}
-                    placeholder="Enter your email or username"
-                  />
-                </label>
-                <div className="login-field">
-                  <label htmlFor="login-password">Password</label>
-                  <div className="login-token-wrap">
-                    <input
-                      id="login-password"
-                      name="crm-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      value={password}
-                      onChange={(event) => setPassword(event.target.value)}
-                      placeholder="Enter your password"
-                    />
-                    <button
-                      type="button"
-                      className="login-token-toggle"
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      onClick={() => setShowPassword((prev) => !prev)}
-                    >
-                      {showPassword ? 'Hide' : 'Show'}
-                    </button>
-                  </div>
-                </div>
-                <button className="lc-button primary login-submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign In'}</button>
-              </form>
-            )}
-            {error ? <div className="lc-alert error" role="alert">{error}</div> : null}
-            <div className="login-divider" />
-            <small className="login-footnote">Access is limited by your organization, role, and permissions.</small>
-          </div>
-        </section>
-      </main>
+      <SplitLoginScreen
+        defaultApp="crm"
+        oidcReady={oidcReady}
+        autoConnecting={autoConnecting}
+        externalError={error}
+        onCredentialSuccess={handleCredentialSuccess}
+        standaloneApp={standalone ? 'crm' : null}
+      />
     )
   }
 
   return (
     <div className="lc-shell">
       <aside className="lc-sidebar">
-        <div className="lc-brand"><span className="lc-mark">H</span><div><strong>Healthcare Disputes</strong><small>Payer Dispute Specialist</small></div></div>
+        <div className="lc-brand"><span className="lc-mark">H</span><div><strong>Payer CRM</strong><small>Negotiation, IDR &amp; Payment</small></div></div>
         <nav aria-label="CRM navigation">
           {visibleNavItems.map((item) => (
             <button
@@ -844,7 +785,8 @@ export default function ClaimLifecycleCRM() {
               aria-current={activePage === item.id ? 'page' : undefined}
               onClick={() => switchPage(item.id)}
             >
-              {item.label}
+              <span>{item.label}</span>
+              {item.id === 'Notifications' && notificationCount > 0 ? <span className="lc-nav-badge">{notificationCount}</span> : null}
             </button>
           ))}
         </nav>
@@ -877,9 +819,9 @@ export default function ClaimLifecycleCRM() {
         <header className="lc-topbar">
           <div>
             <nav aria-label="Breadcrumb" className="lc-breadcrumb">
-              PAYER CRM <span>/</span> Payer Dispute Specialist <span>/</span> <strong>{activePage}</strong>
+              PAYER CRM <span>/</span> Payer Dispute Specialist <span>/</span> <strong>{NAV_ITEMS.find((n) => n.id === activePage)?.label || activePage}</strong>
             </nav>
-            <h1>{activePage}</h1>
+            <h1>{activePage === 'Negotiation' ? 'Dispute Negotiation & IDR' : (NAV_ITEMS.find((n) => n.id === activePage)?.label || activePage)}</h1>
             {pageMeta.description ? <p className="lc-page-desc">{pageMeta.description}</p> : null}
           </div>
           <div className="lc-top-actions">
@@ -1847,8 +1789,134 @@ export default function ClaimLifecycleCRM() {
             </>
           ) : null}
 
-          {token && activePage === 'Negotiation' ? (
+          {token && activePage === 'Negotiation' ? (() => {
+            const activeCaseSummary = caseDetail?.case || cases[0] || null
+            const activeDisputeObj = activeCaseSummary ? disputes.find((d) => d.id === activeCaseSummary.disputeId) : null
+            const activeClaimObj = activeCaseSummary ? claims.find((c) => c.id === activeCaseSummary.claimRecordId || c.claim_number === activeCaseSummary.claimId) : null
+            const activePayObj = activeClaimObj ? payments.find((p) => p.claim_id === activeClaimObj.id) : null
+            const sameCaseDetail = Boolean(caseDetail?.case?.disputeId && activeCaseSummary?.disputeId && caseDetail.case.disputeId === activeCaseSummary.disputeId)
+            const activeOffers = sameCaseDetail ? (caseDetail.offers || []) : []
+            const activeComms = sameCaseDetail ? (caseDetail.communications || []) : []
+            const crmStep = !activeCaseSummary ? 1
+              : activeCaseSummary.negotiationStatus === 'CLOSED' ? 7
+                : activeCaseSummary.idrStatus === 'SUBMITTED' ? 6
+                  : activeCaseSummary.idrStatus === 'AUTHORIZED' ? 5
+                    : ['READINESS_PENDING', 'ASSESSMENT_PENDING'].includes(activeCaseSummary.idrStatus) ? 4
+                      : ['OPEN', 'COUNTEROFFER_PENDING'].includes(activeCaseSummary.negotiationStatus) ? 2
+                        : 1
+            const CRM_STEPS = [
+              { id: 1, label: 'Case Review' },
+              { id: 2, label: 'Negotiation' },
+              { id: 3, label: '30-Day Tracking' },
+              { id: 4, label: 'IDR Readiness' },
+              { id: 5, label: 'IDR Selection (4 Days)' },
+              { id: 6, label: 'EOB Submission' },
+              { id: 7, label: 'Judgment & Payment' },
+            ]
+            const billedVal = activeClaimObj?.total_billed ?? activeCaseSummary?.billedAmount
+            const allowedVal = activePayObj?.allowed_amount ?? activePayObj?.amount ?? activeCaseSummary?.allowedAmount
+            const paidVal = activePayObj?.amount ?? activeCaseSummary?.paidAmount
+            const disputedVal = activeCaseSummary?.amount ?? activeDisputeObj?.amount
+            return (
             <>
+              <ol className="wf-stepper" aria-label="Payer CRM negotiation and IDR workflow">
+                {CRM_STEPS.map((step) => (
+                  <li key={step.id} className={`wf-step ${step.id < crmStep ? 'done' : step.id === crmStep ? 'active' : ''}`}>
+                    <span className="wf-step-circle">{step.id < crmStep ? '✓' : step.id}</span>
+                    <span className="wf-step-label">{step.label}</span>
+                  </li>
+                ))}
+              </ol>
+
+              {activeCaseSummary ? (
+                <>
+                  <div className="wf-three-grid">
+                    <article className="wf-card">
+                      <h3>Dispute Overview</h3>
+                      <div className="wf-kv-list">
+                        <div className="wf-kv-row"><span>Dispute ID</span><strong>{activeCaseSummary.disputeId}</strong></div>
+                        <div className="wf-kv-row"><span>Claim ID</span><strong>{activeCaseSummary.claimId}</strong></div>
+                        <div className="wf-kv-row"><span>Provider</span><strong>{activeCaseSummary.provider}</strong></div>
+                        <div className="wf-kv-row"><span>Billed Amount</span><strong>{billedVal !== undefined ? `$${Number(billedVal).toFixed(2)}` : '—'}</strong></div>
+                        <div className="wf-kv-row"><span>Allowed Amount</span><strong>{allowedVal !== undefined ? `$${Number(allowedVal).toFixed(2)}` : '—'}</strong></div>
+                        <div className="wf-kv-row"><span>Paid Amount</span><strong>{paidVal !== undefined ? `$${Number(paidVal).toFixed(2)}` : '—'}</strong></div>
+                        <div className="wf-kv-row highlight"><span>Disputed Amount</span><strong>{disputedVal !== undefined ? `$${Number(disputedVal).toFixed(2)}` : '—'}</strong></div>
+                        <div className="wf-kv-row"><span>Status</span><Status value={activeCaseSummary.negotiationStatus} /></div>
+                      </div>
+                    </article>
+
+                    <article className="wf-card">
+                      <h3>Negotiation – Exchange of Amounts (Bidding)</h3>
+                      {activeOffers.length ? (
+                        <table className="data-table">
+                          <thead><tr><th>Round</th><th>Proposed By</th><th>Proposed Amount</th><th>Response</th><th>Date</th></tr></thead>
+                          <tbody>
+                            {activeOffers.map((offer, idx) => (
+                              <tr key={offer.id || idx}>
+                                <td>{idx + 1}</td>
+                                <td>{offer.actorRole || offer.actor || 'Payer'}</td>
+                                <td><strong>${Number(offer.amount || 0).toFixed(2)}</strong></td>
+                                <td><Status value={offer.status || 'PENDING'} /></td>
+                                <td>{formatShortTimestamp(offer.createdAt)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      ) : (
+                        <p className="lc-muted" style={{ margin: 0 }}>
+                          {activeCaseSummary.lastPayerOffer || activeCaseSummary.lastProviderOffer
+                            ? `Last Payer Offer: $${activeCaseSummary.lastPayerOffer || '—'} · Last Provider Counteroffer: $${activeCaseSummary.lastProviderOffer || '—'}`
+                            : 'Select a case or open the Negotiation Workspace below to record offers and counteroffers.'}
+                        </p>
+                      )}
+                      <div style={{ display: 'flex', gap: '.65rem', marginTop: 'auto', flexWrap: 'wrap' }}>
+                        <button type="button" className="lc-button login-turquoise-btn" onClick={() => { setNegotiationTab('offers'); selectCase(activeCaseSummary.disputeId, false) }}>
+                          {activeCaseSummary.lastProviderOffer ? `Accept $${activeCaseSummary.lastProviderOffer}` : 'Manage Settlement'}
+                        </button>
+                        <button type="button" className="lc-button secondary" onClick={() => { setNegotiationTab('offers'); selectCase(activeCaseSummary.disputeId, false) }}>
+                          Make Counteroffer
+                        </button>
+                      </div>
+                    </article>
+
+                    <article className="wf-card">
+                      <h3>Timeline &amp; Next Steps</h3>
+                      <ul className="wf-timeline">
+                        <li className={`wf-timeline-item ${crmStep >= 2 ? 'done' : ''}`}><span className="wf-timeline-dot">{crmStep >= 2 ? '✓' : ''}</span><div><strong>Negotiation Started</strong><div className="lc-muted">{formatShortTimestamp(activeCaseSummary.handoffUpdatedAt)}</div></div></li>
+                        <li className={`wf-timeline-item ${crmStep === 2 || crmStep === 3 ? 'active' : crmStep > 3 ? 'done' : ''}`}><span className="wf-timeline-dot">{crmStep > 3 ? '✓' : ''}</span><div><strong>30-Day Tracking</strong><div className="lc-muted">{activeDisputeObj?.deadline ? `Deadline: ${activeDisputeObj.deadline}` : 'Active tracking window'}</div></div></li>
+                        <li className={`wf-timeline-item ${crmStep === 4 ? 'active' : crmStep > 4 ? 'done' : ''}`}><span className="wf-timeline-dot">{crmStep > 4 ? '✓' : ''}</span><div><strong>IDR Readiness (if no agreement)</strong></div></li>
+                        <li className={`wf-timeline-item ${crmStep === 5 ? 'active' : crmStep > 5 ? 'done' : ''}`}><span className="wf-timeline-dot">{crmStep > 5 ? '✓' : ''}</span><div><strong>IDR Selection – Provider/Payer (4 days)</strong></div></li>
+                        <li className={`wf-timeline-item ${crmStep === 6 ? 'active' : crmStep > 6 ? 'done' : ''}`}><span className="wf-timeline-dot">{crmStep > 6 ? '✓' : ''}</span><div><strong>EOB Submission to IDR</strong></div></li>
+                        <li className={`wf-timeline-item ${crmStep >= 7 ? 'done' : ''}`}><span className="wf-timeline-dot">{crmStep >= 7 ? '✓' : ''}</span><div><strong>IDR Judgment &amp; Payment</strong></div></li>
+                      </ul>
+                    </article>
+                  </div>
+
+                  <div className="wf-bottom-grid">
+                    <article className="wf-card">
+                      <h3>Provider Notifications</h3>
+                      <p className="lc-muted" style={{ margin: 0 }}>
+                        {activeComms[0]?.message || (activeCaseSummary.negotiationStatus === 'COUNTEROFFER_PENDING' ? 'Provider submitted counteroffer / response for review.' : 'No new provider alerts for this case.')}
+                      </p>
+                    </article>
+                    <article className="wf-card">
+                      <h3>IDR Readiness</h3>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto' }}>
+                        <span>Status: <Status value={activeCaseSummary.idrStatus || 'NOT_REQUIRED'} /></span>
+                        <button type="button" className="lc-button secondary" onClick={() => switchPage('IDR')}>Prepare for IDR</button>
+                      </div>
+                    </article>
+                    <article className="wf-card">
+                      <h3>EOB &amp; Final Payment</h3>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto' }}>
+                        <span>Fulfillment: <Status value={activeCaseSummary.fulfillmentStatus || 'NOT_APPLICABLE'} /></span>
+                        <button type="button" className="lc-button secondary" onClick={() => switchPage('Payments')}>Process Payment</button>
+                      </div>
+                    </article>
+                  </div>
+                </>
+              ) : null}
+
               <article className="lc-panel">
                 <div className="lc-panel-head">
                   <div>
@@ -1947,7 +2015,8 @@ export default function ClaimLifecycleCRM() {
                 ) : null}
               </Drawer>
             </>
-          ) : null}
+            )
+          })() : null}
 
           {token && activePage === 'IDR' ? (
             <>
@@ -2091,14 +2160,77 @@ export default function ClaimLifecycleCRM() {
             </>
           ) : null}
 
+          {token && activePage === 'Notifications' ? (
+            <article className="lc-panel">
+              <div className="lc-panel-head">
+                <div>
+                  <h2>Provider Notifications &amp; Follow-Ups</h2>
+                  <p className="lc-muted" style={{ margin: 0 }}>Track provider counteroffers, IDR escalations, and specialist follow-up items across handed-over CRM cases.</p>
+                </div>
+              </div>
+              <DataTable
+                headers={['Dispute ID', 'Claim ID', 'Provider', 'Negotiation Status', 'IDR Status', 'Updated', 'Action']}
+                rows={cases.map((item) => (
+                  <tr key={item.disputeId} onClick={() => { setNegotiationTab('discussion'); selectCase(item.disputeId, false); switchPage('Negotiation') }}>
+                    <td><strong>{item.disputeId}</strong></td>
+                    <td>{item.claimId}</td>
+                    <td>{item.provider}</td>
+                    <td><Status value={item.negotiationStatus} /></td>
+                    <td><Status value={item.idrStatus} /></td>
+                    <td>{formatShortTimestamp(item.handoffUpdatedAt)}</td>
+                    <td><button type="button" className="lc-button secondary">Open Thread</button></td>
+                  </tr>
+                ))}
+              />
+            </article>
+          ) : null}
+
+          {token && activePage === 'Payments' ? (
+            <div className="lc-two-col">
+              <article className="lc-panel">
+                <h2>Settlement &amp; IDR Payment Fulfillment</h2>
+                <DataTable
+                  headers={['Dispute ID', 'Provider', 'Settlement Amount', 'Fulfillment', 'Case Status', 'Action']}
+                  rows={cases.map((item) => (
+                    <tr key={item.disputeId} onClick={() => { selectCase(item.disputeId, false); switchPage('Negotiation') }}>
+                      <td><strong>{item.disputeId}</strong></td>
+                      <td>{item.provider}</td>
+                      <td>{item.settlementAmount ? `$${item.settlementAmount}` : '—'}</td>
+                      <td><Status value={item.fulfillmentStatus || 'NOT_APPLICABLE'} /></td>
+                      <td><Status value={item.negotiationStatus} /></td>
+                      <td><button type="button" className="lc-button secondary">Manage</button></td>
+                    </tr>
+                  ))}
+                />
+              </article>
+              <article className="lc-panel">
+                <h2>Processed Payments &amp; EOB / Remittances</h2>
+                <DataTable
+                  headers={['Claim ID', 'Amount Paid', 'Status', 'Remittance']}
+                  rows={payments.map((p) => {
+                    const rem = remittances.find((r) => r.claim_id === p.claim_id)
+                    return (
+                      <tr key={p.id}>
+                        <td><strong>{p.claim_number || p.claim_id}</strong></td>
+                        <td>${Number(p.amount || 0).toFixed(2)}</td>
+                        <td><Status value={p.status || 'RECORDED'} /></td>
+                        <td>{rem ? 'EOB Generated' : 'Pending'}</td>
+                      </tr>
+                    )
+                  })}
+                />
+              </article>
+            </div>
+          ) : null}
+
           {token && activePage === 'Reports' ? <>
             <div className="lc-metrics" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }}>
               {[
-                { label: 'Total Claims', value: dashboard?.claims ?? claims.length, onClick: () => { setStatusFilter('ALL'); switchPage('Claims') } },
+                { label: 'Handed-Over Cases', value: cases.length, onClick: () => { setDisputeFilter('ALL'); switchPage('Disputes') } },
                 { label: 'Active Disputes', value: openDisputesCount, onClick: () => { setDisputeFilter('ALL'); switchPage('Disputes') } },
-                { label: 'In Pre-IDR', value: inPreIdrCount, onClick: () => { setPreIdrFilter('IN_PROGRESS'); switchPage('Pre-IDR') } },
                 { label: 'In Negotiation', value: inNegotiationCount, onClick: () => { setNegotiationFilter('IN_NEGOTIATION'); switchPage('Negotiation') } },
-                { label: 'Completed Resolutions', value: completedResolutionsCount, onClick: () => { setIdrFilter('ALL'); switchPage('IDR') } },
+                { label: 'In IDR', value: inIdrCount, onClick: () => { setIdrFilter('ALL'); switchPage('IDR') } },
+                { label: 'Completed Resolutions', value: completedResolutionsCount, onClick: () => { setIdrFilter('ALL'); switchPage('Payments') } },
               ].map((m) => (
                 <button type="button" className="lc-metric clickable" key={m.label} onClick={m.onClick}>
                   <span>{m.label}</span>
