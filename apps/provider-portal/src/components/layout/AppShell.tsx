@@ -80,27 +80,27 @@ export function AppShell({ user, onLogout }: { user: PortalUser; onLogout: () =>
     else go({ screen: tab === 'dashboard' ? 'dashboard' : 'queue', claim: undefined });
   }
 
-  return <div className="min-h-screen bg-slate-50 text-slate-900">
+  return <div className="portal-shell min-h-screen">
     <a href="#workspace-content" className="sr-only focus:not-sr-only focus:block focus:p-3">Skip to workspace</a>
-    <header className="border-b border-slate-200 bg-white">
+    <header className="portal-header">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-8">
         <div className="flex items-center gap-3">
-          <div className="rounded-xl bg-[#0c2340] p-2 text-white"><Shield size={20} aria-hidden="true" /></div>
-          <div><p className="font-bold text-[#0c2340]">Provider Pre-IDR</p>
-            <p className="text-xs text-slate-600">{user.display_name || user.email}</p></div>
+          <div className="portal-brand-icon rounded-xl p-2"><Shield size={20} aria-hidden="true" /></div>
+          <div><p className="portal-brand">Pre IDR Engine</p>
+            <p className="portal-user text-xs">{user.display_name || user.email}</p></div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {organization && organizations && organizations.length > 1 && <label className="text-sm font-semibold">
             <span className="sr-only">Provider organization</span>
-            <select value={organization.id} onChange={event => switchOrganization(event.target.value)} className="max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
+            <select value={organization.id} onChange={event => switchOrganization(event.target.value)} className="portal-org-select max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2">
               {organizations.map(org => <option key={org.id} value={org.id}>{org.name}</option>)}
             </select>
           </label>}
           {organization && organizations?.length === 1 && <p className="text-sm font-semibold">{organization.name}</p>}
-          <button type="button" className={linkStyle + ' text-slate-700 hover:bg-slate-100'} onClick={onLogout}><LogOut size={16} aria-hidden="true" /> Sign out</button>
+          <button type="button" className={linkStyle + ' portal-header-action'} onClick={onLogout}><LogOut size={16} aria-hidden="true" /> Sign out</button>
         </div>
       </div>
-      {organization && <nav aria-label="Workspace" className="mx-auto flex max-w-7xl flex-wrap gap-2 px-4 pb-3 sm:px-8">
+      {organization && <nav aria-label="Workspace" className="portal-nav mx-auto flex max-w-7xl flex-wrap gap-2 px-4 pb-3 sm:px-8">
         {([{ screen: 'queue', label: 'Work Queue', Icon: ClipboardList },
           { screen: 'case', label: 'Case Review', Icon: FileCheck2 },
           { screen: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard }] as const).map(({ screen, label, Icon }) => {
@@ -112,13 +112,14 @@ export function AppShell({ user, onLogout }: { user: PortalUser; onLogout: () =>
               event.preventDefault();
               go({ screen, claim: undefined });
             }}
-            className={linkStyle + (active ? ' bg-blue-50 text-[#003883]' : ' text-slate-600 hover:bg-slate-100')}>
+            className={linkStyle}>
             <Icon size={17} aria-hidden="true" /> {label}
           </a>;
         })}
       </nav>}
     </header>
-    <main id="workspace-content" className="mx-auto max-w-7xl p-4 sm:p-8" tabIndex={-1}>
+    <main id="workspace-content" className="portal-content mx-auto max-w-7xl p-4 sm:p-8" tabIndex={-1}>
+      <div className="portal-view" key={route.screen}>
       {error && <div role="alert"><p>{error}</p><button className={linkStyle} onClick={() => { setError(''); setAttempt(value => value + 1); }}>Retry loading organizations</button></div>}
       {!organizations && !error && <p role="status">Loading your provider organizations…</p>}
       {organizations?.length === 0 && <p role="status">Your account has no active provider organization. Contact your administrator.</p>}
@@ -126,7 +127,7 @@ export function AppShell({ user, onLogout }: { user: PortalUser; onLogout: () =>
         <h1 className="text-xl font-bold">Choose a provider organization</h1>
         {route.org && <p role="alert" className="mt-2 text-sm text-rose-800">The organization in this link is unavailable to your account.</p>}
         <ul className="mt-3 space-y-2">{organizations?.map(org => <li key={org.id}>
-          <button className={linkStyle + ' w-full border border-slate-200 text-[#003883] hover:bg-blue-50'} onClick={() => switchOrganization(org.id)}>{org.name}</button>
+          <button className={linkStyle + ' w-full border border-slate-200 text-portal-accent hover:bg-blue-50'} onClick={() => switchOrganization(org.id)}>{org.name}</button>
         </li>)}</ul>
       </section>}
       {organization && <>
@@ -142,7 +143,7 @@ export function AppShell({ user, onLogout }: { user: PortalUser; onLogout: () =>
             onCase={() => go({ screen: 'case' })} />}
         {route.screen === 'dashboard' && <DashboardView key={organization.id} selectedHospitalId={organization.id} onNavigate={openDashboardTarget} />}
         {route.screen === 'case' && <section className="mx-auto max-w-6xl space-y-4">
-          <h1 className="text-3xl font-bold text-[#0c2340]">Case Review &amp; CRM Handoff</h1>
+          <h1 className="text-3xl font-bold text-portal-ink">Case Review &amp; CRM Handoff</h1>
           {route.claim && <div className="flex flex-wrap gap-2">
             <button className={linkStyle + ' border border-slate-300'} onClick={() => go({ screen: 'claim' })}>Open claim and evidence</button>
             <button className={linkStyle + ' border border-slate-300'} onClick={() => go({ claim: undefined })}>Choose another claim</button>
@@ -156,6 +157,7 @@ export function AppShell({ user, onLogout }: { user: PortalUser; onLogout: () =>
           </section>
         </section>}
       </>}
+      </div>
     </main>
   </div>;
 }

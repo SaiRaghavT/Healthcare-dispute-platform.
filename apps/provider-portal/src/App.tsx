@@ -52,7 +52,7 @@ function App() {
     {logoutError && <p role="alert" className="bg-red-50 px-6 py-2 text-red-800">{logoutError}</p>}
     <AppShell user={currentUser} onLogout={() => { void logout(); }} />
   </>;
-  return <div className="min-h-screen w-full bg-[#f4f8fe]">
+  return <div className="min-h-screen w-full bg-slate-100">
     {sessionExpired && <p role="status" className="bg-blue-50 px-4 py-3 text-center text-sm text-blue-900">Your session ended. Sign in to return to your workspace.</p>}
     <LoginPage onLoginSuccess={user => { setSessionExpired(false); setCurrentUser(user); }} />
   </div>;

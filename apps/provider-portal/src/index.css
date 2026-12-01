@@ -1,4 +1,31 @@
+@import url("https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..700&family=Newsreader:opsz,wght@6..72,500..600&display=swap");
 @import "tailwindcss";
+
+@theme {
+  --font-sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
+  --color-portal-ink: #161b33;
+  --color-portal-accent: #3050e0;
+  --color-portal-accent-hover: #2441c4;
+  --color-slate-50: #f4f5fa;
+  --color-slate-100: #eef1f9;
+  --color-slate-200: #dce1ee;
+  --color-slate-300: #c5cce0;
+  --color-slate-400: #8590ae;
+  --color-slate-500: #626e91;
+  --color-slate-600: #515d81;
+  --color-slate-700: #3c4667;
+  --color-slate-800: #2a3351;
+  --color-slate-900: #161b33;
+  --color-blue-50: #eef1ff;
+  --color-blue-100: #e2e8ff;
+  --color-blue-200: #ccd5fc;
+  --color-blue-500: #536cf0;
+  --color-blue-600: #3050e0;
+  --color-blue-700: #2441c4;
+  --color-blue-800: #21369c;
+  --color-blue-900: #1c2a74;
+}
 
 @layer base {
   *,
@@ -12,12 +39,53 @@
     margin: 0;
     padding: 0;
     min-height: 100%;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    color: #1e293b;
-    background-color: #f7faff;
+    font-family: var(--font-sans);
+    color: var(--color-portal-ink);
+    background-color: var(--color-slate-100);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+}
+
+:root {
+  --portal-gradient: linear-gradient(160deg, #1c2762, #0f1738);
+}
+
+.portal-shell {
+  background: radial-gradient(ellipse 44rem 18rem at 95% 0%, #e1e7fb, transparent), var(--color-slate-100);
+  color: var(--color-portal-ink);
+}
+
+.portal-header {
+  color: #eef1fb;
+  background: radial-gradient(ellipse at 15% -25%, #424f99, transparent 55%), var(--portal-gradient);
+}
+
+.portal-brand { font: 600 1.25rem/1.2 var(--font-serif); }
+.portal-brand-icon { border: 1px solid #ffffff26; background: #ffffff18; color: #dbe3ff; }
+.portal-user { color: #c8d2fa; }
+.portal-org-select { color: var(--color-portal-ink); }
+.portal-header-action { color: #eef1fb; }
+.portal-header-action:hover { background: #ffffff18; }
+.portal-nav a { color: #dce3ff; }
+.portal-nav a:hover { background: #ffffff18; }
+.portal-nav a[aria-current="page"] { background: #e7ecff; color: var(--color-portal-accent-hover); }
+.portal-content :is(h1, h2:not(.tracking-wider)) { font-family: var(--font-serif); font-weight: 600; }
+.portal-content :focus-visible { outline: 2px solid var(--color-portal-accent); outline-offset: 2px; }
+.portal-header :focus-visible { outline: 2px solid #c4d0ff; outline-offset: 2px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .portal-view { animation: portal-view-enter .26s ease-out both; }
+  .portal-nav a, .portal-header-action { transition: background-color .16s ease, color .16s ease; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portal-shell *, .portal-shell *::before, .portal-shell *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+
+@keyframes portal-view-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 /* Custom Chevron Stepper Clip-Paths */

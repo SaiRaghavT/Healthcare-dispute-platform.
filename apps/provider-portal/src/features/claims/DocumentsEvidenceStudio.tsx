@@ -361,8 +361,8 @@ export function DocumentsEvidenceStudio({
       <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-2.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-black text-[#0c2340] flex items-center gap-1.5 uppercase tracking-wide">
-              <Paperclip className="w-4 h-4 text-[#003883]" />
+            <h3 className="text-sm font-black text-portal-ink flex items-center gap-1.5 uppercase tracking-wide">
+              <Paperclip className="w-4 h-4 text-portal-accent" />
               Documents & Evidentiary Records (A08 Intake & A09 Intelligence)
             </h3>
             <p className="text-slate-500 text-xs mt-0.5">
@@ -372,7 +372,7 @@ export function DocumentsEvidenceStudio({
           </div>
           <div className="flex items-center gap-2 self-start sm:self-auto">
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border border-slate-200 bg-slate-50 text-slate-700">
-              <Layers className="w-3.5 h-3.5 text-[#003883]" />
+              <Layers className="w-3.5 h-3.5 text-portal-accent" />
               A08 Intake → A09 Intelligence
             </span>
             <button
@@ -419,7 +419,7 @@ export function DocumentsEvidenceStudio({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h4 className="font-bold text-slate-800 flex items-center gap-1.5 text-xs">
-              <Upload className="w-4 h-4 text-[#003883]" />
+              <Upload className="w-4 h-4 text-portal-accent" />
               Attach Evidentiary Documents (Agent A08)
             </h4>
             <p className="text-[11px] text-slate-500 mt-0.5">
@@ -432,7 +432,7 @@ export function DocumentsEvidenceStudio({
             <select
               value={selectedCategory}
               onChange={(e) => setSelectedCategory(e.target.value as DocumentCategory)}
-              className="text-xs bg-white border border-slate-200 rounded-lg p-1.5 font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#003883]"
+              className="text-xs bg-white border border-slate-200 rounded-lg p-1.5 font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-portal-accent"
             >
               {Object.entries(DOCUMENT_CATEGORY_LABELS).map(([cat, label]) => (
                 <option key={cat} value={cat}>
@@ -450,8 +450,8 @@ export function DocumentsEvidenceStudio({
           onDrop={handleDrop}
           onClick={() => fileInputRef.current?.click()}
           className={`border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-all ${isDragging
-              ? 'border-[#003883] bg-blue-50/70 scale-[1.01]'
-              : 'border-slate-300 bg-white hover:border-[#003883] hover:bg-slate-50/50'
+              ? 'border-portal-accent bg-blue-50/70 scale-[1.01]'
+              : 'border-slate-300 bg-white hover:border-portal-accent hover:bg-slate-50/50'
             }`}
         >
           <input
@@ -463,12 +463,12 @@ export function DocumentsEvidenceStudio({
             className="hidden"
           />
           <div className="flex flex-col items-center justify-center space-y-2">
-            <div className="w-10 h-10 rounded-full bg-blue-50 text-[#003883] flex items-center justify-center">
+            <div className="w-10 h-10 rounded-full bg-blue-50 text-portal-accent flex items-center justify-center">
               <Upload className="w-5 h-5" />
             </div>
             <div>
               <p className="font-bold text-slate-700 text-xs">
-                Drag and drop evidentiary files here, or <span className="text-[#003883] underline">Browse files</span>
+                Drag and drop evidentiary files here, or <span className="text-portal-accent underline">Browse files</span>
               </p>
               <p className="text-[11px] text-slate-400 mt-0.5">
                 Supported formats: PDF, PNG, JPG, DOCX, XLSX (Max 25 MB per file)
@@ -497,7 +497,7 @@ export function DocumentsEvidenceStudio({
                   type="button"
                   onClick={() => void processUploadQueue()}
                   disabled={isUploading || !uploadQueue.some(item => item.status === 'PENDING' || (item.status === 'ERROR' && item.retryable))}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#003883] hover:bg-[#002860] text-white font-bold text-xs transition-colors shadow-xs disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-portal-accent hover:bg-portal-accent-hover text-white font-bold text-xs transition-colors shadow-xs disabled:opacity-50"
                 >
                   {isUploading ? (
                     <>
@@ -601,8 +601,8 @@ export function DocumentsEvidenceStudio({
       <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
           <div>
-            <h4 className="font-bold text-[#0c2340] text-xs uppercase tracking-wider flex items-center gap-1.5">
-              <FileCheck2 className="w-4 h-4 text-[#003883]" />
+            <h4 className="font-bold text-portal-ink text-xs uppercase tracking-wider flex items-center gap-1.5">
+              <FileCheck2 className="w-4 h-4 text-portal-accent" />
               Attached Claim Evidence ({documents.length})
             </h4>
             <p className="text-[11px] text-slate-500 mt-0.5">
@@ -615,7 +615,7 @@ export function DocumentsEvidenceStudio({
             <select
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
-              className="text-xs bg-slate-50 border border-slate-200 rounded-lg p-1.5 font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#003883]"
+              className="text-xs bg-slate-50 border border-slate-200 rounded-lg p-1.5 font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-portal-accent"
             >
               <option value="ALL">All Categories ({documents.length})</option>
               {Object.entries(DOCUMENT_CATEGORY_LABELS).map(([cat, label]) => {
@@ -633,7 +633,7 @@ export function DocumentsEvidenceStudio({
         {/* Documents List */}
         {loading && (
           <div className="p-6 text-center text-slate-500 flex items-center justify-center gap-2">
-            <RefreshCw className="w-4 h-4 animate-spin text-[#003883]" />
+            <RefreshCw className="w-4 h-4 animate-spin text-portal-accent" />
             <span>Loading associated documents...</span>
           </div>
         )}
@@ -666,7 +666,7 @@ export function DocumentsEvidenceStudio({
               return (
                 <div
                   key={doc.document_id}
-                  className={`rounded-xl border transition-all ${isExpanded ? 'border-[#003883] bg-slate-50/40 shadow-xs' : 'border-slate-200 bg-white hover:border-slate-300'
+                  className={`rounded-xl border transition-all ${isExpanded ? 'border-portal-accent bg-slate-50/40 shadow-xs' : 'border-slate-200 bg-white hover:border-slate-300'
                     }`}
                 >
                   {/* Document Header Row */}
@@ -976,7 +976,7 @@ export function DocumentsEvidenceStudio({
           <div className="bg-white rounded-xl shadow-xl max-w-lg w-full border border-slate-200 overflow-hidden space-y-4 p-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
-                <History className="w-4 h-4 text-[#003883]" />
+                <History className="w-4 h-4 text-portal-accent" />
                 <h4 className="font-black text-slate-900 text-sm">Document Version History</h4>
               </div>
               <button
@@ -994,7 +994,7 @@ export function DocumentsEvidenceStudio({
 
             {loadingVersions ? (
               <div className="p-6 text-center text-slate-500 flex items-center justify-center gap-2">
-                <RefreshCw className="w-4 h-4 animate-spin text-[#003883]" />
+                <RefreshCw className="w-4 h-4 animate-spin text-portal-accent" />
                 <span>Loading versions...</span>
               </div>
             ) : versionsError ? (
