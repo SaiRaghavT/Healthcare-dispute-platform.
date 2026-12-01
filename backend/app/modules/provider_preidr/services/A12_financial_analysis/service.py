@@ -37,10 +37,26 @@ from backend.app.modules.provider_preidr.agents.a12_financial_analysis.schemas i
     SavedFinancialConsolidation,
     UnderpaymentLine,
 )
+from .repository import append_consolidation
 
 
 class FinancialConsolidationBlocked(ValueError):
     """The requested financial results cannot be safely consolidated."""
+
+
+def run_financial_consolidation(
+    db: Session, *, request: FinancialConsolidationRequest, organization_id: UUID,
+    created_by: UUID, consolidation_id: UUID, version: int,
+) -> SavedFinancialConsolidation:
+    """Build and persist an A12 result in the caller's transaction."""
+    result = consolidate_financials(db, request=request, authorized_organization_id=organization_id)
+    saved = append_consolidation(
+        db, organization_id=organization_id, consolidation_id=consolidation_id,
+        version=version, created_by=created_by, result=result,
+    )
+    if saved is None:
+        raise FinancialConsolidationBlocked("A newer consolidation version already exists.")
+    return saved
 
 
 def _load_snapshot(

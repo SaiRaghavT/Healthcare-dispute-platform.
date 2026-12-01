@@ -9,10 +9,10 @@ from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
 from backend.app.core.human_auth import require_permission
 from backend.app.modules.provider_preidr.services.A13_negotiation_strategy.repository import (
-    append_strategy, get_confidential_terms, get_strategy,
+    get_confidential_terms, get_strategy,
 )
 from backend.app.modules.provider_preidr.services.A13_negotiation_strategy.service import NegotiationStrategyBlocked
-from backend.app.modules.provider_preidr.services.A13_negotiation_strategy.strategy import build_strategy
+from backend.app.modules.provider_preidr.services.A13_negotiation_strategy.strategy import run_negotiation_strategy
 from backend.app.modules.provider_preidr.services.provider_context import (
     ProviderContext, get_provider_context, require_active_dispute_party,
 )
@@ -47,18 +47,12 @@ def _create(
         raise HTTPException(status_code=409, detail="A strategy revision must retain the original dispute.")
     require_active_dispute_party(dispute_id=request.dispute_id, organization_id=provider.organization_id)
     try:
-        summary, terms = build_strategy(db, request=request, organization_id=provider.organization_id)
+        saved = run_negotiation_strategy(
+            db, request=request, organization_id=provider.organization_id,
+            created_by=provider.user_id, strategy_id=strategy_id, previous=previous,
+        )
     except NegotiationStrategyBlocked as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    if previous is not None and UUID(summary["claim_id"]) != previous.claim_id:
-        raise HTTPException(status_code=409, detail="A strategy revision must retain the original claim.")
-    saved = append_strategy(
-        db, organization_id=provider.organization_id, strategy_id=strategy_id,
-        version=previous.version + 1 if previous else 1, dispute_id=request.dispute_id,
-        created_by=provider.user_id, summary=summary, confidential_terms=terms,
-    )
-    if saved is None:
-        raise HTTPException(status_code=409, detail="A newer strategy version already exists.")
     db.commit()
     return saved
 

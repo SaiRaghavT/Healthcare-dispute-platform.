@@ -18,6 +18,12 @@ from backend.app.modules.provider_preidr.graph.nodes import (
     node_a07_batching_intelligence,
 )
 from backend.app.modules.provider_preidr.graph.state import ProviderPreIdrState
+from backend.app.modules.provider_preidr.graph.preparation import PREPARATION_NODES
+
+
+def preparation_entry(state: ProviderPreIdrState) -> str:
+    request = state.get("preparation_request")
+    return request.stage if request is not None else "a01_intake"
 
 
 def route_after_a01(state: ProviderPreIdrState) -> str:
@@ -73,7 +79,12 @@ def build_provider_preidr_graph() -> StateGraph:
     workflow.add_node("a07_batching_intelligence", node_a07_batching_intelligence)
 
     # Entry point
-    workflow.set_entry_point("a01_intake")
+    for stage, operation in PREPARATION_NODES.items():
+        workflow.add_node(stage, operation)
+        workflow.add_edge(stage, END)
+    workflow.set_conditional_entry_point(
+        preparation_entry, {"a01_intake": "a01_intake", **{stage: stage for stage in PREPARATION_NODES}},
+    )
 
     # A01 -> A08
     workflow.add_conditional_edges(

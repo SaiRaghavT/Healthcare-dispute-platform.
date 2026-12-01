@@ -175,6 +175,24 @@ class FakeRetrieval:
         self.closed = True
 
 
+def test_analyze_and_persist_candidates_uses_the_same_request_and_transaction(monkeypatch):
+    agent = ContractPricingAgent()
+    request = ContractPricingRequest(dispute_id=DISPUTE_ID)
+    db, analysis, saved = object(), object(), object()
+
+    def analyze(**kwargs):
+        assert kwargs == {"request": request, "organization_id": ORG_ID, "db": db}
+        return analysis
+
+    def persist(**kwargs):
+        assert kwargs == {"response": analysis, "organization_id": ORG_ID, "db": db}
+        return saved
+
+    monkeypatch.setattr(agent, "analyze_dispute", analyze)
+    monkeypatch.setattr(agent, "persist_analysis_candidates", persist)
+    assert agent.analyze_and_persist_candidates(request=request, organization_id=ORG_ID, db=db) is saved
+
+
 def test_agent_exposes_a09_classification_and_claim_line_match(monkeypatch):
     retrieval = FakeRetrieval(
         [make_document()],

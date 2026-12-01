@@ -29,6 +29,7 @@ from .contract_pricing import ContractPricingCandidateRecord
 from .financial_analysis import FinancialConsolidationRecord
 from .negotiation_strategy import NegotiationStrategyRecord
 from .payer_intelligence import PayerIntelligenceProfileRecord
+from .idr_preparation import IdrPackageHandoffRecord, IdrPackageRecord, IdrPackageSignOffRecord
 
 from .analysis import (
     ClaimAnalysis,
@@ -103,4 +104,7 @@ __all__ = [
     "FinancialConsolidationRecord",
     "NegotiationStrategyRecord",
     "PayerIntelligenceProfileRecord",
+    "IdrPackageRecord",
+    "IdrPackageSignOffRecord",
+    "IdrPackageHandoffRecord",
 ]

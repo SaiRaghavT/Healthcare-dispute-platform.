@@ -19,6 +19,8 @@ class ProviderPreIdrState(TypedDict, total=False):
     raw_payload: Optional[Dict[str, Any]]
     db_session: Optional[Any]
     actor_user_id: Optional[UUID]
+    preparation_request: Any
+    preparation_result: dict[str, Any]
     
     # -------------------------------------------------------------------------
     # A01: Claim Intake & Validation

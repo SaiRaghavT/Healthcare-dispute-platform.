@@ -14,6 +14,8 @@ from backend.app.core.database import get_db
 from backend.app.core.human_auth import AuthPrincipal, require_permission
 from backend.app.modules.provider_preidr.agents.a06_deadline_intelligence.assessment_repository import resolve_workflow_events
 from backend.app.modules.provider_preidr.models.canonical_claim import CanonicalClaim
+from backend.app.modules.provider_preidr.models.claim_intake import ClaimIntake
+from backend.app.modules.provider_preidr.graph.preparation import PreparationRequest
 from backend.app.modules.provider_preidr.services.auth_audit.organization_membership_authorization import (
     organization_membership_allows_a02,
     organization_membership_allows_a03,
@@ -30,6 +32,57 @@ router = APIRouter(
     prefix="/workflow",
     tags=["Workflow Orchestration"],
 )
+
+
+@router.post("/claims/{claim_id}/preparation/run")
+def run_preparation_stage(
+    claim_id: UUID,
+    request: PreparationRequest,
+    provider: ProviderContext = Depends(get_provider_context),
+    db: Session = Depends(get_db),
+    principal: AuthPrincipal = Depends(require_permission("claim:view")),
+) -> dict:
+    """Run one explicit A11–A15 stage from saved inputs; resume with returned references."""
+    required = {"underpayment:execute"} if request.stage != "a11" else set()
+    if request.stage == "a13":
+        required.add("negotiation:floor")
+    if not required.issubset(principal.permissions):
+        raise HTTPException(status_code=403, detail="Required preparation permissions are missing.")
+
+    row = db.execute(
+        select(CanonicalClaim.normalized_claim, ClaimIntake.linked_dispute_id)
+        .join(ClaimIntake, ClaimIntake.intake_id == CanonicalClaim.intake_id)
+        .where(
+            CanonicalClaim.canonical_claim_id == claim_id,
+            CanonicalClaim.provider_organization_id == provider.organization_id,
+            ClaimIntake.provider_organization_id == provider.organization_id,
+        )
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Canonical claim not found.")
+    dispute_id = getattr(request.inputs, "dispute_id", None)
+    if dispute_id is not None:
+        if row.linked_dispute_id != dispute_id:
+            raise HTTPException(status_code=409, detail="The preparation dispute does not match the workflow claim.")
+        require_active_dispute_party(dispute_id=dispute_id, organization_id=provider.organization_id)
+
+    try:
+        result = build_provider_preidr_graph().invoke({
+            "organization_id": provider.organization_id,
+            "claim_id": claim_id,
+            "actor_user_id": provider.user_id,
+            "db_session": db,
+            "canonical_claim": row.normalized_claim,
+            "preparation_request": request,
+        })
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception:
+        db.rollback()
+        raise
+    return {"stage": request.stage, "result": result["preparation_result"]}
 
 
 class WorkflowRunResponse(BaseModel):

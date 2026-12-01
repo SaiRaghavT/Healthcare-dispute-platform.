@@ -12,11 +12,33 @@ from backend.app.modules.provider_preidr.agents.a14_payer_intelligence.schemas i
     PayerCohortProfile,
     PayerCohortRequest,
     RemittanceCodeFrequency,
+    SavedPayerProfile,
 )
 from backend.app.modules.provider_preidr.models.canonical_claim import CanonicalClaim
 from backend.app.modules.provider_preidr.models.carc_rarc_assessment import CarcRarcAssessmentRecord
 from backend.app.modules.provider_preidr.models.claim_intake import ClaimIntake
 from backend.app.modules.provider_preidr.models.referenced_tables import metadata
+from .repository import append_profile
+
+
+class PayerProfileBlocked(ValueError):
+    """The requested profile cannot be saved."""
+
+
+def run_payer_profile(
+    db: Session, *, request: PayerCohortRequest, organization_id: UUID, created_by: UUID,
+    profile_id: UUID, version: int,
+) -> SavedPayerProfile:
+    result = analyze_payer_cohort(db, request=request, authorized_organization_id=organization_id)
+    if not result.in_scope_claim_count:
+        raise PayerProfileBlocked("No claims match the payer, dates, and organization.")
+    saved = append_profile(
+        db, organization_id=organization_id, profile_id=profile_id, version=version,
+        created_by=created_by, cohort=request, result=result,
+    )
+    if saved is None:
+        raise PayerProfileBlocked("A newer payer profile version already exists.")
+    return saved
 
 
 def _cohort_statement(request: PayerCohortRequest, organization_id: UUID):

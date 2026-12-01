@@ -42,13 +42,8 @@ def analyze_contract_pricing(
     )
     agent = ContractPricingAgent()
     try:
-        analysis = agent.analyze_dispute(
+        result = agent.analyze_and_persist_candidates(
             request=request,
-            organization_id=provider.organization_id,
-            db=db,
-        )
-        result = agent.persist_analysis_candidates(
-            response=analysis,
             organization_id=provider.organization_id,
             db=db,
         )

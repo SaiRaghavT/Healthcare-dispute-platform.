@@ -8,7 +8,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from backend.app.modules.provider_preidr.agents.a13_negotiation_strategy.schemas import (
-    CreateNegotiationStrategy, FederalIdrComparison, StrategyTalkingPoint,
+    CreateNegotiationStrategy, FederalIdrComparison, NegotiationStrategy, StrategyTalkingPoint,
 )
 from backend.app.modules.provider_preidr.models.canonical_claim import CanonicalClaim
 from backend.app.modules.provider_preidr.models.carc_rarc_assessment import CarcRarcAssessmentRecord
@@ -17,6 +17,7 @@ from backend.app.modules.provider_preidr.services.A10_evidence_readiness.evidenc
 )
 
 from .payer_context import payer_talking_point
+from .repository import append_strategy
 from .service import NegotiationStrategyBlocked, compare_federal_idr
 
 
@@ -144,3 +145,28 @@ def build_strategy(
         "target_fraction": str(request.target_fraction),
     }
     return summary, confidential
+
+
+def run_negotiation_strategy(
+    db: Session, *, request: CreateNegotiationStrategy, organization_id: UUID,
+    created_by: UUID, strategy_id: UUID, previous: NegotiationStrategy | None = None,
+    expected_claim_id: UUID | None = None,
+) -> NegotiationStrategy:
+    """Persist a provider-authorized strategy in the caller's transaction."""
+    if previous is not None and (previous.organization_id != organization_id or previous.strategy_id != strategy_id):
+        raise NegotiationStrategyBlocked("The prior strategy is unavailable in this scope.")
+    if previous is not None and request.dispute_id != previous.dispute_id:
+        raise NegotiationStrategyBlocked("A strategy revision must retain the original dispute.")
+    summary, terms = build_strategy(db, request=request, organization_id=organization_id)
+    if expected_claim_id is not None and UUID(summary["claim_id"]) != expected_claim_id:
+        raise NegotiationStrategyBlocked("The strategy inputs belong to a different claim.")
+    if previous is not None and UUID(summary["claim_id"]) != previous.claim_id:
+        raise NegotiationStrategyBlocked("A strategy revision must retain the original claim.")
+    saved = append_strategy(
+        db, organization_id=organization_id, strategy_id=strategy_id,
+        version=previous.version + 1 if previous else 1, dispute_id=request.dispute_id,
+        created_by=created_by, summary=summary, confidential_terms=terms,
+    )
+    if saved is None:
+        raise NegotiationStrategyBlocked("A newer strategy version already exists.")
+    return saved

@@ -1,14 +1,12 @@
 """Read-only checks against persisted A05 and A06 inputs."""
 
 from datetime import date
-from typing import TypedDict
+from typing import Protocol, TypedDict
 from uuid import UUID
 
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-
-from backend.app.modules.provider_preidr.agents.a13_negotiation_strategy.schemas import FederalIdrComparisonRequest
 
 from .service import NegotiationStrategyBlocked
 
@@ -19,6 +17,17 @@ class FilingWindow(TypedDict):
     filing_window_start: date
     filing_window_end: date
     checked_on: date
+
+
+class FilingWindowReference(Protocol):
+    @property
+    def dispute_id(self) -> UUID: ...
+
+    @property
+    def eligibility_determination_id(self) -> UUID: ...
+
+    @property
+    def deadline_assessment_id(self) -> UUID: ...
 
 
 class _Milestone(BaseModel):
@@ -45,7 +54,7 @@ class _DeadlineResult(BaseModel):
 
 
 def verify_federal_idr_window(
-    db: Session, *, request: FederalIdrComparisonRequest, organization_id: UUID, claim_id: UUID,
+    db: Session, *, request: FilingWindowReference, organization_id: UUID, claim_id: UUID,
 ) -> FilingWindow:
     params = {
         "claim": claim_id, "org": organization_id, "dispute": request.dispute_id,

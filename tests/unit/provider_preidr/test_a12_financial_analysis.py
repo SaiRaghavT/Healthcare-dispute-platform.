@@ -87,6 +87,30 @@ def test_aggregates_persisted_totals_and_explicit_costs(consolidation):
     assert result.claims[0].underpayment_lines[0].benchmark_version == 1
 
 
+def test_run_persists_exact_references_and_rejects_duplicate_version(consolidation, monkeypatch):
+    org, request, _, _ = consolidation
+    actor, result_id = uuid4(), uuid4()
+    captured = []
+
+    def append(db, **kwargs):
+        captured.append(kwargs)
+        if len(captured) == 1:
+            return SavedFinancialConsolidation(
+                consolidation_id=kwargs["consolidation_id"], version=kwargs["version"],
+                created_by=kwargs["created_by"], created_at=datetime.now(timezone.utc), result=kwargs["result"],
+            )
+        return None
+
+    monkeypatch.setattr(service, "append_consolidation", append)
+    inputs = dict(request=request, organization_id=org, created_by=actor, consolidation_id=result_id, version=2)
+    saved = service.run_financial_consolidation(None, **inputs)
+    assert (saved.consolidation_id, saved.version, saved.created_by) == (result_id, 2, actor)
+    assert tuple(claim.reference for claim in saved.result.claims) == request.claims
+    assert captured[0]["organization_id"] == org
+    with pytest.raises(service.FinancialConsolidationBlocked, match="version already exists"):
+        service.run_financial_consolidation(None, **inputs)
+
+
 @pytest.mark.parametrize(
     ("target", "field", "value", "message"),
     [
