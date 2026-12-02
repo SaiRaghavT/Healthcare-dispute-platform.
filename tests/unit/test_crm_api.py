@@ -182,7 +182,16 @@ def test_development_cors_allows_only_the_local_crm_origin():
     from backend.app.main import app
 
     cors = next(middleware for middleware in app.user_middleware if middleware.cls.__name__ == "CORSMiddleware")
-    assert cors.kwargs["allow_origins"] == ["http://127.0.0.1:5180"]
+    assert set(cors.kwargs["allow_origins"]) == {
+        "http://127.0.0.1:5180",
+        "http://localhost:5180",
+        "http://127.0.0.1:5174",
+        "http://localhost:5174",
+        "http://127.0.0.1:5175",
+        "http://localhost:5175",
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    }
     assert "*" not in cors.kwargs["allow_origins"]
 
 

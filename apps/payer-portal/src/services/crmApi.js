@@ -1,5 +1,6 @@
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
 const sessionState = { crm: false, preidr: false }
+const sessionExpired = { crm: false, preidr: false }
 let lastActiveAppKey = 'preidr'
 
 function activeAppKey() {
@@ -11,13 +12,18 @@ function activeAppKey() {
 export function setCrmSessionActive(active, appKey = activeAppKey()) {
   if (active && (appKey === 'preidr' || appKey === 'crm')) {
     lastActiveAppKey = appKey
+    sessionExpired[appKey] = false
+  } else if (!active && (appKey === 'preidr' || appKey === 'crm')) {
+    sessionExpired[appKey] = false
   }
   sessionState[appKey] = Boolean(active)
 }
 
 async function request(path, accessToken, options = {}) {
   const appKey = options.appKey || activeAppKey()
-  if (!sessionState[appKey]) throw new Error('Your sign-in session has expired. Sign in again to continue.')
+  if (sessionExpired[appKey]) {
+    throw new Error('Your sign-in session has expired. Sign in again to continue.')
+  }
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
     headers: {
@@ -31,6 +37,7 @@ async function request(path, accessToken, options = {}) {
   if (!response.ok) {
     if (response.status === 401) {
       sessionState[appKey] = false
+      sessionExpired[appKey] = true
       window.dispatchEvent(new Event(appKey === 'preidr' ? 'preidr:unauthorized' : 'payercrm:unauthorized'))
     }
     const detail = typeof body.detail === 'string'

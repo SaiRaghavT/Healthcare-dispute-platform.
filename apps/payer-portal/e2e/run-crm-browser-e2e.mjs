@@ -565,7 +565,7 @@ async function main() {
       await rolePage.goto(`${webBase}/pre-idr`)
       await rolePage.getByRole('button', { name: 'Sign In', exact: true }).click()
       await rolePage.locator('nav[aria-label="Pre-IDR navigation"]').waitFor({ timeout: 10000 })
-      await rolePage.getByText(new RegExp(account.role)).first().waitFor()
+      await rolePage.getByText('Pre-IDR Engine Payer', { exact: true }).waitFor()
       // Analyst must be denied access to CRM even when navigating directly to /crm.
       await configureTestOidc({ subject: account.subject })
       await rolePage.goto(`${webBase}/crm`)

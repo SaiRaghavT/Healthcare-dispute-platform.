@@ -129,10 +129,25 @@ def claim_dashboard(
                 (SELECT COUNT(*) FROM claims WHERE organization_id=%s AND status='ADJUDICATED'),
                 (SELECT COUNT(*) FROM simulated_claim_payments WHERE organization_id=%s),
                 (SELECT COUNT(*) FROM claim_remittances WHERE organization_id=%s),
-                (SELECT COUNT(*) FROM disputes WHERE organization_id=%s)""", (actor.organization_id,) * 7)
+                (SELECT COUNT(*) FROM disputes WHERE organization_id=%s),
+                (SELECT COUNT(*) FROM claims WHERE organization_id=%s AND status NOT IN ('CLOSED_AGREED','DISPUTED')),
+                (SELECT COUNT(*) FROM workflow_executions WHERE organization_id=%s AND overall_status IN ('PENDING','RUNNING')),
+                (SELECT COUNT(*) FROM disputes d
+                 WHERE d.organization_id=%s
+                   AND EXISTS (
+                       SELECT 1 FROM workflow_executions w
+                       WHERE w.dispute_id=d.id AND w.organization_id=d.organization_id AND w.overall_status='COMPLETED'
+                   )
+                   AND NOT EXISTS (
+                       SELECT 1 FROM crm_dispute_cases c
+                       WHERE c.dispute_id=d.id AND c.organization_id=d.organization_id
+                   )),
+                (SELECT COUNT(*) FROM crm_dispute_cases WHERE organization_id=%s)""", (actor.organization_id,) * 11)
             row = cursor.fetchone()
         return {"claims": row[0], "submitted": row[1], "validated": row[2], "adjudicated": row[3],
-                "simulated_payments": row[4], "remittances": row[5], "disputes": row[6]}
+                "simulated_payments": row[4], "remittances": row[5], "disputes": row[6],
+                "pending_claims": row[7], "under_assessment": row[8],
+                "ready_for_handover": row[9], "handed_over_to_crm": row[10]}
     except (PsycopgError, RuntimeError):
         raise HTTPException(status_code=503, detail="CRM dashboard is temporarily unavailable.") from None
     finally:

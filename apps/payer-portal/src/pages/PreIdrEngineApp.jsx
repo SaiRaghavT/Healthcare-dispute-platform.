@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
+import '../styles/preidrCompact.css'
+import ClaimWorkflowDetail from '../components/ClaimWorkflowDetail'
+import DisputeWorkflowDetail from '../components/DisputeWorkflowDetail'
 import SplitLoginScreen from '../components/SplitLoginScreen'
 import {
   adjudicateClaim,
@@ -83,9 +86,11 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
   const [workflowResult, setWorkflowResult] = useState(null)
   const [workflowHistory, setWorkflowHistory] = useState([])
   const [focusedDisputeId, setFocusedDisputeId] = useState('')
-  const [claimTab, setClaimTab] = useState('overview')
   const [assessmentTab, setAssessmentTab] = useState('all')
   const [focusedClaimId, setFocusedClaimId] = useState('')
+  const [detailMode, setDetailMode] = useState('none')
+  const [claimFilter, setClaimFilter] = useState('ALL')
+  const [disputeFilter, setDisputeFilter] = useState('ALL')
   const [providerDecision, setProviderDecision] = useState('dispute')
   const [showSubmitModal, setShowSubmitModal] = useState(false)
   const [query, setQuery] = useState('')
@@ -103,7 +108,8 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
     setCrmSessionActive(false, 'preidr')
     setToken(''); setActorProfile(null)
     setClaims([]); setPayments([]); setDisputes([]); setDashboard(null)
-    setSelectedClaim(null); setSelectedDispute(null); setWorkflowResult(null)
+    setSelectedClaim(null); setSelectedDispute(null); setWorkflowResult(null); setWorkflowHistory([])
+    setDetailMode('none'); setClaimFilter('ALL'); setDisputeFilter('ALL')
     setShowSubmitModal(false); setActivePage('Dashboard'); setBusy(false); setNotice('')
   }
 
@@ -171,6 +177,7 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
   }, [initialToken])
 
   const handleCredentialSuccess = async ({ app, token: newToken }) => {
+    setError('')
     if (app === 'crm' && onNavigateApp) {
       onNavigateApp('crm', newToken)
       return
@@ -189,9 +196,35 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
     setBusy(true); setError('')
     try {
       const detail = await getClaim(token, claimId)
-      setSelectedClaim(detail); setSelectedDispute(null); setClaimTab('overview')
+      setSelectedClaim(detail); setSelectedDispute(null)
+      setFocusedClaimId(claimId); setDetailMode('claim')
+      const linked = disputes.find((d) => d.id === detail.dispute_id || d.claimId === detail.claim?.claim_number)
+      if (linked?.workflowId) {
+        const [wf, hist] = await Promise.all([
+          getWorkflowResult(token, linked.workflowId).catch(() => null),
+          getWorkflowHistory(token, linked.workflowId).catch(() => ({ events: [] })),
+        ])
+        setWorkflowResult(wf)
+        setWorkflowHistory(hist?.events || hist?.history || [])
+      } else {
+        setWorkflowResult(null); setWorkflowHistory([])
+      }
     } catch (err) { setError(err instanceof Error ? err.message : 'Failed to load claim') }
     finally { setBusy(false) }
+  }
+
+  const handleProviderAgree = async (claimId) => {
+    setBusy(true); setError(''); setNotice('')
+    try {
+      await recordProviderAgreement(token, claimId, 'Provider agreed with payment.')
+      await refreshAll(token)
+      await openClaim(claimId)
+      setNotice('Claim closed after provider agreement without CRM handover.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to close claim.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const loadDisputeBundle = async (dispute) => {
@@ -210,6 +243,7 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
 
   const openDispute = async (dispute) => {
     setSelectedDispute(dispute); setSelectedClaim(null); setWorkflowResult(null); setWorkflowHistory([])
+    setFocusedDisputeId(dispute.id); setDetailMode('dispute')
     await loadDisputeBundle(dispute)
   }
 
@@ -323,6 +357,7 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
         oidcReady={oidcReady}
         autoConnecting={autoConnecting}
         externalError={error}
+        onClearExternalError={() => setError('')}
         onCredentialSuccess={handleCredentialSuccess}
         standaloneApp={standalone ? 'preidr' : null}
       />
@@ -330,33 +365,41 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
   }
 
   return (
-    <div className="lc-shell">
+    <div className="lc-shell preidr-compact">
       <aside className="lc-sidebar">
         <div className="lc-brand"><span className="lc-mark">P</span><div><strong>Pre-IDR Engine</strong><small>Dispute Preparation</small></div></div>
         <nav aria-label="Pre-IDR navigation">
           {PREIDR_NAV.map((item) => (
-            <button key={item.id} type="button" className={activePage === item.id ? 'active' : ''} onClick={() => { setActivePage(item.id); setError(''); setNotice('') }}>
+            <button key={item.id} type="button" className={activePage === item.id && detailMode === 'none' ? 'active' : ''} onClick={() => { setActivePage(item.id); setDetailMode('none'); setClaimFilter('ALL'); setDisputeFilter('ALL'); setError(''); setNotice('') }}>
               {item.label}
             </button>
           ))}
         </nav>
-        {actorProfile ? (
-          <div className="lc-sidebar-foot">
-            <strong>{actorProfile.subject}</strong>
-            <div>{actorProfile.role}</div>
-            <div style={{ marginTop: '0.5rem', display: 'flex', gap: '0.4rem' }}>
-              <a href="/crm" className="lc-button secondary" style={{ padding: '0.35rem 0.65rem', minHeight: '2rem', fontSize: '0.82rem', textDecoration: 'none' }}>Open Payer CRM →</a>
-              <button type="button" className="lc-button secondary" style={{ padding: '0.35rem 0.65rem', minHeight: '2rem', fontSize: '0.82rem' }} onClick={disconnect}>Sign out</button>
-            </div>
-          </div>
-        ) : null}
+        <div className="lc-sidebar-foot">Pre-IDR Engine Payer</div>
       </aside>
 
       <main className="lc-main">
         <header className="lc-topbar">
           <div>
-            <nav aria-label="Breadcrumb" className="lc-breadcrumb">PRE-IDR ENGINE <span>/</span> <strong>{PREIDR_NAV.find((n) => n.id === activePage)?.label || activePage}</strong></nav>
-            <h1>{activePage === 'ClaimIntake' || activePage === 'DisputePreparation' ? 'Claim Intake & Dispute Preparation' : (PREIDR_NAV.find((n) => n.id === activePage)?.label || activePage)}</h1>
+            <nav aria-label="Breadcrumb" className="lc-breadcrumb">
+              PRE-IDR ENGINE <span>/</span>{' '}
+              <strong>
+                {detailMode === 'claim'
+                  ? `Claim ${selectedClaim?.claim?.claim_number || ''}`
+                  : detailMode === 'dispute'
+                    ? `Dispute ${selectedDispute?.id || ''}`
+                    : (PREIDR_NAV.find((n) => n.id === activePage)?.label || activePage)}
+              </strong>
+            </nav>
+            <h1>
+              {detailMode === 'claim'
+                ? `Claim Workflow · ${selectedClaim?.claim?.claim_number || ''}`
+                : detailMode === 'dispute'
+                  ? `Dispute Workflow · ${selectedDispute?.id || ''}`
+                  : activePage === 'ClaimIntake' || activePage === 'DisputePreparation'
+                    ? 'Claim Intake & Dispute Preparation'
+                    : (PREIDR_NAV.find((n) => n.id === activePage)?.label || activePage)}
+            </h1>
           </div>
           <div className="lc-top-actions">
             {hasPermission('claim:submit') ? <button type="button" className="lc-button primary" onClick={() => { setActivePage('ClaimIntake'); setShowSubmitModal(true) }}>Submit Claim</button> : null}
@@ -369,50 +412,138 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
           {error ? <div className="lc-alert error" role="alert">{error}</div> : null}
           {notice ? <div className="lc-alert success" role="status">{notice}</div> : null}
 
-          {activePage === 'Dashboard' ? (
+          {detailMode === 'claim' && selectedClaim ? (
+            <ClaimWorkflowDetail
+              claimDetail={selectedClaim}
+              linkedDispute={disputes.find((d) => d.id === selectedClaim.dispute_id || d.claimId === selectedClaim.claim?.claim_number) || null}
+              workflowResult={workflowResult}
+              busy={busy}
+              hasPermission={hasPermission}
+              adjudication={adjudication}
+              setAdjudication={setAdjudication}
+              disputeForm={disputeForm}
+              setDisputeForm={setDisputeForm}
+              documentFile={documentFile}
+              setDocumentFile={setDocumentFile}
+              onBackDashboard={() => { setDetailMode('none'); setActivePage('Dashboard') }}
+              onBackClaims={() => { setDetailMode('none'); setActivePage('ClaimIntake') }}
+              onAdjudicate={runAdjudication}
+              onProcessPayment={processPayment}
+              onProviderAgree={handleProviderAgree}
+              onInitiateDispute={initiateDispute}
+              onRunAssessment={runAssessment}
+              onHandOverToCrm={handOverToCrm}
+            />
+          ) : null}
+
+          {detailMode === 'dispute' && selectedDispute ? (
+            <DisputeWorkflowDetail
+              dispute={selectedDispute}
+              workflowResult={workflowResult}
+              workflowHistory={workflowHistory}
+              busy={busy}
+              hasPermission={hasPermission}
+              onBackDashboard={() => { setDetailMode('none'); setActivePage('Dashboard') }}
+              onBackDisputes={() => { setDetailMode('none'); setActivePage('DisputePreparation') }}
+              onHandOverToCrm={handOverToCrm}
+            />
+          ) : null}
+
+          {detailMode === 'none' && activePage === 'Dashboard' ? (
             <>
-              <div className="lc-metrics" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }}>
+              <div className="lc-metrics preidr-metrics-6">
                 {[
-                  { label: 'Total Claims', value: dashboard?.claims ?? claims.length, page: 'ClaimIntake' },
-                  { label: 'Provider Disputes', value: disputes.length, page: 'DisputePreparation' },
-                  { label: 'Assessed (Pre-IDR)', value: completedPreIdrCount, page: 'Analysis' },
-                  { label: 'Ready for Handover', value: readyForHandoverCount, page: 'Handover' },
-                  { label: 'Handed Over to CRM', value: handedOverIds.size, page: 'Handover' },
+                  { label: 'Total Claims', value: dashboard?.claims ?? claims.length, onClick: () => { setClaimFilter('ALL'); setActivePage('ClaimIntake') } },
+                  { label: 'Pending Claims', value: dashboard?.pending_claims ?? claims.filter((c) => !['CLOSED_AGREED', 'DISPUTED'].includes(c.status)).length, onClick: () => { setClaimFilter('PENDING'); setActivePage('ClaimIntake') } },
+                  { label: 'Provider Disputes', value: dashboard?.disputes ?? disputes.length, onClick: () => { setDisputeFilter('ALL'); setActivePage('DisputePreparation') } },
+                  { label: 'Under Pre-IDR Assessment', value: dashboard?.under_assessment ?? disputes.filter((d) => ['PENDING', 'RUNNING'].includes(d.workflowStatus)).length, onClick: () => { setDisputeFilter('IN_PROGRESS'); setActivePage('Analysis') } },
+                  { label: 'Ready for Handover', value: dashboard?.ready_for_handover ?? readyForHandoverCount, onClick: () => { setDisputeFilter('READY'); setActivePage('Handover') } },
+                  { label: 'Handed Over to CRM', value: dashboard?.handed_over_to_crm ?? handedOverIds.size, onClick: () => { setDisputeFilter('HANDED_OVER'); setActivePage('Handover') } },
                 ].map((m) => (
-                  <button key={m.label} type="button" className="lc-metric clickable" onClick={() => setActivePage(m.page)}>
-                    <span>{m.label}</span><strong>{m.value}</strong><small>Open →</small>
+                  <button key={m.label} type="button" className="lc-metric clickable" onClick={m.onClick}>
+                    <span>{m.label}</span><strong>{busy && dashboard === null ? '…' : m.value}</strong><small>Open →</small>
                   </button>
                 ))}
               </div>
+
               <article className="lc-panel">
-                <h2>Pre-IDR Assessment &amp; Handover Queue</h2>
-                <table className="data-table">
-                  <thead><tr><th>Dispute ID</th><th>Claim ID</th><th>Provider</th><th>Assessment Status</th><th>CRM Handover</th><th>Action</th></tr></thead>
-                  <tbody>
-                    {disputes.map((d) => {
-                      const handed = handedOverIds.has(d.id)
-                      return (
-                        <tr key={d.id} onClick={() => openDispute(d)}>
-                          <td><strong>{d.id}</strong></td><td>{d.claimId}</td><td>{d.provider}</td>
-                          <td><Status value={d.workflowStatus || 'PENDING'} /></td>
-                          <td><Status value={handed ? 'HANDED_OVER' : 'PENDING'} /></td>
-                          <td>
-                            {d.workflowStatus === 'COMPLETED' && hasPermission('workflow:execute') ? (
-                              <button type="button" className="lc-button primary" disabled={busy} onClick={(e) => { e.stopPropagation(); handOverToCrm(d.id) }}>
-                                {handed ? 'Re-sync CRM' : 'Hand Over to CRM'}
-                              </button>
-                            ) : <button type="button" className="lc-button secondary" onClick={(e) => { e.stopPropagation(); openDispute(d) }}>View</button>}
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
+                <div className="lc-panel-head">
+                  <h2>Recent Claims</h2>
+                  <button type="button" className="lc-button secondary" onClick={() => { setClaimFilter('ALL'); setActivePage('ClaimIntake') }}>View All</button>
+                </div>
+                {claims.length ? (
+                  <div className="lc-table-wrap">
+                    <table className="data-table">
+                      <thead><tr><th>Claim ID</th><th>Provider</th><th>Member ID</th><th>Service Date</th><th>Billed Amount</th><th>Paid Amount</th><th>Claim Status</th><th>Action</th></tr></thead>
+                      <tbody>
+                        {claims.slice(0, 6).map((c) => {
+                          const pay = payments.find((p) => p.claim_id === c.id)
+                          const paidDisplay = c.paid_amount ?? pay?.amount ?? null
+                          return (
+                            <tr key={c.id} onClick={() => openClaim(c.id)}>
+                              <td><strong>{c.claim_number}</strong></td>
+                              <td>{c.provider_name}</td>
+                              <td>{c.member_id}</td>
+                              <td>{c.service_date}</td>
+                              <td>${c.total_billed}</td>
+                              <td>{paidDisplay !== null ? `$${paidDisplay}` : '—'}</td>
+                              <td><Status value={c.status} /></td>
+                              <td><button type="button" className="lc-button secondary" onClick={(e) => { e.stopPropagation(); openClaim(c.id) }}>View</button></td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="lc-muted" style={{ margin: 0 }}>{busy ? 'Loading claims…' : 'No claims submitted yet. Click Submit Claim to begin.'}</p>
+                )}
+              </article>
+
+              <article className="lc-panel">
+                <div className="lc-panel-head">
+                  <h2>Recent Disputes</h2>
+                  <button
+                    type="button"
+                    className="lc-button secondary"
+                    onClick={() => {
+                      setDisputeFilter('ALL')
+                      setActivePage('DisputePreparation')
+                    }}
+                  >
+                    View All
+                  </button>
+                </div>
+                {disputes.length ? (
+                  <div className="lc-table-wrap">
+                    <table className="data-table">
+                      <thead><tr><th>Dispute ID</th><th>Claim ID</th><th>Provider</th><th>Disputed Amount</th><th>Assessment Status</th><th>CRM Handover Status</th><th>Action</th></tr></thead>
+                      <tbody>
+                        {disputes.slice(0, 6).map((d) => {
+                          const handed = handedOverIds.has(d.id)
+                          return (
+                            <tr key={d.id} onClick={() => openDispute(d)}>
+                              <td><strong>{d.id}</strong></td>
+                              <td>{d.claimId}</td>
+                              <td>{d.provider}</td>
+                              <td>${Number(d.amount || 0).toFixed(2)}</td>
+                              <td><Status value={d.workflowStatus || 'PENDING'} /></td>
+                              <td><Status value={handed ? 'HANDED_OVER' : 'NOT_SENT'} /></td>
+                              <td><button type="button" className="lc-button secondary" onClick={(e) => { e.stopPropagation(); openDispute(d) }}>View</button></td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="lc-muted" style={{ margin: 0 }}>{busy ? 'Loading disputes…' : 'No provider disputes initiated yet.'}</p>
+                )}
               </article>
             </>
           ) : null}
 
-          {activePage === 'ClaimIntake' || activePage === 'DisputePreparation' ? (() => {
+          {detailMode === 'none' && (activePage === 'ClaimIntake' || activePage === 'DisputePreparation') ? (() => {
             const activeClaim = claims.find((c) => c.id === focusedClaimId) || claims[0] || null
             const activePay = activeClaim ? payments.find((p) => p.claim_id === activeClaim.id) : null
             const activeDisp = activeClaim ? disputes.find((d) => d.claimId === activeClaim.claim_number || d.id === activeClaim.dispute_id) : disputes[0] || null
@@ -510,15 +641,82 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
                   </div>
                 ) : null}
 
+                {activePage === 'DisputePreparation' ? (
+                  <article className="lc-panel">
+                    <div className="lc-panel-head">
+                      <h2>Provider Disputes Queue</h2>
+                      <div className="lc-filters">
+                        {[
+                          ['ALL', 'All'],
+                          ['PENDING', 'Pending'],
+                          ['IN_PROGRESS', 'In Progress'],
+                          ['READY', 'Ready for Handover'],
+                          ['HANDED_OVER', 'Handed Over'],
+                        ].map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            className={`lc-subtab ${disputeFilter === id ? 'active' : ''}`}
+                            onClick={() => setDisputeFilter(id)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {disputes.length ? (
+                      <div className="lc-table-wrap">
+                        <table className="data-table">
+                          <thead><tr><th>Dispute ID</th><th>Claim ID</th><th>Provider</th><th>Disputed Amount</th><th>Assessment Status</th><th>CRM Handover Status</th><th>Action</th></tr></thead>
+                          <tbody>
+                            {disputes
+                              .filter((d) => {
+                                const handed = handedOverIds.has(d.id)
+                                const st = d.workflowStatus || 'PENDING'
+                                if (disputeFilter === 'PENDING') return st === 'PENDING'
+                                if (disputeFilter === 'IN_PROGRESS') return st === 'RUNNING' || st === 'PARTIAL'
+                                if (disputeFilter === 'READY') return st === 'COMPLETED' && !handed
+                                if (disputeFilter === 'HANDED_OVER') return handed
+                                return true
+                              })
+                              .map((d) => {
+                                const handed = handedOverIds.has(d.id)
+                                return (
+                                  <tr key={d.id} onClick={() => openDispute(d)}>
+                                    <td><strong>{d.id}</strong></td>
+                                    <td>{d.claimId}</td>
+                                    <td>{d.provider}</td>
+                                    <td>${Number(d.amount || 0).toFixed(2)}</td>
+                                    <td><Status value={d.workflowStatus || 'PENDING'} /></td>
+                                    <td><Status value={handed ? 'HANDED_OVER' : 'NOT_SENT'} /></td>
+                                    <td><button type="button" className="lc-button secondary" onClick={(e) => { e.stopPropagation(); openDispute(d) }}>View</button></td>
+                                  </tr>
+                                )
+                              })}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <p className="lc-muted" style={{ margin: 0 }}>No provider disputes initiated yet.</p>
+                    )}
+                  </article>
+                ) : null}
+
                 <article className="lc-panel">
                   <div className="lc-panel-head">
-                    <h2>Claims &amp; Dispute Preparation Queue</h2>
-                    <input placeholder="Search Claim ID or Provider" value={query} onChange={(e) => setQuery(e.target.value)} style={{ maxWidth: '280px' }} />
+                    <h2>Claims &amp; Dispute Preparation Queue {claimFilter === 'PENDING' ? '· Pending Only' : ''}</h2>
+                    <div className="lc-actions">
+                      {claimFilter !== 'ALL' ? <button type="button" className="lc-button secondary" onClick={() => setClaimFilter('ALL')}>Show All</button> : null}
+                      <input placeholder="Search Claim ID or Provider" value={query} onChange={(e) => setQuery(e.target.value)} style={{ maxWidth: '280px' }} />
+                    </div>
                   </div>
                   <table className="data-table">
                     <thead><tr><th>Claim ID</th><th>Provider</th><th>Service Date</th><th>Billed</th><th>Paid</th><th>Variance</th><th>Status</th><th>Action</th></tr></thead>
                     <tbody>
-                      {claims.filter((c) => `${c.claim_number} ${c.provider_name}`.toLowerCase().includes(query.toLowerCase())).map((c) => {
+                      {claims
+                        .filter((c) => claimFilter !== 'PENDING' || !['CLOSED_AGREED', 'DISPUTED'].includes(c.status))
+                        .filter((c) => `${c.claim_number} ${c.provider_name}`.toLowerCase().includes(query.toLowerCase()))
+                        .map((c) => {
                         const pay = payments.find((p) => p.claim_id === c.id)
                         const variance = pay ? Math.max(0, Number(c.total_billed) - Number(pay.amount)).toFixed(2) : null
                         return (
@@ -537,7 +735,7 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
             )
           })() : null}
 
-          {activePage === 'Analysis' ? (
+          {detailMode === 'none' && activePage === 'Analysis' ? (
             <>
               <article className="lc-panel">
                 <h2>AI Analysis, QPA &amp; Payment Intelligence</h2>
@@ -599,7 +797,7 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
             </>
           ) : null}
 
-          {activePage === 'Validation' ? (
+          {detailMode === 'none' && activePage === 'Validation' ? (
             <>
               <article className="lc-panel">
                 <h2>Eligibility, Compliance &amp; Evidence Validation</h2>
@@ -651,15 +849,26 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
             </>
           ) : null}
 
-          {activePage === 'Handover' ? (
+          {detailMode === 'none' && activePage === 'Handover' ? (
             <>
               <article className="lc-panel">
-                <h2>Assessment Summary &amp; Handover to Payer CRM</h2>
+                <div className="lc-panel-head">
+                  <h2>Assessment Summary &amp; Handover to Payer CRM {disputeFilter !== 'ALL' ? `· ${disputeFilter}` : ''}</h2>
+                  {disputeFilter !== 'ALL' ? <button type="button" className="lc-button secondary" onClick={() => setDisputeFilter('ALL')}>Show All</button> : null}
+                </div>
                 <p className="lc-muted">When Pre-IDR assessment is completed, review the full assessment package below and click <strong>Hand Over to CRM</strong> to transfer it to Payer CRM.</p>
                 <table className="data-table">
                   <thead><tr><th>Dispute ID</th><th>Claim ID</th><th>Provider</th><th>Deadline</th><th>Assessment</th><th>CRM Handover</th><th>Action</th></tr></thead>
                   <tbody>
-                    {disputes.map((d) => {
+                    {disputes
+                      .filter((d) => {
+                        const handed = handedOverIds.has(d.id)
+                        if (disputeFilter === 'READY') return d.workflowStatus === 'COMPLETED' && !handed
+                        if (disputeFilter === 'HANDED_OVER') return handed
+                        if (disputeFilter === 'IN_PROGRESS') return ['PENDING', 'RUNNING'].includes(d.workflowStatus)
+                        return true
+                      })
+                      .map((d) => {
                       const handed = handedOverIds.has(d.id)
                       const due = formatDeadlineSummary(d.deadline)
                       return (
@@ -730,10 +939,10 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
             </>
           ) : null}
 
-          {activePage === 'Reports' ? (
+          {detailMode === 'none' && activePage === 'Reports' ? (
             <article className="lc-panel">
               <h2>Pre-IDR Engine Reports</h2>
-              <div className="lc-metrics" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', marginBottom: '1rem' }}>
+              <div className="lc-metrics preidr-metrics-4" style={{ marginBottom: '0.9rem' }}>
                 <div className="lc-metric"><span>Claims Validated</span><strong>{claims.length}</strong></div>
                 <div className="lc-metric"><span>Payments Processed</span><strong>{payments.length}</strong></div>
                 <div className="lc-metric"><span>Pre-IDR Completed</span><strong>{completedPreIdrCount}</strong></div>
@@ -770,91 +979,6 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
           <label>Billed amount<input required type="number" min="0" step="0.01" value={intake.billed_amount} onChange={(e) => setIntake({ ...intake, billed_amount: e.target.value })} /></label>
           <button className="lc-button primary" disabled={busy}>Submit and validate</button>
         </form>
-      </Modal>
-
-      <Modal open={Boolean(selectedClaim)} title={selectedClaim ? `Claim Detail · ${selectedClaim.claim.claim_number}` : ''} subtitle={selectedClaim ? `${selectedClaim.claim.provider_name} · Billed $${selectedClaim.claim_intake_result?.total_billed ?? ''}` : ''} onClose={() => setSelectedClaim(null)}>
-        {selectedClaim ? (
-          <article className="lc-panel">
-            <div className="lc-subtabs">
-              {[['overview', 'Overview'], ['processing', 'Payer Processing'], ['dispute', 'Dispute & Pre-IDR']].map(([id, label]) => (
-                <button key={id} type="button" className={`lc-subtab ${claimTab === id ? 'active' : ''}`} onClick={() => setClaimTab(id)}>{label}</button>
-              ))}
-            </div>
-            {claimTab === 'overview' ? (
-              <>
-                <div className="lc-kv-grid">
-                  <div className="lc-kv"><span>Status</span><strong><Status value={selectedClaim.claim_status} /></strong></div>
-                  <div className="lc-kv"><span>Linked Dispute</span><strong>{selectedClaim.dispute_id || 'None'}</strong></div>
-                </div>
-                {selectedClaim.claim_status === 'VALIDATED' && hasPermission('claim:adjudicate') ? (
-                  <form className="lc-form-grid compact" onSubmit={runAdjudication}>
-                    <label>Allowed amount<input required type="number" min="0" step="0.01" value={adjudication.allowed_amount} onChange={(e) => setAdjudication({ ...adjudication, allowed_amount: e.target.value })} /></label>
-                    <label>Member responsibility<input required type="number" min="0" step="0.01" value={adjudication.member_responsibility} onChange={(e) => setAdjudication({ ...adjudication, member_responsibility: e.target.value })} /></label>
-                    <button className="lc-button primary" disabled={busy}>Adjudicate and calculate</button>
-                  </form>
-                ) : null}
-                {selectedClaim.claim_status === 'ADJUDICATED' && hasPermission('claim:payment_simulate') ? (
-                  <button type="button" className="lc-button primary" onClick={processPayment} disabled={busy}>Process simulated payment &amp; generate remittance</button>
-                ) : null}
-                {selectedClaim.claim_status === 'REMITTANCE_GENERATED' && !selectedClaim.dispute_id && hasPermission('claim:dispute_initiate') ? (
-                  <form className="lc-form-grid compact" onSubmit={initiateDispute}>
-                    <label className="lc-check"><input type="checkbox" required checked={disputeForm.provider_formally_initiates} onChange={(e) => setDisputeForm({ ...disputeForm, provider_formally_initiates: e.target.checked })} /> Provider formally initiates this dispute</label>
-                    <label>Reason<textarea required minLength="3" value={disputeForm.reason} onChange={(e) => setDisputeForm({ ...disputeForm, reason: e.target.value })} /></label>
-                    <label>Amount in dispute<input required type="number" min="0.01" step="0.01" value={disputeForm.amount_in_dispute} onChange={(e) => setDisputeForm({ ...disputeForm, amount_in_dispute: e.target.value })} /></label>
-                    <label>Received date<input required type="date" value={disputeForm.received_date} onChange={(e) => setDisputeForm({ ...disputeForm, received_date: e.target.value })} /></label>
-                    <label>Negotiation deadline<input required type="date" value={disputeForm.deadline} onChange={(e) => setDisputeForm({ ...disputeForm, deadline: e.target.value })} /></label>
-                    <label>Assigned reviewer<input required value={disputeForm.assigned_reviewer} onChange={(e) => setDisputeForm({ ...disputeForm, assigned_reviewer: e.target.value })} /></label>
-                    <button className="lc-button primary" disabled={busy}>Formally initiate dispute</button>
-                  </form>
-                ) : null}
-                {selectedClaim.dispute_id && hasPermission('workflow:execute') ? (
-                  <form className="lc-form-grid compact" onSubmit={runAssessment}>
-                    <label>Supporting document<input required type="file" onChange={(e) => setDocumentFile(e.target.files?.[0] ?? null)} /></label>
-                    <button className="lc-button primary" disabled={busy || !documentFile}>Run Pre-IDR Assessment</button>
-                  </form>
-                ) : null}
-              </>
-            ) : <pre className="lc-json">{JSON.stringify(selectedClaim, null, 2)}</pre>}
-          </article>
-        ) : null}
-      </Modal>
-
-      <Modal
-        open={Boolean(selectedDispute)}
-        title={selectedDispute ? `Pre-IDR Assessment · ${selectedDispute.id}` : ''}
-        subtitle={selectedDispute ? `Claim: ${selectedDispute.claimId} · Provider: ${selectedDispute.provider} · Updated: ${formatShortTimestamp(selectedDispute.updatedAt || selectedDispute.receivedDate)}` : ''}
-        onClose={() => setSelectedDispute(null)}
-        headerActions={selectedDispute?.workflowStatus === 'COMPLETED' && hasPermission('workflow:execute') ? (
-          <button type="button" className="lc-button primary" disabled={busy} onClick={() => handOverToCrm(selectedDispute.id)}>
-            {handedOverIds.has(selectedDispute.id) ? 'Re-sync CRM Handover' : 'Hand Over to CRM'}
-          </button>
-        ) : null}
-      >
-        {selectedDispute ? (
-          <article className="lc-panel">
-            <h3>Assessment Checklist</h3>
-            <div className="lc-checklist">
-              {OFFICIAL_PY_AGENTS.map((ag) => {
-                const st = workflowResult?.agent_status?.[ag.id] || selectedDispute.agentStatus?.[ag.id] || 'PENDING'
-                return (
-                  <div className="lc-check-item" key={ag.id}>
-                    <span className="lc-check-left">
-                      <span className={`lc-check-badge ${st === 'COMPLETED' ? 'done' : 'pending'}`}>{st === 'COMPLETED' ? '✓' : '•'}</span>
-                      {ag.name}
-                    </span>
-                    <Status value={st} />
-                  </div>
-                )
-              })}
-            </div>
-            {workflowResult ? (
-              <details style={{ marginTop: '1rem' }}>
-                <summary>Complete Pre-IDR Assessment Results</summary>
-                <pre className="lc-json">{JSON.stringify(workflowResult, null, 2)}</pre>
-              </details>
-            ) : null}
-          </article>
-        ) : null}
       </Modal>
     </div>
   )

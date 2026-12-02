@@ -173,14 +173,25 @@ def list_claims(organization_id: str, *, limit: int = 100, offset: int = 0) -> l
         with connection.cursor() as cursor:
             cursor.execute("""SELECT c.id,c.claim_number,c.provider_name,c.provider_npi,c.member_id,
                               c.service_date,c.claim_type,c.status,c.total_billed,c.created_at,
-                              w.agent_status
-                              FROM claims c JOIN claim_workflow_executions w ON w.claim_id=c.id AND w.organization_id=c.organization_id
+                              w.agent_status,ca.total_allowed,p.amount,d.id
+                              FROM claims c
+                              JOIN claim_workflow_executions w ON w.claim_id=c.id AND w.organization_id=c.organization_id
+                              LEFT JOIN claim_adjudications ca ON ca.claim_id=c.id AND ca.organization_id=c.organization_id
+                              LEFT JOIN simulated_claim_payments p ON p.claim_id=c.id AND p.organization_id=c.organization_id
+                              LEFT JOIN LATERAL (
+                                  SELECT id FROM disputes d
+                                  WHERE d.claim_record_id=c.id AND d.organization_id=c.organization_id
+                                  ORDER BY d.created_at DESC LIMIT 1
+                              ) d ON TRUE
                               WHERE c.organization_id=%s
                               ORDER BY c.created_at DESC,c.id LIMIT %s OFFSET %s""",
                            (UUID(organization_id), limit, offset))
             return [{"id":str(r[0]),"claim_number":r[1],"provider_name":r[2],"provider_npi":r[3],
                      "member_id":r[4],"service_date":r[5].isoformat(),"claim_type":r[6],"status":r[7],
-                     "total_billed":f"{r[8]:.2f}","created_at":r[9].isoformat(),"agent_status":r[10]} for r in cursor.fetchall()]
+                     "total_billed":f"{r[8]:.2f}","created_at":r[9].isoformat(),"agent_status":r[10],
+                     "allowed_amount":f"{r[11]:.2f}" if r[11] is not None else None,
+                     "paid_amount":f"{r[12]:.2f}" if r[12] is not None else None,
+                     "dispute_id":r[13]} for r in cursor.fetchall()]
     finally:
         connection.close()
 

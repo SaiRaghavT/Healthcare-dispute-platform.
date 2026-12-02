@@ -37,6 +37,7 @@ export default function SplitLoginScreen({
   oidcReady = false,
   autoConnecting = false,
   externalError = '',
+  onClearExternalError,
   onCredentialSuccess,
   standaloneApp = null,
 }) {
@@ -68,6 +69,7 @@ export default function SplitLoginScreen({
     event.preventDefault()
     if (busy) return
     setLocalError('')
+    onClearExternalError?.()
 
     if (oidcReady) {
       setBusy(true)
@@ -98,8 +100,8 @@ export default function SplitLoginScreen({
     try {
       const auth = await loginWithCredentials(trimmed, currentForm.password, selectedApp)
       if (!auth?.access_token) throw new Error('Invalid username or password.')
-      updateCurrentForm({ password: '', showPassword: false })
       await onCredentialSuccess?.({ app: selectedApp, token: auth.access_token })
+      updateCurrentForm({ password: '', showPassword: false })
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Invalid username or password.')
     } finally {
