@@ -521,7 +521,7 @@ export function ClaimsWorkspace({ hospital, canReviewIntake }: {
             <input type="file" name="claim" accept=".json,application/json" required />
           </label>
           <button type="submit" disabled={importing} className="rounded bg-portal-accent px-3 py-1.5 text-white">
-            {importing ? 'Processing…' : 'Submit claim'}
+            {importing ? 'Importing…' : 'Import claim'}
           </button>
         </form>
         {importFeedback && <p className="mt-2" role={importFeedback.error ? 'alert' : 'status'}>{importFeedback.text}</p>}

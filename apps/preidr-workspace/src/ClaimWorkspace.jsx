@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useId, useState } from "react";
 import ClaimDocuments from "./ClaimDocuments.jsx";
+import { adjustmentTotal, minorDecimal, paymentBreakdown } from "./remittanceBreakdown.js";
 
 const api = "/api/v1/provider-preidr";
 const tabs = ["Overview", "Remittance", "Documents & Evidence"];
@@ -29,10 +30,208 @@ function RemittanceIcon() {
   </svg>;
 }
 
-export default function ClaimWorkspace({ claim, csrfToken, onSessionExpired }) {
+const codeDescriptions = {
+  "2": ["Coinsurance", "The payer reported this amount as patient coinsurance."],
+  "45": ["Fee schedule adjustment", "The billed charge exceeds the applicable fee schedule or maximum allowable amount."],
+};
+const groupNames = { CO: "Contractual obligation", PR: "Patient responsibility", OA: "Other adjustment", PI: "Payer-initiated reduction" };
+const claimStatusNames = { "1": "Processed as primary", "2": "Processed as secondary", "3": "Processed as tertiary", "4": "Denied", "22": "Reversal of previous payment" };
+const eraIcons = {
+  receipt: <><path d="M5 3h14v18l-3-2-4 2-4-2-3 2z"/><path d="M8 8h8m-8 4h8m-8 4h4"/></>,
+  clipboard: <><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2h6v2m-7 9 3 3 5-6"/></>,
+  wallet: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M21 10h-6v4h6"/></>,
+  user: <><circle cx="12" cy="7" r="4"/><path d="M4 22v-2a8 8 0 0 1 16 0v2"/></>,
+  copy: <><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></>,
+  chevron: <path d="m9 5 7 7-7 7"/>,
+};
+function EraIcon({ name }) {
+  return <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{eraIcons[name]}</svg>;
+}
+
+function AdjustmentTable({ adjustments, amount }) {
+  if (!adjustments.length) return <p className="era-note">No adjustments reported.</p>;
+  return <div className="queue-table era-table" tabIndex={0} role="region" aria-label="Payer adjustments">
+    <table><thead><tr><th scope="col">Adjustment</th><th scope="col">Applies to</th><th scope="col" className="era-number">Amount</th></tr></thead>
+      <tbody>{adjustments.map(({ item, scope }, index) => {
+        const [title, description] = codeDescriptions[item.carc] || [groupNames[item.group_code] || "Reported adjustment", "Reason description unavailable."];
+        return <tr key={item.adjustment_id || index}><th scope="row">
+          <strong>{title}</strong>
+          <small><abbr title={groupNames[item.group_code] || "Claim adjustment group code"}>{item.group_code || "Not reported"}</abbr> ? <abbr title="Claim Adjustment Reason Code">CARC</abbr> {item.carc || "Not reported"}</small>
+          <small>{description}{item.quantity != null && " Quantity: " + item.quantity + "."}</small>
+        </th><td>{scope}</td><td className={"era-number era-adjustment-" + (item.group_code || "").toLowerCase()}>{amount(item.amount)}</td></tr>;
+      })}</tbody>
+    </table>
+  </div>;
+}
+
+function PayerRecord({ row, currency }) {
+  const [expanded, setExpanded] = useState({});
+  const [copyStatus, setCopyStatus] = useState("");
+  const fieldId = useId();
+  const evidence = row.evidence || {};
+  const payment = row.payment;
+  const amount = (value) => money(value?.amount ?? value, value?.currency || currency);
+  const lines = evidence.service_lines || [];
+  const remarks = (entries = []) => entries.map((entry) => entry.code).filter(Boolean).join(", ") || "Not reported";
+  const reportedDates = (entries = []) => entries.map(({ qualifier, value }) => qualifier + ": " + date(value)).join(", ") || "Not reported";
+  const lineAdjustments = (line, index) => (line.adjustments || []).map((item) => ({
+    item, scope: "Service line " + (index + 1) + (line.service_identifier?.procedure_code ? " ? " + line.service_identifier.procedure_code : ""),
+  }));
+  const adjustments = [
+    ...(evidence.adjustments || []).map((item) => ({ item, scope: "Claim" })),
+    ...lines.flatMap(lineAdjustments),
+  ];
+  const billed = evidence.payer_reported_submitted_charge;
+  const allowed = evidence.payer_reported_allowed_amount;
+  const eraCurrency = billed?.currency || currency;
+  const digits = /^[A-Z]{3}$/.test(eraCurrency || "") ? new Intl.NumberFormat("en", { style: "currency", currency: eraCurrency }).resolvedOptions().maximumFractionDigits : 2;
+  const breakdown = paymentBreakdown(evidence, adjustments, digits, row.active_for_payment);
+  const total = adjustmentTotal(adjustments, eraCurrency, digits);
+  const ratio = billed?.currency && billed.currency === allowed?.currency && allowed.amount != null && Number(billed.amount) > 0 && Number(allowed.amount) >= 0
+    ? new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 1 }).format(Number(allowed.amount) / Number(billed.amount)) + " of billed amount" : "Payer-reported allowed amount";
+  const statusCode = evidence.claim_status_code;
+  const lineage = evidence.lineage;
+  const technical = [
+    ["Payer ID", evidence.payer_identifier?.identifier], ["Payee ID", evidence.provider_identifier?.identifier],
+    ["Transaction control number", payment?.transaction_control_number], ["Payment trace number", payment?.trace_number],
+    ["Raw claim status code", statusCode], ["ERA transaction ID", evidence.transaction_id],
+    ["Adjudication ID", row.adjudication_id],
+  ];
+  const history = [lineage?.predecessor_event_ids?.length, lineage?.replaces_adjudication_id, lineage?.reverses_adjudication_id].some(Boolean)
+    || (lineage?.event_type && !["ORIGINAL", "UNKNOWN"].includes(lineage.event_type));
+
+  async function copy(label, value) {
+    try {
+      await navigator.clipboard.writeText(String(value));
+      setCopyStatus(label + " copied.");
+    } catch {
+      setCopyStatus("Could not copy " + label.toLowerCase() + ".");
+    }
+  }
+
+  return <article className="payer-record">
+    <header className="claim-panel-heading era-header">
+      <div><h2>Remittance overview</h2>
+        {row.active_for_payment && <p>Accepted remittance linked</p>}
+        <p>Payer claim reference: <strong>{evidence.payer_claim_control_number || "Not reported"}</strong></p>
+      </div>
+      <span className={row.active_for_payment ? "claim-badge completed" : "claim-badge"}>{row.active_for_payment ? "Active for payment" : "Inactive"}</span>
+    </header>
+    <dl className="era-totals">
+      {[
+        ["receipt", "Billed amount", billed, "Original billed charges"],
+        ["clipboard", "Allowed amount", allowed, ratio],
+        ["wallet", "Payer paid", evidence.payer_paid_amount, "Reported payer payment"],
+        ["user", "Patient responsibility", evidence.patient_responsibility_amount, "Patients share"],
+      ].map(([icon, label, value, description]) => <div key={label} className={"era-total-" + icon}>
+        <dt><EraIcon name={icon}/>{label}</dt><dd>{amount(value)}</dd><small>{description}</small>
+      </div>)}
+    </dl>
+    <section className="era-card">
+      <h3>Payment breakdown</h3>
+      {breakdown.segments ? <>
+        <div className="era-bar" role="group" aria-label="Breakdown of billed charges">
+          {breakdown.segments.filter(({ value }) => value > 0n).map((segment) => <span key={segment.key} tabIndex={0}
+            className={"era-segment era-" + segment.key} style={{ flexGrow: segment.width }}
+            title={segment.label + ": " + money(minorDecimal(segment.value, digits), eraCurrency) + " (" + segment.percent + "%)"}
+            aria-label={segment.label + ", " + segment.percent + " percent"} />)}
+        </div>
+        <ul className="era-legend">{breakdown.segments.map((segment) => <li key={segment.key}>
+          <span className={"era-dot era-" + segment.key} aria-hidden="true"/><span>{segment.label}</span>
+          <strong>{money(minorDecimal(segment.value, digits), eraCurrency)}</strong><small>{segment.percent}%</small>
+        </li>)}</ul>
+      </> : <p className="era-note">{breakdown.reason}</p>}
+    </section>
+    <div className="era-metadata">
+      <section className="era-card">
+        <h3>Claim information</h3>
+        <Details fields={[
+          ["Billing claim reference", evidence.provider_claim_identifier],
+          ["Claim status", claimStatusNames[statusCode] ? claimStatusNames[statusCode] + " (" + statusCode + ")" : statusCode],
+          ["Claim filing indicator", evidence.claim_filing_indicator_code],
+          ["Payer", evidence.payer_identifier?.name || evidence.payer_identifier?.identifier],
+          ["Payee", evidence.provider_identifier?.name || evidence.provider_identifier?.identifier],
+          ["Payer-reported dates", reportedDates(evidence.dates)],
+          ["Claim remarks (RARC)", remarks(evidence.rarcs)],
+        ]}/>
+      </section>
+      <section className="era-card">
+        <h3>Payment information</h3>
+        <Details fields={[
+          ["Payment date", date(payment?.date)],
+          ["Payment method", payment?.method === "ACH" ? "ACH transfer" : payment?.method],
+          ["Payment trace number", payment?.trace_number],
+          ["Total across the transaction", amount(payment?.amount)],
+        ]}/>
+        <p className="era-note">A payment transaction can cover multiple claims.</p>
+      </section>
+    </div>
+    <section className="era-card">
+      <div className="claim-panel-heading"><h3>Service line payments</h3><span>{lines.length} {lines.length === 1 ? "line" : "lines"}</span></div>
+      {lines.length ? <div className="queue-table era-table" tabIndex={0} role="region" aria-label="Remittance service lines">
+        <table><thead><tr><th scope="col"><span className="era-visually-hidden">Details</span></th><th scope="col">Line</th><th scope="col">Service code</th><th scope="col">Units</th>
+          {["Billed", "Allowed", "Paid"].map((label) => <th key={label} scope="col" className="era-number">{label}</th>)}</tr></thead>
+          <tbody>{lines.map((line, index) => {
+            const id = line.service_line_adjudication_id || index;
+            const rowId = fieldId + "-" + index;
+            const identifier = line.service_identifier;
+            return <React.Fragment key={id}>
+              <tr>
+                <td><button className="era-expand" type="button" aria-label={(expanded[id] ? "Collapse" : "Expand") + " service line " + (index + 1)}
+                  aria-expanded={Boolean(expanded[id])} aria-controls={rowId} onClick={() => setExpanded({ ...expanded, [id]: !expanded[id] })}><EraIcon name="chevron"/></button></td>
+                <th scope="row">{index + 1}</th><td>{identifier?.procedure_code || "Not reported"}</td>
+                <td>{line.service_units == null ? "Not reported" : String(line.service_units).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1")}</td>
+                <td className="era-number">{amount(line.line_charge_amount)}</td><td className="era-number">{amount(line.payer_reported_allowed_amount)}</td><td className="era-number">{amount(line.payer_paid_amount)}</td>
+              </tr>
+              <tr id={rowId} hidden={!expanded[id]} className="era-line-detail"><td colSpan={7}>
+                <Details fields={[
+                  ["Modifiers", identifier?.modifiers?.join(", ") || "Not reported"], ["Revenue code", identifier?.revenue_code],
+                  ["Payer-reported dates", reportedDates(line.dates)], ["Remarks (RARC)", remarks(line.rarcs)], ["Unit measure", line.unit_measure_code],
+                ]}/>
+                <AdjustmentTable adjustments={lineAdjustments(line, index)} amount={amount}/>
+              </td></tr>
+            </React.Fragment>;
+          })}</tbody>
+        </table>
+      </div> : <p className="era-note">No service line payments reported.</p>}
+    </section>
+    <section className="era-card">
+      <div className="claim-panel-heading"><h3>Payment adjustments</h3><span>{adjustments.length} reported ? Total {total === null ? "unavailable" : money(minorDecimal(total, digits), eraCurrency)}</span></div>
+      <AdjustmentTable adjustments={adjustments} amount={amount}/>
+    </section>
+    {payment?.provider_adjustments?.length > 0 && <section className="era-card">
+      <h3>Provider-level adjustments (PLB)</h3>
+      <p className="era-note">These apply to the payment transaction as a whole.</p>
+      <div className="queue-table era-table" tabIndex={0} role="region" aria-label="Provider-level adjustments">
+        <table><thead><tr><th scope="col">Reason code</th><th scope="col">Reference</th><th scope="col">Effective date</th><th scope="col" className="era-number">Amount</th></tr></thead>
+          <tbody>{payment.provider_adjustments.map((item, index) => <tr key={item.provider_adjustment_id || index}>
+            <th scope="row">{item.reason_code}</th><td>{item.reference_id || "Not reported"}</td><td>{date(item.effective_date)}</td><td className="era-number">{amount(item.amount)}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+    </section>}
+    <details className="era-card"><summary>Technical details and identifiers</summary>
+      <dl className="era-identifiers">{technical.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || "Not reported"}
+        {value && <button type="button" className="era-copy" aria-label={"Copy " + label} onClick={() => copy(label, value)}><EraIcon name="copy"/></button>}
+      </dd></div>)}</dl>
+      <p role="status" className="era-note">{copyStatus}</p>
+    </details>
+    <details className="era-card"><summary>Record reference and correction history</summary>
+      {history ? <ol className="era-history"><li>
+        <strong>{lineage.event_type?.replaceAll("_", " ")}</strong><span>{row.adjudication_id}</span>
+        <Details fields={[
+          ["Prior events", lineage.predecessor_event_ids?.join(", ") || "Not reported"],
+          ["Reverses", lineage.reverses_adjudication_id], ["Replaces", lineage.replaces_adjudication_id],
+        ]}/>
+      </li></ol> : <p className="era-note">No correction events reported for this record.</p>}
+      <Details fields={[["Record reference", row.adjudication_id], ["Correction state", lineage?.chain_state]]}/>
+    </details>
+  </article>;
+}
+
+export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessionExpired }) {
   const [tab, setTab] = useState("Overview");
   const [detail, setDetail] = useState(null);
-  const [provider, setProvider] = useState("");
   const [error, setError] = useState("");
   const [detailError, setDetailError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -78,11 +277,8 @@ export default function ClaimWorkspace({ claim, csrfToken, onSessionExpired }) {
   useEffect(() => {
     const controller = new AbortController();
     load(controller.signal);
-    request("/provider-organizations", { signal: controller.signal }).then(({ items }) => {
-      if (!controller.signal.aborted) setProvider(items.find((item) => item.id === org)?.name || "");
-    }).catch(() => {});
     return () => controller.abort();
-  }, [load, request, org]);
+  }, [load]);
 
   async function runAction(action, operation) {
     setBusy(action);
@@ -122,7 +318,7 @@ export default function ClaimWorkspace({ claim, csrfToken, onSessionExpired }) {
     ? activeAdjudications[0].evidence?.patient_responsibility_amount : null;
 
   return <>
-    <div className="claim-title"><h1 id="workspace-title" tabIndex={-1}>Claim {id}</h1><span className="claim-badge completed">Registered</span></div>
+    <div className="claim-title"><h1 id="workspace-title" tabIndex={-1}>Claim {id}</h1><span className="claim-badge completed" title="Passed Pre-IDR intake checks and is available for review.">Intake validated</span></div>
     <nav className="claim-tabs" aria-label="Claim workspace">
       {tabs.map((name) => <button key={name} type="button" aria-pressed={tab === name} onClick={() => selectTab(name)}>{name}</button>)}
     </nav>
@@ -132,9 +328,9 @@ export default function ClaimWorkspace({ claim, csrfToken, onSessionExpired }) {
     {tab === "Overview" && <>
       <div className="claim-overview">
         <section className="queue-panel claim-panel">
-          <div className="claim-panel-heading"><h2>Claim details</h2><span>Registration version {claim.registration_version}</span></div>
+          <div className="claim-panel-heading"><h2>Claim details</h2><span>Claim version {claim.registration_version}</span></div>
           <Details fields={[
-            ["Provider organization", provider || org], ["Payer ID", claim.payer_organization_id], ["Source system", claim.source_system],
+            ["Provider organization", providerName], ["Payer ID", claim.payer_organization_id], ["Source system", claim.source_system],
             ["Source claim ID", claim.source_claim_id], ["Service date", date(source?.date_of_service ?? claim.date_of_service)], ["Total billed", billed],
           ]}/>
         </section>
@@ -181,8 +377,8 @@ export default function ClaimWorkspace({ claim, csrfToken, onSessionExpired }) {
       </section>}
     </>}
 
-    {tab === "Remittance" && <div className="claim-overview remittance-layout">
-      <section className="queue-panel claim-panel">
+    {tab === "Remittance" && <div className={ready ? "claim-overview remittance-layout remittance-linked" : "claim-overview remittance-layout"}>
+      {(!ready || loading || detailError) && <section className="queue-panel claim-panel">
         <h2>Linked remittance</h2>
         {loading ? <p role="status">Loading remittance...</p> : detailError ? <p>Remittance details could not be loaded.</p> :
           <div className="claim-remittance-summary">
@@ -192,8 +388,9 @@ export default function ClaimWorkspace({ claim, csrfToken, onSessionExpired }) {
           </div>}
         <Details fields={[["Claim ID", id], ["Payer ID", claim.payer_organization_id],
           ["Service date", date(source?.date_of_service ?? claim.date_of_service)]]}/>
-      </section>
-      <section className="queue-panel claim-panel">
+        {notice && <p role="status">{notice}</p>}
+      </section>}
+      {!ready && <section className="queue-panel claim-panel">
         <h2>Link remittance</h2>
         <form className="claim-action-form" onSubmit={linkRemittance} aria-busy={busy === "link"}>
           <label htmlFor="payer-record">Adjudication record ID</label>
@@ -202,20 +399,12 @@ export default function ClaimWorkspace({ claim, csrfToken, onSessionExpired }) {
           <p id="payer-record-help">Copy the adjudication record ID from the reviewed remittance for this claim and payer.</p>
           <button className="primary-action" type="submit" disabled={!uuid.test(recordId.trim()) || Boolean(busy)}>{busy === "link" ? "Linking..." : "Link remittance"}</button>
           {error && <p className="error" role="alert">{error}</p>}
-          {notice && <p role="status">{notice}</p>}
         </form>
-      </section>
-      {adjudications.length > 0 && <section className="queue-panel claim-panel remittance-records">
-        <h2>Payer records</h2>
-        <div className="queue-table" tabIndex={0} role="region" aria-label="Linked payer records">
-        <table><thead><tr><th scope="col">Adjudication ID</th><th scope="col">Payment evidence</th><th scope="col">Allowed</th><th scope="col">Paid</th></tr></thead>
-          <tbody>{adjudications.map((row) => {
-            const { payer_reported_allowed_amount: allowed, payer_paid_amount: paid } = row.evidence || {};
-            return <tr key={row.adjudication_id}><th scope="row">{row.adjudication_id}</th><td>{row.active_for_payment ? "Active" : "Inactive"}</td>
-              <td>{money(allowed?.amount ?? allowed, allowed?.currency || currency)}</td><td>{money(paid?.amount ?? paid, paid?.currency || currency)}</td></tr>;
-          })}</tbody>
-        </table>
-        </div>
+      </section>}
+      {adjudications.length > 0 && <section className="queue-panel claim-panel remittance-records" aria-label="Linked payer records">
+        {notice && ready && <p role="status">{notice}</p>}
+        {[...activeAdjudications, ...adjudications.filter((row) => !row.active_for_payment)]
+          .map((row) => <PayerRecord key={row.adjudication_id} row={row} currency={currency}/>)}
       </section>}
     </div>}
     {tab === "Documents & Evidence" && <ClaimDocuments claim={claim} request={request}/>}

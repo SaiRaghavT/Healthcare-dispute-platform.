@@ -5,7 +5,7 @@ const emptyFilters = { search: "", analysis_status: "", date_from: "", date_to: 
 const statuses = { COMPLETED: "Completed", NOT_ANALYZED: "Not analyzed", FAILED: "Failed" };
 const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
 
-export default function ClaimsQueue({ user, onSessionExpired, onRegister, onOpen }) {
+export default function ClaimsQueue({ user, providerId, onSessionExpired, onRegister, onOpen }) {
   const canAnalyze = user.permissions?.includes("analysis:view");
   const [draft, setDraft] = useState(emptyFilters);
   const [query, setQuery] = useState({ ...emptyFilters, offset: 0 });
@@ -18,7 +18,7 @@ export default function ClaimsQueue({ user, onSessionExpired, onRegister, onOpen
 
   useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams({ offset: query.offset, limit: pageSize });
+    const params = new URLSearchParams({ offset: query.offset, limit: pageSize, provider_organization_id: providerId });
     Object.entries(query).forEach(([key, value]) => { if (key !== "offset" && value) params.set(key, value); });
     async function load() {
       try {
@@ -39,7 +39,7 @@ export default function ClaimsQueue({ user, onSessionExpired, onRegister, onOpen
     }
     load();
     return () => controller.abort();
-  }, [query, onSessionExpired]);
+  }, [query, providerId, onSessionExpired]);
 
   function loadPage(nextQuery) {
     setResult(null);
@@ -69,7 +69,7 @@ export default function ClaimsQueue({ user, onSessionExpired, onRegister, onOpen
   }
 
   const registerAction = <button className="primary-action register-action" type="button" onClick={onRegister}>
-    <span aria-hidden="true">+</span> Register claim
+    <span aria-hidden="true">+</span> Import claim
   </button>;
 
   return <>
@@ -106,13 +106,13 @@ export default function ClaimsQueue({ user, onSessionExpired, onRegister, onOpen
       {error ? <div className="queue-empty" role="alert"><p>{error}</p><button type="button" onClick={() => loadPage({ ...query })}>Retry</button></div>
         : !result ? <p className="queue-empty" role="status">Loading claims...</p>
         : !result.items.length ? <div className="queue-empty">
-          <h2>{filtered ? "No claims match these filters" : "No registered claims"}</h2>
-          <p>{filtered ? "Clear your filters to see all registered claims." : "There are no claims in the queue yet."}</p>
+          <h2>{filtered ? "No claims match these filters" : "No validated claims yet"}</h2>
+          <p>{filtered ? "Clear your filters to see all validated claims." : "Import a claim to validate it and add it to the queue."}</p>
           {filtered ? <button type="button" onClick={clearFilters}>Clear filters</button>
             : registerAction}
         </div>
         : <>
-          <div className="queue-table" tabIndex={0} role="region" aria-label="Registered claims">
+          <div className="queue-table" tabIndex={0} role="region" aria-label="Validated claims">
             <table>
               <thead><tr><th scope="col">Claim ID</th><th scope="col">Payer ID</th><th scope="col">Service date</th>{canAnalyze && <th scope="col">Claim analysis (A02)</th>}<th scope="col">Actions</th></tr></thead>
               <tbody>{result.items.map((claim) => {
