@@ -1,11 +1,17 @@
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
 const sessionState = { crm: false, preidr: false }
+let lastActiveAppKey = 'preidr'
 
 function activeAppKey() {
-  return window.location.pathname.startsWith('/pre-idr') ? 'preidr' : 'crm'
+  if (window.location.pathname.startsWith('/crm')) return 'crm'
+  if (window.location.pathname.startsWith('/pre-idr')) return 'preidr'
+  return lastActiveAppKey
 }
 
 export function setCrmSessionActive(active, appKey = activeAppKey()) {
+  if (active && (appKey === 'preidr' || appKey === 'crm')) {
+    lastActiveAppKey = appKey
+  }
   sessionState[appKey] = Boolean(active)
 }
 
@@ -143,6 +149,10 @@ export async function runPreIdrWorkflow(accessToken, dispute, claimRecordId, fil
 
 export async function getWorkflowResult(accessToken, workflowId) {
   return request(`/api/payer-preidr/workflows/${encodeURIComponent(workflowId)}/result`, accessToken)
+}
+
+export async function getWorkflowHistory(accessToken, workflowId) {
+  return request(`/api/payer-preidr/workflows/${encodeURIComponent(workflowId)}/history`, accessToken)
 }
 
 export async function getWorkflowReview(accessToken, workflowId) {

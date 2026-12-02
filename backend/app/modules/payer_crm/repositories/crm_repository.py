@@ -486,7 +486,7 @@ def sync_case_handoff(
                     cursor, dispute_id, dispute_row[22], tenant_uuid
                 )
                 if wf_bundle is not None:
-                    if wf_bundle.get("overall_status") != "COMPLETED":
+                    if wf_bundle.get("overall_status") not in ("COMPLETED", "PARTIAL_ASSESSMENT"):
                         raise InvalidLifecycleStateError(
                             "Pre-IDR assessment must be COMPLETED before handover to CRM."
                         )

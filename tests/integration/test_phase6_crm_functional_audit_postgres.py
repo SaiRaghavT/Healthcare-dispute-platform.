@@ -17,7 +17,21 @@ from backend.app.core.authorization import (
     get_current_actor,
 )
 from backend.app.core.database import get_db_connection
+from backend.app.core.llm import set_shared_embedding_service, set_shared_llm_service
 from backend.app.main import app
+
+
+@pytest.fixture(autouse=True)
+def _mock_ai_for_phase6(monkeypatch):
+    monkeypatch.setenv("LLM_ENABLED", "true")
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("LLM_EMBEDDING_ENABLED", "true")
+    monkeypatch.setenv("LLM_EMBEDDING_PROVIDER", "mock")
+    set_shared_llm_service(None)
+    set_shared_embedding_service(None)
+    yield
+    set_shared_llm_service(None)
+    set_shared_embedding_service(None)
 
 
 pytestmark = pytest.mark.skipif(
@@ -183,6 +197,7 @@ def test_phase6_all_roles_rbac_idr_escalation_gates_and_tenant_isolation_postgre
                 "/api/payer-preidr/workflows/run",
                 data={
                     "dispute": json.dumps({
+                        "id": dispute_id,
                         "claimId": claim_num, "claimRecordId": claim_id, "provider": "Phase 6 Audit Clinic",
                         "member": "MEM-P6-01", "serviceDate": "2026-10-15", "receivedDate": "2026-11-01",
                         "assignedUser": "Reviewer-P6", "deadline": "2027-02-01", "amount": "800.00",
@@ -190,6 +205,14 @@ def test_phase6_all_roles_rbac_idr_escalation_gates_and_tenant_isolation_postgre
                         "reason": "Formal OON dispute under audit", "claimType": "PROFESSIONAL",
                     }),
                     "eligibility_input": json.dumps({"payer": "Tenant A", "plan_type": "ERISA_SELF_FUNDED", "dispute_type": "OUT_OF_NETWORK_PAYMENT"}),
+                    "qpa_input": json.dumps({
+                        "supplied_qpa": "1200.00",
+                        "plan_id": "PLAN-P6",
+                        "procedure_codes": ["99285"],
+                        "methodology_type": "CONTRACTED_MEDIAN_2019_INDEXED",
+                        "calculation_inputs": {"median_contracted_rate_2019": "1000.00", "cpi_u_index_factor": "1.20"},
+                    }),
+                    "deadline_input": json.dumps({"as_of": "2026-11-05"}),
                 },
                 files={"file": ("eob.txt", eob, "text/plain")},
                 headers={"Idempotency-Key": f"p6-audit-{org_a.hex}"},
@@ -201,6 +224,9 @@ def test_phase6_all_roles_rbac_idr_escalation_gates_and_tenant_isolation_postgre
             current[0] = actors[Role.DISPUTE_ANALYST]
             assert client.post(f"/api/payer-preidr/workflows/{wf_id}/review", json={"action": "APPROVE", "reason": "Analyst blocked"}).status_code == 403
             assert client.post(f"/api/payer-crm/cases/{dispute_id}/negotiation/open", json={"reason": "Analyst blocked"}).status_code == 403
+            # Explicit handover by Pre-IDR specialist before CRM access
+            ho = client.post(f"/api/payer-crm/cases/{dispute_id}/handoff", headers={"Idempotency-Key": f"p6-ho-{org_a.hex}"})
+            assert ho.status_code == 200, ho.text
 
             current[0] = actors[Role.READ_ONLY_AUDITOR]
             assert client.post(f"/api/payer-crm/cases/{dispute_id}/negotiation/communications", json={"party": "PAYER", "channel": "PORTAL", "message": "Auditor blocked"}).status_code == 403
@@ -213,12 +239,17 @@ def test_phase6_all_roles_rbac_idr_escalation_gates_and_tenant_isolation_postgre
                 json={"action_type": "PAYER_OFFER", "amount": "1400.00", "notes": "Payer offer"},
             ).status_code == 200
 
-            # DISPUTE_ANALYST can record PROVIDER_COUNTEROFFER and communication, but NOT PAYER_COUNTEROFFER
+            # DISPUTE_ANALYST (Pre-IDR only) is denied CRM negotiation actions (403); PAYER_ADMINISTRATOR can record counteroffers
             current[0] = actors[Role.DISPUTE_ANALYST]
             assert client.post(
                 f"/api/payer-crm/cases/{dispute_id}/negotiation/offers",
                 json={"action_type": "PAYER_COUNTEROFFER", "amount": "1450.00", "notes": "Must fail"},
             ).status_code == 403
+            assert client.post(
+                f"/api/payer-crm/cases/{dispute_id}/negotiation/offers",
+                json={"action_type": "PROVIDER_COUNTEROFFER", "amount": "1750.00", "notes": "Analyst blocked from CRM"},
+            ).status_code == 403
+            current[0] = actors[Role.PAYER_ADMINISTRATOR]
             assert client.post(
                 f"/api/payer-crm/cases/{dispute_id}/negotiation/offers",
                 json={"action_type": "PROVIDER_COUNTEROFFER", "amount": "1750.00", "notes": "Provider countered"},

@@ -87,7 +87,16 @@ allowed_origins = [
 if "*" in allowed_origins:
     raise RuntimeError("CORS_ALLOWED_ORIGINS must contain explicit origins, not '*'.")
 if not allowed_origins and not is_production:
-    allowed_origins = ["http://127.0.0.1:5180"]
+    allowed_origins = [
+        "http://127.0.0.1:5180",
+        "http://localhost:5180",
+        "http://127.0.0.1:5174",
+        "http://localhost:5174",
+        "http://127.0.0.1:5175",
+        "http://localhost:5175",
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    ]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,

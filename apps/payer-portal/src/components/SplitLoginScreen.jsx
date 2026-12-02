@@ -27,6 +27,11 @@ const APP_INFO = {
   },
 }
 
+const DEFAULT_FORM_STATE = {
+  preidr: { username: 'preidr_admin', password: '', showPassword: false },
+  crm: { username: 'crm_admin', password: '', showPassword: false },
+}
+
 export default function SplitLoginScreen({
   defaultApp = 'preidr',
   oidcReady = false,
@@ -35,19 +40,23 @@ export default function SplitLoginScreen({
   onCredentialSuccess,
   standaloneApp = null,
 }) {
-  const [selectedApp, setSelectedApp] = useState(defaultApp === 'crm' ? 'crm' : 'preidr')
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
+  const selectedApp = defaultApp === 'crm' ? 'crm' : 'preidr'
+  const [formState, setFormState] = useState(() => ({
+    preidr: { ...DEFAULT_FORM_STATE.preidr },
+    crm: { ...DEFAULT_FORM_STATE.crm },
+  }))
   const [busy, setBusy] = useState(false)
   const [localError, setLocalError] = useState('')
 
   const info = APP_INFO[selectedApp]
+  const currentForm = formState[selectedApp]
   const activeError = localError || externalError
 
-  const switchTab = (nextApp) => {
-    setSelectedApp(nextApp)
-    setLocalError('')
+  const updateCurrentForm = (patch) => {
+    setFormState((prev) => ({
+      ...prev,
+      [selectedApp]: { ...prev[selectedApp], ...patch },
+    }))
   }
 
   const resolveRedirectPath = (targetApp) => {
@@ -67,7 +76,7 @@ export default function SplitLoginScreen({
         const manager = await getOidcManager(selectedApp, redirectPath)
         if (!manager) throw new Error('Identity provider sign-in is not configured.')
         const extraQueryParams = { prompt: 'login' }
-        const trimmedUser = username.trim()
+        const trimmedUser = currentForm.username.trim()
         await manager.signinRedirect({
           extraQueryParams,
           ...(trimmedUser ? { login_hint: trimmedUser } : {}),
@@ -79,18 +88,17 @@ export default function SplitLoginScreen({
       return
     }
 
-    const trimmed = username.trim()
-    if (!trimmed || !password) {
+    const trimmed = currentForm.username.trim()
+    if (!trimmed || !currentForm.password) {
       setLocalError('Enter your username and password.')
       return
     }
 
     setBusy(true)
     try {
-      const auth = await loginWithCredentials(trimmed, password, selectedApp)
+      const auth = await loginWithCredentials(trimmed, currentForm.password, selectedApp)
       if (!auth?.access_token) throw new Error('Invalid username or password.')
-      setUsername('')
-      setPassword('')
+      updateCurrentForm({ password: '', showPassword: false })
       await onCredentialSuccess?.({ app: selectedApp, token: auth.access_token })
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Invalid username or password.')
@@ -118,27 +126,6 @@ export default function SplitLoginScreen({
 
       <section className="login-form-panel" aria-label={info.loginHeading}>
         <div className="login-form-card">
-          <div className="login-app-tabs" role="tablist" aria-label="Application selection">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={selectedApp === 'preidr'}
-              className={`login-app-tab ${selectedApp === 'preidr' ? 'active' : ''}`}
-              onClick={() => switchTab('preidr')}
-            >
-              Pre-IDR
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={selectedApp === 'crm'}
-              className={`login-app-tab ${selectedApp === 'crm' ? 'active' : ''}`}
-              onClick={() => switchTab('crm')}
-            >
-              CRM
-            </button>
-          </div>
-
           <h2>{info.loginHeading}</h2>
 
           {autoConnecting ? (
@@ -147,38 +134,39 @@ export default function SplitLoginScreen({
               Checking session…
             </div>
           ) : (
-            <form className="login-fallback" autoComplete="off" onSubmit={handleSubmit}>
-              <label>
+            <form key={selectedApp} className="login-fallback" autoComplete="off" onSubmit={handleSubmit}>
+              <label htmlFor={`login-${selectedApp}-username`}>
                 Email / Username
                 <input
+                  id={`login-${selectedApp}-username`}
                   type="text"
                   name={`${selectedApp}-username`}
-                  autoComplete="off"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Enter your email or username"
+                  autoComplete={`section-${selectedApp} username`}
+                  value={currentForm.username}
+                  onChange={(e) => updateCurrentForm({ username: e.target.value })}
+                  placeholder={selectedApp === 'preidr' ? 'preidr_admin' : 'crm_admin'}
                 />
               </label>
 
               <div className="login-field">
-                <label htmlFor="split-login-password">Password</label>
+                <label htmlFor={`login-${selectedApp}-password`}>Password</label>
                 <div className="login-token-wrap">
                   <input
-                    id="split-login-password"
+                    id={`login-${selectedApp}-password`}
                     name={`${selectedApp}-password`}
-                    type={showPassword ? 'text' : 'password'}
+                    type={currentForm.showPassword ? 'text' : 'password'}
                     autoComplete="new-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    value={currentForm.password}
+                    onChange={(e) => updateCurrentForm({ password: e.target.value })}
                     placeholder="Enter your password"
                   />
                   <button
                     type="button"
                     className="login-token-toggle"
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={currentForm.showPassword ? 'Hide password' : 'Show password'}
+                    onClick={() => updateCurrentForm({ showPassword: !currentForm.showPassword })}
                   >
-                    {showPassword ? 'Hide' : 'Show'}
+                    {currentForm.showPassword ? 'Hide' : 'Show'}
                   </button>
                 </div>
               </div>

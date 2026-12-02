@@ -168,12 +168,13 @@ async function main() {
 
   await page.goto(webBase)
   await page.locator('.login-screen').waitFor({ timeout: 10000 })
-  assert.equal(await page.getByRole('tab', { name: 'Pre-IDR', exact: true }).getAttribute('aria-selected'), 'true', 'Pre-IDR tab must be selected by default.')
+  assert.equal(await page.getByRole('tab').count(), 0, 'Initial Pre-IDR login screen must not expose CRM login tabs.')
   await page.locator('.login-brand-panel').getByRole('heading', { name: 'Pre-IDR Engine' }).waitFor()
   await page.locator('.login-brand-panel').getByText('01 — Dispute Intake').waitFor()
+  await page.getByRole('heading', { name: 'Sign in to Pre-IDR Engine' }).waitFor()
   assert.equal(await page.locator('.login-brand-panel input, .login-brand-panel button').count(), 0, 'Left partition must contain no authentication inputs or buttons.')
   await page.screenshot({ path: resolve(screenshotDir, '01-login.png'), fullPage: true })
-  await page.getByRole('tab', { name: 'CRM', exact: true }).click()
+  await page.goto(`${webBase}/crm`)
   await page.locator('.login-brand-panel').getByRole('heading', { name: 'Payer CRM' }).waitFor()
   await page.getByRole('heading', { name: 'Sign in to Payer CRM' }).waitFor()
   await page.getByRole('button', { name: 'Sign In', exact: true }).click()
@@ -763,10 +764,12 @@ async function main() {
   await devPage.locator('.login-screen').waitFor({ timeout: 10000 })
   await devPage.getByLabel('Email / Username').waitFor()
   await devPage.getByLabel('Password', { exact: true }).waitFor()
-  assert.equal(await devPage.getByLabel('Email / Username').inputValue(), '', 'Email / Username field must be empty on initial load.')
+  assert.equal(await devPage.getByLabel('Email / Username').inputValue(), 'crm_admin', 'CRM Email / Username field must default to crm_admin.')
   assert.equal(await devPage.getByLabel('Password', { exact: true }).inputValue(), '', 'Password field must be empty on initial load.')
   assert.equal(await devPage.getByLabel('Issued access token').count(), 0, 'Bearer-token input must not be shown to normal users.')
   assert.equal(await devPage.getByRole('button', { name: 'Reconnect Demo Admin', exact: true }).count(), 0, 'Demo Admin auto-login button must not exist.')
+
+  assert.equal(await devPage.getByRole('tab').count(), 0, 'Login screen must not expose cross-app login tabs.')
 
   // Empty credentials must be rejected
   await devPage.getByRole('button', { name: 'Sign In', exact: true }).click()
@@ -802,7 +805,7 @@ async function main() {
   // Refreshing a protected page must not bypass authentication
   await devPage.reload()
   await devPage.locator('.login-screen').waitFor({ timeout: 10000 })
-  assert.equal(await devPage.getByLabel('Email / Username').inputValue(), '', 'Email / Username field must be empty after reload.')
+  assert.equal(await devPage.getByLabel('Email / Username').inputValue(), 'crm_admin', 'CRM Email / Username field must reset to default crm_admin after reload.')
   assert.equal(await devPage.getByLabel('Password', { exact: true }).inputValue(), '', 'Password field must be empty after reload.')
 
   // Sign in again and verify logout clears fields and returns to login screen
@@ -812,17 +815,27 @@ async function main() {
   await devPage.getByRole('button', { name: 'Refresh', exact: true }).waitFor({ timeout: 10000 })
   await devPage.getByRole('button', { name: 'Sign out', exact: true }).last().click()
   await devPage.locator('.login-screen').waitFor({ timeout: 5000 })
-  assert.equal(await devPage.getByLabel('Email / Username').inputValue(), '', 'Email / Username field must be empty after logout.')
+  assert.equal(await devPage.getByLabel('Email / Username').inputValue(), 'crm_admin', 'CRM Email / Username field must reset to default crm_admin after logout.')
   assert.equal(await devPage.getByLabel('Password', { exact: true }).inputValue(), '', 'Password field must be empty after logout.')
   assert.deepEqual(devPageErrors, [], `Login page errors expected empty; got ${devPageErrors.join(', ')}`)
   await devPage.close()
   console.log('E2E: username/password login gate, Show/Hide password, invalid-credentials error, valid sign-in, & logout passed.')
 
   // Application 1 (Pre-IDR Engine) independent login, navigation, and Handover to CRM -> Application 2 (Payer CRM)
+  const preIdrRootPage = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+  await preIdrRootPage.goto(`${devWebBase}/`)
+  await preIdrRootPage.getByRole('heading', { name: 'Sign in to Pre-IDR Engine', exact: true }).waitFor({ timeout: 10000 })
+  assert.equal(await preIdrRootPage.getByLabel('Email / Username').inputValue(), 'preidr_admin', 'Root Pre-IDR login Email/Username must default to preidr_admin.')
+  await preIdrRootPage.getByLabel('Email / Username').fill(e2eDevUser)
+  await preIdrRootPage.getByLabel('Password', { exact: true }).fill(e2eDevPass)
+  await preIdrRootPage.getByRole('button', { name: 'Sign In', exact: true }).click()
+  await preIdrRootPage.getByRole('heading', { level: 1, name: 'Dashboard', exact: true }).waitFor({ timeout: 10000 })
+  await preIdrRootPage.close()
+
   const preIdrPage = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   await preIdrPage.goto(`${devWebBase}/pre-idr`)
   await preIdrPage.getByRole('heading', { name: 'Sign in to Pre-IDR Engine', exact: true }).waitFor({ timeout: 10000 })
-  assert.equal(await preIdrPage.getByLabel('Email / Username').inputValue(), '', 'Pre-IDR login Email/Username must be empty.')
+  assert.equal(await preIdrPage.getByLabel('Email / Username').inputValue(), 'preidr_admin', 'Pre-IDR login Email/Username must default to preidr_admin.')
   assert.equal(await preIdrPage.getByLabel('Password', { exact: true }).inputValue(), '', 'Pre-IDR login Password must be empty.')
   await preIdrPage.getByLabel('Email / Username').fill(e2eDevUser)
   await preIdrPage.getByLabel('Password', { exact: true }).fill(e2eDevPass)
@@ -838,7 +851,7 @@ async function main() {
   const crmAppPage = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   await crmAppPage.goto(`${devWebBase}/crm`)
   await crmAppPage.locator('.login-screen').waitFor({ timeout: 10000 })
-  assert.equal(await crmAppPage.getByLabel('Email / Username').inputValue(), '', 'Payer CRM login must remain independent from Pre-IDR Engine.')
+  assert.equal(await crmAppPage.getByLabel('Email / Username').inputValue(), 'crm_admin', 'Payer CRM login must remain independent from Pre-IDR Engine.')
   await crmAppPage.close()
   console.log('E2E: independent Pre-IDR Engine (/pre-idr) and Payer CRM (/crm) logins and navigation passed.')
 

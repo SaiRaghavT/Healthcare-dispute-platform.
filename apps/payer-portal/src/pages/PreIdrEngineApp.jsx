@@ -9,6 +9,7 @@ import {
   getClaims,
   getCrmDisputes,
   getCurrentActorContext,
+  getWorkflowHistory,
   getWorkflowResult,
   initiateClaimDispute,
   recordProviderAgreement,
@@ -80,6 +81,8 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
   const [selectedClaim, setSelectedClaim] = useState(null)
   const [selectedDispute, setSelectedDispute] = useState(null)
   const [workflowResult, setWorkflowResult] = useState(null)
+  const [workflowHistory, setWorkflowHistory] = useState([])
+  const [focusedDisputeId, setFocusedDisputeId] = useState('')
   const [claimTab, setClaimTab] = useState('overview')
   const [assessmentTab, setAssessmentTab] = useState('all')
   const [focusedClaimId, setFocusedClaimId] = useState('')
@@ -191,14 +194,23 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
     finally { setBusy(false) }
   }
 
-  const openDispute = async (dispute) => {
-    setSelectedDispute(dispute); setSelectedClaim(null); setWorkflowResult(null)
-    if (!dispute?.workflowId) return
+  const loadDisputeBundle = async (dispute) => {
+    if (!dispute?.workflowId || !token) return
+    setFocusedDisputeId(dispute.id)
     setBusy(true)
     try {
-      const wf = await getWorkflowResult(token, dispute.workflowId).catch(() => null)
+      const [wf, hist] = await Promise.all([
+        getWorkflowResult(token, dispute.workflowId).catch(() => null),
+        getWorkflowHistory(token, dispute.workflowId).catch(() => ({ events: [] })),
+      ])
       setWorkflowResult(wf)
+      setWorkflowHistory(hist?.events || hist?.history || [])
     } finally { setBusy(false) }
+  }
+
+  const openDispute = async (dispute) => {
+    setSelectedDispute(dispute); setSelectedClaim(null); setWorkflowResult(null); setWorkflowHistory([])
+    await loadDisputeBundle(dispute)
   }
 
   const submitNewClaim = async (e) => {
@@ -284,6 +296,25 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
   const handedOverIds = useMemo(() => new Set(disputes.filter((d) => Boolean(d.handedOverToCrm)).map((d) => d.id)), [disputes])
   const completedPreIdrCount = disputes.filter((d) => d.workflowStatus === 'COMPLETED').length
   const readyForHandoverCount = disputes.filter((d) => d.workflowStatus === 'COMPLETED' && !handedOverIds.has(d.id)).length
+  const previewDispute = useMemo(
+    () => disputes.find((d) => d.id === focusedDisputeId) || disputes.find((d) => Boolean(d.workflowId)) || disputes[0] || null,
+    [disputes, focusedDisputeId],
+  )
+
+  useEffect(() => {
+    if (!token || !['Analysis', 'Validation', 'Handover'].includes(activePage) || !previewDispute?.workflowId) return
+    if (workflowResult?.workflow_id === previewDispute.workflowId) return
+    let active = true
+    Promise.all([
+      getWorkflowResult(token, previewDispute.workflowId).catch(() => null),
+      getWorkflowHistory(token, previewDispute.workflowId).catch(() => ({ events: [] })),
+    ]).then(([wf, hist]) => {
+      if (!active) return
+      if (wf) setWorkflowResult(wf)
+      setWorkflowHistory(hist?.events || hist?.history || [])
+    })
+    return () => { active = false }
+  }, [activePage, previewDispute?.workflowId, token, workflowResult?.workflow_id])
 
   if (!token) {
     return (
@@ -507,84 +538,196 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
           })() : null}
 
           {activePage === 'Analysis' ? (
-            <article className="lc-panel">
-              <h2>AI Analysis, QPA &amp; Payment Intelligence</h2>
-              <div className="lc-subtabs">
-                {[['all', 'All Assessments'], ['financial', 'QPA, Payment & Exposure'], ['evidence', 'Document & Similarity Analysis']].map(([id, label]) => (
-                  <button key={id} type="button" className={`lc-subtab ${assessmentTab === id ? 'active' : ''}`} onClick={() => setAssessmentTab(id)}>{label}</button>
-                ))}
-              </div>
-              <table className="data-table">
-                <thead><tr><th>Dispute ID</th><th>Claim ID</th><th>Provider</th><th>Completion</th><th>Status</th><th>Action</th></tr></thead>
-                <tbody>
-                  {disputes.map((d) => {
-                    const ag = d.agentStatus || {}
-                    const count = OFFICIAL_PY_AGENTS.filter((a) => ag[a.id] === 'COMPLETED').length
-                    return (
-                      <tr key={d.id} onClick={() => openDispute(d)}>
-                        <td><strong>{d.id}</strong></td><td>{d.claimId}</td><td>{d.provider}</td>
-                        <td>{count} / {OFFICIAL_PY_AGENTS.length} dimensions</td>
-                        <td><Status value={d.workflowStatus || 'PENDING'} /></td>
-                        <td><button type="button" className="lc-button secondary" onClick={(e) => { e.stopPropagation(); openDispute(d) }}>View Results</button></td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </article>
+            <>
+              <article className="lc-panel">
+                <h2>AI Analysis, QPA &amp; Payment Intelligence</h2>
+                <div className="lc-subtabs">
+                  {[['all', 'All Assessments'], ['financial', 'QPA, Payment & Exposure'], ['evidence', 'Document & Similarity Analysis']].map(([id, label]) => (
+                    <button key={id} type="button" className={`lc-subtab ${assessmentTab === id ? 'active' : ''}`} onClick={() => setAssessmentTab(id)}>{label}</button>
+                  ))}
+                </div>
+                <table className="data-table">
+                  <thead><tr><th>Dispute ID</th><th>Claim ID</th><th>Provider</th><th>Completion</th><th>Status</th><th>Action</th></tr></thead>
+                  <tbody>
+                    {disputes.map((d) => {
+                      const ag = d.agentStatus || {}
+                      const count = OFFICIAL_PY_AGENTS.filter((a) => ag[a.id] === 'COMPLETED').length
+                      return (
+                        <tr key={d.id} className={previewDispute?.id === d.id ? 'selected' : ''} onClick={() => openDispute(d)}>
+                          <td><strong>{d.id}</strong></td><td>{d.claimId}</td><td>{d.provider}</td>
+                          <td>{count} / {OFFICIAL_PY_AGENTS.length} dimensions</td>
+                          <td><Status value={d.workflowStatus || 'PENDING'} /></td>
+                          <td><button type="button" className="lc-button secondary" onClick={(e) => { e.stopPropagation(); openDispute(d) }}>View Results</button></td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </article>
+
+              {previewDispute ? (
+                <div className="wf-three-grid" style={{ marginTop: '1rem' }}>
+                  <article className="wf-card">
+                    <h3>Document &amp; Reconciliation</h3>
+                    <div className="wf-kv-list">
+                      <div className="wf-kv-row"><span>Dispute Intake (PY-01)</span><Status value={previewDispute.agentStatus?.['PY-01'] || 'PENDING'} /></div>
+                      <div className="wf-kv-row"><span>Document Intelligence (PY-02)</span><Status value={previewDispute.agentStatus?.['PY-02'] || 'PENDING'} /></div>
+                      <div className="wf-kv-row"><span>Claim Reconciliation (PY-03)</span><Status value={previewDispute.agentStatus?.['PY-03'] || 'PENDING'} /></div>
+                      <div className="wf-kv-row"><span>Data Validation (PY-04)</span><Status value={previewDispute.agentStatus?.['PY-04'] || 'PENDING'} /></div>
+                    </div>
+                  </article>
+                  <article className="wf-card">
+                    <h3>QPA &amp; Payment Validation</h3>
+                    <div className="wf-kv-list">
+                      <div className="wf-kv-row"><span>QPA Validation (PY-05)</span><strong>{workflowResult?.data?.qpa_validation_result?.status || previewDispute.agentStatus?.['PY-05'] || 'PENDING'}</strong></div>
+                      <div className="wf-kv-row"><span>Payment Validation (PY-06)</span><strong>{workflowResult?.data?.payment_validation_result?.status || previewDispute.agentStatus?.['PY-06'] || 'PENDING'}</strong></div>
+                      <div className="wf-kv-row"><span>Financial Exposure (PY-12)</span><strong>{workflowResult?.data?.financial_exposure_result?.exposure_level || previewDispute.agentStatus?.['PY-12'] || 'PENDING'}</strong></div>
+                      <div className="wf-kv-row"><span>Batching (PY-11)</span><Status value={previewDispute.agentStatus?.['PY-11'] || 'PENDING'} /></div>
+                    </div>
+                  </article>
+                  <article className="wf-card">
+                    <h3>Triage, Strategy &amp; Readiness</h3>
+                    <div className="wf-kv-list">
+                      <div className="wf-kv-row"><span>Dispute Triage (PY-13)</span><strong>{workflowResult?.data?.dispute_triage_result?.priority || previewDispute.agentStatus?.['PY-13'] || 'PENDING'}</strong></div>
+                      <div className="wf-kv-row"><span>Similar Disputes (PY-14)</span><Status value={previewDispute.agentStatus?.['PY-14'] || 'PENDING'} /></div>
+                      <div className="wf-kv-row"><span>Negotiation Strategy (PY-15)</span><strong>{workflowResult?.data?.negotiation_strategy_result?.strategy || previewDispute.agentStatus?.['PY-15'] || 'PENDING'}</strong></div>
+                      <div className="wf-kv-row"><span>IDR Readiness (PY-16)</span><Status value={previewDispute.agentStatus?.['PY-16'] || 'PENDING'} /></div>
+                    </div>
+                  </article>
+                </div>
+              ) : null}
+            </>
           ) : null}
 
           {activePage === 'Validation' ? (
-            <article className="lc-panel">
-              <h2>Eligibility, Compliance &amp; Evidence Validation</h2>
-              <table className="data-table">
-                <thead><tr><th>Dispute ID</th><th>Claim ID</th><th>Provider</th><th>Deadline</th><th>Eligibility &amp; Compliance</th><th>Evidence Readiness</th><th>Action</th></tr></thead>
-                <tbody>
-                  {disputes.map((d) => {
-                    const ag = d.agentStatus || {}
-                    const due = formatDeadlineSummary(d.deadline)
-                    return (
-                      <tr key={d.id} onClick={() => openDispute(d)}>
-                        <td><strong>{d.id}</strong></td><td>{d.claimId}</td><td>{d.provider}</td><td>{due.text}</td>
-                        <td><Status value={ag['PY-07'] || 'PENDING'} /></td>
-                        <td><Status value={ag['PY-09'] || 'PENDING'} /></td>
-                        <td><button type="button" className="lc-button secondary" onClick={(e) => { e.stopPropagation(); openDispute(d) }}>Inspect</button></td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </article>
+            <>
+              <article className="lc-panel">
+                <h2>Eligibility, Compliance &amp; Evidence Validation</h2>
+                <table className="data-table">
+                  <thead><tr><th>Dispute ID</th><th>Claim ID</th><th>Provider</th><th>Deadline</th><th>Eligibility &amp; Compliance</th><th>Evidence Readiness</th><th>Action</th></tr></thead>
+                  <tbody>
+                    {disputes.map((d) => {
+                      const ag = d.agentStatus || {}
+                      const due = formatDeadlineSummary(d.deadline)
+                      return (
+                        <tr key={d.id} className={previewDispute?.id === d.id ? 'selected' : ''} onClick={() => openDispute(d)}>
+                          <td><strong>{d.id}</strong></td><td>{d.claimId}</td><td>{d.provider}</td><td>{due.text}</td>
+                          <td><Status value={ag['PY-07'] || 'PENDING'} /></td>
+                          <td><Status value={ag['PY-09'] || 'PENDING'} /></td>
+                          <td><button type="button" className="lc-button secondary" onClick={(e) => { e.stopPropagation(); openDispute(d) }}>Inspect</button></td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </article>
+
+              {previewDispute ? (
+                <div className="wf-three-grid" style={{ marginTop: '1rem' }}>
+                  <article className="wf-card">
+                    <h3>Eligibility &amp; Pathway (PY-07)</h3>
+                    <div className="wf-kv-list">
+                      <div className="wf-kv-row"><span>Status</span><strong>{workflowResult?.data?.eligibility_pathway_result?.status || previewDispute.agentStatus?.['PY-07'] || 'PENDING'}</strong></div>
+                      <div className="wf-kv-row"><span>Pathway</span><strong>{workflowResult?.data?.eligibility_pathway_result?.pathway || '—'}</strong></div>
+                    </div>
+                  </article>
+                  <article className="wf-card">
+                    <h3>Deadlines &amp; Communication</h3>
+                    <div className="wf-kv-list">
+                      <div className="wf-kv-row"><span>Deadline Compliance (PY-08)</span><strong>{workflowResult?.data?.deadline_compliance_result?.status || previewDispute.agentStatus?.['PY-08'] || 'PENDING'}</strong></div>
+                      <div className="wf-kv-row"><span>Communication Quality (PY-10)</span><Status value={previewDispute.agentStatus?.['PY-10'] || 'PENDING'} /></div>
+                      <div className="wf-kv-row"><span>Target Deadline</span><strong>{previewDispute.deadline || '—'}</strong></div>
+                    </div>
+                  </article>
+                  <article className="wf-card">
+                    <h3>Evidence Readiness (PY-09)</h3>
+                    <div className="wf-kv-list">
+                      <div className="wf-kv-row"><span>Readiness</span><strong>{workflowResult?.data?.evidence_readiness_result?.readiness_status || previewDispute.agentStatus?.['PY-09'] || 'PENDING'}</strong></div>
+                      <div className="wf-kv-row"><span>Missing Evidence</span><strong>{(workflowResult?.data?.evidence_readiness_result?.missing_evidence || []).join(', ') || 'None'}</strong></div>
+                    </div>
+                  </article>
+                </div>
+              ) : null}
+            </>
           ) : null}
 
           {activePage === 'Handover' ? (
-            <article className="lc-panel">
-              <h2>Assessment Summary &amp; Handover to Payer CRM</h2>
-              <p className="lc-muted">When Pre-IDR assessment is completed, click <strong>Hand Over to CRM</strong> to transfer the full assessment package and persist handover status in PostgreSQL.</p>
-              <table className="data-table">
-                <thead><tr><th>Dispute ID</th><th>Claim ID</th><th>Provider</th><th>Deadline</th><th>Assessment</th><th>CRM Handover</th><th>Action</th></tr></thead>
-                <tbody>
-                  {disputes.map((d) => {
-                    const handed = handedOverIds.has(d.id)
-                    const due = formatDeadlineSummary(d.deadline)
-                    return (
-                      <tr key={d.id}>
-                        <td><strong>{d.id}</strong></td><td>{d.claimId}</td><td>{d.provider}</td><td>{due.text}</td>
-                        <td><Status value={d.workflowStatus || 'PENDING'} /></td>
-                        <td><Status value={handed ? 'HANDED_OVER' : 'NOT_SENT'} /></td>
-                        <td>
-                          {d.workflowStatus === 'COMPLETED' && hasPermission('workflow:execute') ? (
-                            <button type="button" className="lc-button primary" disabled={busy} onClick={() => handOverToCrm(d.id)}>
-                              {handed ? 'Synchronize Handover' : 'Hand Over to CRM'}
-                            </button>
-                          ) : <span className="lc-muted">Complete assessment first</span>}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </article>
+            <>
+              <article className="lc-panel">
+                <h2>Assessment Summary &amp; Handover to Payer CRM</h2>
+                <p className="lc-muted">When Pre-IDR assessment is completed, review the full assessment package below and click <strong>Hand Over to CRM</strong> to transfer it to Payer CRM.</p>
+                <table className="data-table">
+                  <thead><tr><th>Dispute ID</th><th>Claim ID</th><th>Provider</th><th>Deadline</th><th>Assessment</th><th>CRM Handover</th><th>Action</th></tr></thead>
+                  <tbody>
+                    {disputes.map((d) => {
+                      const handed = handedOverIds.has(d.id)
+                      const due = formatDeadlineSummary(d.deadline)
+                      return (
+                        <tr key={d.id} className={previewDispute?.id === d.id ? 'selected' : ''} onClick={() => loadDisputeBundle(d)}>
+                          <td><strong>{d.id}</strong></td><td>{d.claimId}</td><td>{d.provider}</td><td>{due.text}</td>
+                          <td><Status value={d.workflowStatus || 'PENDING'} /></td>
+                          <td><Status value={handed ? 'HANDED_OVER' : 'NOT_SENT'} /></td>
+                          <td>
+                            {d.workflowStatus === 'COMPLETED' && hasPermission('workflow:execute') ? (
+                              <button type="button" className="lc-button primary" disabled={busy} onClick={(e) => { e.stopPropagation(); handOverToCrm(d.id) }}>
+                                {handed ? 'Synchronize Handover' : 'Hand Over to CRM'}
+                              </button>
+                            ) : <span className="lc-muted">Complete assessment first</span>}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </article>
+
+              {previewDispute ? (
+                <div className="wf-three-grid" style={{ marginTop: '1rem' }}>
+                  <article className="wf-card">
+                    <h3>Identifiers &amp; Financials</h3>
+                    <div className="wf-kv-list">
+                      <div className="wf-kv-row"><span>Dispute ID</span><strong>{previewDispute.id}</strong></div>
+                      <div className="wf-kv-row"><span>Claim ID</span><strong>{previewDispute.claimId}</strong></div>
+                      <div className="wf-kv-row"><span>Workflow ID</span><strong>{previewDispute.workflowId || '—'}</strong></div>
+                      <div className="wf-kv-row"><span>Provider</span><strong>{previewDispute.provider}</strong></div>
+                      <div className="wf-kv-row"><span>Member ID</span><strong>{previewDispute.member || '—'}</strong></div>
+                      <div className="wf-kv-row"><span>Billed / Allowed / Paid</span><strong>${previewDispute.billedAmount || '0.00'} / ${previewDispute.allowedAmount || '0.00'} / ${previewDispute.paidAmount || '0.00'}</strong></div>
+                      <div className="wf-kv-row highlight"><span>Disputed Amount</span><strong>${previewDispute.amount || '0.00'}</strong></div>
+                    </div>
+                  </article>
+
+                  <article className="wf-card">
+                    <h3>Validation &amp; Evidence Package</h3>
+                    <div className="wf-kv-list">
+                      <div className="wf-kv-row"><span>QPA Validation</span><strong>{workflowResult?.data?.qpa_validation_result?.status || previewDispute.agentStatus?.['PY-05'] || '—'}</strong></div>
+                      <div className="wf-kv-row"><span>Payment Validation</span><strong>{workflowResult?.data?.payment_validation_result?.status || previewDispute.agentStatus?.['PY-06'] || '—'}</strong></div>
+                      <div className="wf-kv-row"><span>Eligibility Pathway</span><strong>{workflowResult?.data?.eligibility_pathway_result?.status || previewDispute.agentStatus?.['PY-07'] || '—'}</strong></div>
+                      <div className="wf-kv-row"><span>Deadline Compliance</span><strong>{workflowResult?.data?.deadline_compliance_result?.status || previewDispute.agentStatus?.['PY-08'] || '—'}</strong></div>
+                      <div className="wf-kv-row"><span>Evidence Readiness</span><strong>{workflowResult?.data?.evidence_readiness_result?.readiness_status || previewDispute.agentStatus?.['PY-09'] || '—'}</strong></div>
+                      <div className="wf-kv-row"><span>Documents</span><strong>{(workflowResult?.data?.evidence_readiness_result?.available_evidence || []).map((ev) => ev.filename || ev.document_type).join(', ') || 'Uploaded EOB'}</strong></div>
+                    </div>
+                  </article>
+
+                  <article className="wf-card">
+                    <h3>Audit History &amp; Confirmation</h3>
+                    <div className="wf-kv-list">
+                      {workflowHistory.slice(0, 4).map((ev, idx) => (
+                        <div className="wf-kv-row" key={ev.id || idx}>
+                          <span>{ev.event_type || ev.agent_id || 'Event'}</span>
+                          <strong>{formatShortTimestamp(ev.created_at || ev.timestamp)}</strong>
+                        </div>
+                      ))}
+                      {!workflowHistory.length ? <p className="lc-muted" style={{ margin: 0 }}>Select a completed Pre-IDR dispute to review audit events.</p> : null}
+                    </div>
+                    {previewDispute.workflowStatus === 'COMPLETED' && hasPermission('workflow:execute') ? (
+                      <button type="button" className="lc-button login-turquoise-btn" style={{ marginTop: 'auto' }} disabled={busy} onClick={() => handOverToCrm(previewDispute.id)}>
+                        {handedOverIds.has(previewDispute.id) ? 'Confirm & Re-sync Handover →' : 'Confirm & Hand Over to CRM →'}
+                      </button>
+                    ) : null}
+                  </article>
+                </div>
+              ) : null}
+            </>
           ) : null}
 
           {activePage === 'Reports' ? (

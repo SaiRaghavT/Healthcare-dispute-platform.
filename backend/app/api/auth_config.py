@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from backend.app.core.authorization import _oidc_configuration
 from scripts.dev_oidc_server import ROLE_SUBJECTS, mint_token
 
-ROOT_DIR = Path(__file__).resolve().parent.parent.parent
+ROOT_DIR = Path(__file__).resolve().parent.parent.parent.parent
 DEFAULT_DEV_CREDENTIALS_FILE = ROOT_DIR / "dev_credentials.json"
 _PASSWORD_HASHER = PasswordHasher()
 
