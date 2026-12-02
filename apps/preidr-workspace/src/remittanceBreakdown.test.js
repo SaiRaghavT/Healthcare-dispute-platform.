@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { adjustmentTotal, minorDecimal, paymentBreakdown } from "./remittanceBreakdown.js";
+import { adjustmentTotal, minorDecimal, paymentBreakdown, remittanceSummary } from "./remittanceBreakdown.js";
 
 const money = (amount, currency = "USD") => ({ amount, currency });
 const adjustment = (group_code, amount, currency) => ({ item: { group_code, amount: money(amount, currency) } });
@@ -9,6 +9,21 @@ const evidence = {
   payer_paid_amount: money("144.00"),
   patient_responsibility_amount: money("36.00"),
 };
+
+test("scales amount bars to billed charges and splits only reconciled allowed amounts", () => {
+  const record = {
+    payer_reported_submitted_charge: money("2425.00"),
+    payer_reported_allowed_amount: money("725.00"),
+    payer_paid_amount: money("580.00"),
+    patient_responsibility_amount: money("145.00"),
+  };
+  const summary = remittanceSummary(record, 2, true);
+  assert.deepEqual(summary.rows.map(({ width }) => width), [100, 29.89, 23.91, 5.97]);
+  assert.deepEqual(summary.split.map(({ key, width }) => [key, width]), [["paid", 80], ["patient", 20]]);
+  assert.equal(remittanceSummary({ ...record, patient_responsibility_amount: money("144.99") }, 2, true).split, null);
+  assert.equal(remittanceSummary({ ...record, payer_paid_amount: money("580.00", "EUR") }, 2, true).split, null);
+  assert.equal(remittanceSummary(record, 2, false).split, null);
+});
 
 test("reconciles adjustments across service lines without counting patient responsibility twice", () => {
   const adjustments = [adjustment("CO", "50.00"), adjustment("CO", "20.00"), adjustment("PR", "36.00")];

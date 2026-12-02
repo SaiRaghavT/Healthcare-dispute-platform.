@@ -1,9 +1,17 @@
 import React, { useCallback, useEffect, useId, useState } from "react";
 import ClaimDocuments from "./ClaimDocuments.jsx";
-import { adjustmentTotal, minorDecimal, paymentBreakdown } from "./remittanceBreakdown.js";
+import ClaimVariance from "./ClaimVariance.jsx";
+import { adjustmentTotal, minorDecimal, remittanceSummary } from "./remittanceBreakdown.js";
 
 const api = "/api/v1/provider-preidr";
-const tabs = ["Overview", "Remittance", "Documents & Evidence"];
+const stages = [
+  { id: "intake", label: "1. Claim & Analysis" },
+  { id: "variance", label: "2. Variance & Root Cause" },
+  { id: "pathway", label: "3. Pathway & Evidence" },
+  { id: "financials", label: "4. Financials & Strategy" },
+  { id: "idr", label: "5. IDR Preparation" },
+];
+const tabs = ["Overview", "Remittance", "Documents"];
 const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -17,8 +25,12 @@ function money(value, currency) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(value);
 }
 
-function Details({ fields }) {
-  return <dl className="claim-facts">{fields.map(([label, value]) => <div key={label}>
+function humanize(value) {
+  return value ? String(value).toLowerCase().replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase()) : "Unavailable";
+}
+
+function Details({ fields, className = "claim-facts" }) {
+  return <dl className={className}>{fields.map(([label, value]) => <div key={label}>
     <dt>{label}</dt><dd>{value ?? "Unavailable"}</dd>
   </div>)}</dl>;
 }
@@ -41,10 +53,97 @@ function CopyValue({ label, value }) {
 
 const snapshotDateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "long", timeZone: "UTC" });
 
+const analysisStepCount = 4;
+const analysisStepDelay = 1800;
+
+function AnalysisWorkflow({ analysis, currency, patientResponsibility, step, onFinish }) {
+  const { financial, financial_evidence: evidence, source_snapshot: snapshot, consistency, remittance } = analysis;
+  const records = evidence?.accepted_adjudication_ids ?? [];
+  const matches = evidence?.service_line_matches ?? [];
+  const snapshotClaim = snapshot?.claim;
+  const amountSource = (field, header) => {
+    const source = financial?.[field + "_amount_source"];
+    if (source === "HEADER") return header;
+    if (source === "DERIVED_FROM_LINES") return "Calculated from service lines";
+    return "Source unavailable";
+  };
+  const snapshotCurrency = financial?.currency ?? currency;
+  const checks = [...new Set([...(financial?.warnings ?? []), ...(consistency?.issues ?? [])])];
+
+  const steps = [
+    {
+      title: "Load the saved claim",
+      content: snapshotClaim ? <Details fields={[
+        ["Claim", snapshotClaim.source_claim_id || "Registered claim"],
+        ["Submitted service lines", snapshot?.lines?.length],
+      ]} /> : <p>Claim snapshot details are unavailable for this result.</p>,
+    },
+    {
+      title: "Use accepted payer remittance",
+      content: <>
+        <Details fields={[
+          ["Accepted payer records", records.length || "Unavailable"],
+          ["Remittance lines matched", matches.length ? `${matches.filter(({ status }) => status === "MATCHED").length} of ${matches.length}` : "Unavailable"],
+        ]} />
+        {records.length > 0 && <ul className="analysis-records" aria-label="Adjudication references">
+          {records.map(record => <li key={record}>{record}</li>)}
+        </ul>}
+      </>,
+    },
+    {
+      title: "Calculate the amounts",
+      content: <Details fields={[
+        ["Billed", `${money(financial?.billed_amount_effective, snapshotCurrency)} · ${amountSource("billed", "Submitted claim total")}`],
+        ["Allowed", `${money(financial?.allowed_amount_effective, snapshotCurrency)} · ${amountSource("allowed", "Payer-reported claim total")}`],
+        ["Payer paid", `${money(financial?.paid_amount_effective, snapshotCurrency)} · ${amountSource("paid", "Payer-reported claim total")}`],
+        ["Patient responsibility", money(patientResponsibility?.amount, patientResponsibility?.currency)],
+      ]} />,
+    },
+    {
+      title: "Check and save the result",
+      content: <>
+        <Details fields={[
+          ["Claim and service line consistency", humanize(consistency?.status)],
+          ["Currency check", consistency?.currency_consistent == null ? "Unavailable" : consistency.currency_consistent ? "Consistent" : "Currency mismatch"],
+          ["Adjustment reconciliation", humanize(remittance?.status)],
+          ["Analysis status", humanize(analysis.analysis_status)],
+          ["Saved version", analysis.analysis_version],
+        ]} />
+        {checks.length > 0 && <ul className="analysis-records">{checks.map(check => <li key={check}>{check}</li>)}</ul>}
+      </>,
+    },
+  ];
+  const revealing = step < steps.length;
+
+  return <details className="analysis-workflow" open>
+    <summary>How this analysis was produced</summary>
+    {revealing && <div className="analysis-playback">
+      <div className="analysis-playback-meta">
+        <p role="status"><strong>Step {step + 1} of {steps.length}</strong> · {steps[step].title}</p>
+        <button className="text-action" type="button" onClick={onFinish}>Show full result</button>
+      </div>
+    </div>}
+    <ol className="analysis-steps">
+      {steps.slice(0, step + 1).map(({ title, content }, index) => {
+        const state = index < step ? "shown" : "current";
+        return <li key={title} data-state={state} aria-current={state === "current" ? "step" : undefined}>
+          <span className="analysis-step-marker" aria-hidden="true">{state === "shown" ? "✓" : index + 1}</span>
+          <div className="analysis-step-card">
+            <div className="analysis-step-heading"><h3>{title}</h3>
+              <span className="analysis-step-status">{state === "shown" ? "Shown" : "Revealing"}</span>
+            </div>
+            {state === "shown" && <div className="analysis-step-body">{content}</div>}
+          </div>
+        </li>;
+      })}
+    </ol>
+  </details>;
+}
+
 function RemittanceIcon() {
   return <svg viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.5">
-    <path d="M16 5h23l10 10v42H16a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Z"/>
-    <path d="M39 5v12h10M21 25h20M21 33h20M21 41h14"/>
+    <path d="M16 5h23l10 10v42H16a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Z" />
+    <path d="M39 5v12h10M21 25h20M21 33h20M21 41h14" />
   </svg>;
 }
 
@@ -55,12 +154,12 @@ const codeDescriptions = {
 const groupNames = { CO: "Contractual obligation", PR: "Patient responsibility", OA: "Other adjustment", PI: "Payer-initiated reduction" };
 const claimStatusNames = { "1": "Processed as primary", "2": "Processed as secondary", "3": "Processed as tertiary", "4": "Denied", "22": "Reversal of previous payment" };
 const eraIcons = {
-  receipt: <><path d="M5 3h14v18l-3-2-4 2-4-2-3 2z"/><path d="M8 8h8m-8 4h8m-8 4h4"/></>,
-  clipboard: <><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2h6v2m-7 9 3 3 5-6"/></>,
-  wallet: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M21 10h-6v4h6"/></>,
-  user: <><circle cx="12" cy="7" r="4"/><path d="M4 22v-2a8 8 0 0 1 16 0v2"/></>,
-  copy: <><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></>,
-  chevron: <path d="m9 5 7 7-7 7"/>,
+  receipt: <><path d="M5 3h14v18l-3-2-4 2-4-2-3 2z" /><path d="M8 8h8m-8 4h8m-8 4h4" /></>,
+  clipboard: <><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4V2h6v2m-7 9 3 3 5-6" /></>,
+  wallet: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M21 10h-6v4h6" /></>,
+  user: <><circle cx="12" cy="7" r="4" /><path d="M4 22v-2a8 8 0 0 1 16 0v2" /></>,
+  copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>,
+  chevron: <path d="m9 5 7 7-7 7" />,
 };
 function EraIcon({ name }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{eraIcons[name]}</svg>;
@@ -100,13 +199,10 @@ function PayerRecord({ row, currency }) {
     ...lines.flatMap(lineAdjustments),
   ];
   const billed = evidence.payer_reported_submitted_charge;
-  const allowed = evidence.payer_reported_allowed_amount;
   const eraCurrency = billed?.currency || currency;
   const digits = /^[A-Z]{3}$/.test(eraCurrency || "") ? new Intl.NumberFormat("en", { style: "currency", currency: eraCurrency }).resolvedOptions().maximumFractionDigits : 2;
-  const breakdown = paymentBreakdown(evidence, adjustments, digits, row.active_for_payment);
+  const summary = remittanceSummary(evidence, digits, row.active_for_payment);
   const total = adjustmentTotal(adjustments, eraCurrency, digits);
-  const ratio = billed?.currency && billed.currency === allowed?.currency && allowed.amount != null && Number(billed.amount) > 0 && Number(allowed.amount) >= 0
-    ? new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 1 }).format(Number(allowed.amount) / Number(billed.amount)) + " of billed amount" : "Payer-reported allowed amount";
   const statusCode = evidence.claim_status_code;
   const lineage = evidence.lineage;
   const technical = [
@@ -135,31 +231,6 @@ function PayerRecord({ row, currency }) {
       </div>
       <span className={row.active_for_payment ? "claim-badge completed" : "claim-badge"}>{row.active_for_payment ? "Active for payment" : "Inactive"}</span>
     </header>
-    <dl className="era-totals">
-      {[
-        ["receipt", "Billed amount", billed, "Original billed charges"],
-        ["clipboard", "Allowed amount", allowed, ratio],
-        ["wallet", "Payer paid", evidence.payer_paid_amount, "Reported payer payment"],
-        ["user", "Patient responsibility", evidence.patient_responsibility_amount, "Patients share"],
-      ].map(([icon, label, value, description]) => <div key={label} className={"era-total-" + icon}>
-        <dt><EraIcon name={icon}/>{label}</dt><dd>{amount(value)}</dd><small>{description}</small>
-      </div>)}
-    </dl>
-    <section className="era-card">
-      <h3>Payment breakdown</h3>
-      {breakdown.segments ? <>
-        <div className="era-bar" role="group" aria-label="Breakdown of billed charges">
-          {breakdown.segments.filter(({ value }) => value > 0n).map((segment) => <span key={segment.key} tabIndex={0}
-            className={"era-segment era-" + segment.key} style={{ flexGrow: segment.width }}
-            title={segment.label + ": " + money(minorDecimal(segment.value, digits), eraCurrency) + " (" + segment.percent + "%)"}
-            aria-label={segment.label + ", " + segment.percent + " percent"} />)}
-        </div>
-        <ul className="era-legend">{breakdown.segments.map((segment) => <li key={segment.key}>
-          <span className={"era-dot era-" + segment.key} aria-hidden="true"/><span>{segment.label}</span>
-          <strong>{money(minorDecimal(segment.value, digits), eraCurrency)}</strong><small>{segment.percent}%</small>
-        </li>)}</ul>
-      </> : <p className="era-note">{breakdown.reason}</p>}
-    </section>
     <div className="era-metadata">
       <section className="era-card">
         <h3>Claim information</h3>
@@ -171,17 +242,30 @@ function PayerRecord({ row, currency }) {
           ["Payee", evidence.provider_identifier?.name || evidence.provider_identifier?.identifier],
           ["Payer-reported dates", reportedDates(evidence.dates)],
           ["Claim remarks (RARC)", remarks(evidence.rarcs)],
-        ]}/>
+        ]} />
       </section>
-      <section className="era-card">
-        <h3>Payment information</h3>
-        <Details fields={[
-          ["Payment date", date(payment?.date)],
-          ["Payment method", payment?.method === "ACH" ? "ACH transfer" : payment?.method],
-          ["Payment trace number", payment?.trace_number],
-          ["Total across the transaction", amount(payment?.amount)],
-        ]}/>
-        <p className="era-note">A payment transaction can cover multiple claims.</p>
+      <section className="era-card era-payment-summary" aria-label="Remittance payment summary">
+        <dl className="era-payment-rows">
+          {summary.rows.map(({ key, label, value, width }) => <div key={key} className={"era-payment-row era-payment-" + key}>
+            <dt>{label}</dt><dd>{amount(value)}</dd>
+            {width !== null && <dd className="era-payment-track" aria-hidden="true">
+              <span className={"era-" + key} style={{ width: width + "%" }} />
+            </dd>}
+          </div>)}
+        </dl>
+        <div className="era-allowed-split">
+          <h3>How the allowed amount splits</h3>
+          {summary.split ? <>
+            <div className="era-bar" aria-hidden="true">
+              {summary.split.filter(({ width }) => width > 0).map(({ key, width }) =>
+                <span key={key} className={"era-" + key} style={{ flex: width }} />)}
+            </div>
+            <ul className="era-legend">{summary.split.map(({ key, value, width }) => <li key={key}>
+              <span className={"era-dot era-" + key} aria-hidden="true" />
+              <span>{key === "paid" ? "Paid" : "Patient"} {amount(value)} · {width}%</span>
+            </li>)}</ul>
+          </> : <p className="era-note">A split is available when the active remittance’s paid and patient amounts add up to the allowed amount in the same currency.</p>}
+        </div>
       </section>
     </div>
     <section className="era-card">
@@ -196,7 +280,7 @@ function PayerRecord({ row, currency }) {
             return <React.Fragment key={id}>
               <tr>
                 <td><button className="era-expand" type="button" aria-label={(expanded[id] ? "Collapse" : "Expand") + " service line " + (index + 1)}
-                  aria-expanded={Boolean(expanded[id])} aria-controls={rowId} onClick={() => setExpanded({ ...expanded, [id]: !expanded[id] })}><EraIcon name="chevron"/></button></td>
+                  aria-expanded={Boolean(expanded[id])} aria-controls={rowId} onClick={() => setExpanded({ ...expanded, [id]: !expanded[id] })}><EraIcon name="chevron" /></button></td>
                 <th scope="row">{index + 1}</th><td>{identifier?.procedure_code || "Not reported"}</td>
                 <td>{line.service_units == null ? "Not reported" : String(line.service_units).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1")}</td>
                 <td className="era-number">{amount(line.line_charge_amount)}</td><td className="era-number">{amount(line.payer_reported_allowed_amount)}</td><td className="era-number">{amount(line.payer_paid_amount)}</td>
@@ -205,8 +289,8 @@ function PayerRecord({ row, currency }) {
                 <Details fields={[
                   ["Modifiers", identifier?.modifiers?.join(", ") || "Not reported"], ["Revenue code", identifier?.revenue_code],
                   ["Payer-reported dates", reportedDates(line.dates)], ["Remarks (RARC)", remarks(line.rarcs)], ["Unit measure", line.unit_measure_code],
-                ]}/>
-                <AdjustmentTable adjustments={lineAdjustments(line, index)} amount={amount}/>
+                ]} />
+                <AdjustmentTable adjustments={lineAdjustments(line, index)} amount={amount} />
               </td></tr>
             </React.Fragment>;
           })}</tbody>
@@ -215,7 +299,7 @@ function PayerRecord({ row, currency }) {
     </section>
     <section className="era-card">
       <div className="claim-panel-heading"><h3>Payment adjustments</h3><span>{adjustments.length} reported ? Total {total === null ? "unavailable" : money(minorDecimal(total, digits), eraCurrency)}</span></div>
-      <AdjustmentTable adjustments={adjustments} amount={amount}/>
+      <AdjustmentTable adjustments={adjustments} amount={amount} />
     </section>
     {payment?.provider_adjustments?.length > 0 && <section className="era-card">
       <h3>Provider-level adjustments (PLB)</h3>
@@ -230,7 +314,7 @@ function PayerRecord({ row, currency }) {
     </section>}
     <details className="era-card"><summary>Technical details and identifiers</summary>
       <dl className="era-identifiers">{technical.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || "Not reported"}
-        {value && <button type="button" className="era-copy" aria-label={"Copy " + label} onClick={() => copy(label, value)}><EraIcon name="copy"/></button>}
+        {value && <button type="button" className="era-copy" aria-label={"Copy " + label} onClick={() => copy(label, value)}><EraIcon name="copy" /></button>}
       </dd></div>)}</dl>
       <p role="status" className="era-note">{copyStatus}</p>
     </details>
@@ -240,16 +324,18 @@ function PayerRecord({ row, currency }) {
         <Details fields={[
           ["Prior events", lineage.predecessor_event_ids?.join(", ") || "Not reported"],
           ["Reverses", lineage.reverses_adjudication_id], ["Replaces", lineage.replaces_adjudication_id],
-        ]}/>
+        ]} />
       </li></ol> : <p className="era-note">No correction events reported for this record.</p>}
-      <Details fields={[["Record reference", row.adjudication_id], ["Correction state", lineage?.chain_state]]}/>
+      <Details fields={[["Record reference", row.adjudication_id], ["Correction state", lineage?.chain_state]]} />
     </details>
   </article>;
 }
 
 export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessionExpired }) {
+  const [stage, setStage] = useState("intake");
   const [tab, setTab] = useState("Overview");
   const [detail, setDetail] = useState(null);
+  const [payer, setPayer] = useState(null);
   const [error, setError] = useState("");
   const [detailError, setDetailError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -259,9 +345,16 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
   const [analysis, setAnalysis] = useState(null);
   const [analysisError, setAnalysisError] = useState("");
   const [analysisAttempt, setAnalysisAttempt] = useState(0);
+  const [analysisStep, setAnalysisStep] = useState(analysisStepCount);
   const id = claim.external_claim_id || claim.source_claim_id;
   const org = claim.provider_organization_id;
   const claimPath = "/organizations/" + org + "/canonical-claims/" + claim.canonical_claim_id;
+
+  useEffect(() => {
+    if (analysisStep >= analysisStepCount) return;
+    const timer = window.setTimeout(() => setAnalysisStep(analysisStep + 1), analysisStepDelay);
+    return () => window.clearTimeout(timer);
+  }, [analysisStep]);
 
   const request = useCallback(async (path, { body, method = "GET", signal, asBlob = false } = {}) => {
     const headers = { "X-Provider-Organization-ID": org };
@@ -314,6 +407,19 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
     return () => controller.abort();
   }, [analysisAttempt, claim.analysis_id, claimPath, request]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    request("/claims/" + claim.canonical_claim_id + "/workspace-detail", { signal: controller.signal })
+      .then((data) => {
+        const name = data.claim?.payer_name;
+        if (!controller.signal.aborted) setPayer(name && name !== "Canonical Payer" ? name : "Unavailable");
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPayer("Unavailable");
+      });
+    return () => controller.abort();
+  }, [request, claim.canonical_claim_id]);
+
   async function runAction(action, operation) {
     setBusy(action);
     setError("");
@@ -348,30 +454,59 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
   const billed = money(source?.billed_amount ?? claim.billed_amount, currency);
   const adjudications = detail?.adjudications || [];
   const activeAdjudications = adjudications.filter((row) => row.active_for_payment);
-  const reportedResponsibility = analysis?.details?.remittance_evidence_analysis?.remittance_reported?.patient_responsibility;
-  const patientResponsibility = reportedResponsibility?.length === 1 ? reportedResponsibility[0].amount : null;
+  const activeRemittance = activeAdjudications.length === 1 ? activeAdjudications[0].evidence : null;
+  const patientResponsibility = activeRemittance?.patient_responsibility_amount;
+  const savedPatientAmounts = analysis?.patient_responsibility ?? [];
+  const savedPatientResponsibility = savedPatientAmounts.length === 1 ? savedPatientAmounts[0].amount : null;
+  const remittanceAmount = (value) => loading ? "Loading…" :
+    detailError ? "Unavailable" : money(value?.amount, value?.currency);
+  const analysisCompleted = (analysis?.analysis_status ?? claim.analysis_status) === "COMPLETED";
+  const revealingAnalysis = analysisStep < analysisStepCount;
+  const runningAnalysis = busy === "analysis";
+  const runAnalysisButton = <button className="primary-action" type="button" disabled={Boolean(busy) || revealingAnalysis} onClick={() => runAction("analysis", async () => {
+    const result = await request(claimPath + "/analysis", { method: "POST" });
+    setAnalysis(result);
+    setAnalysisStep(result?.analysis_status === "COMPLETED" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? 0 : analysisStepCount);
+  })}>{runningAnalysis ? "Running analysis..." : revealingAnalysis ? "Reviewing result..." : "Run claim analysis"}</button>;
+
   const loadingAnalysis = Boolean(claim.analysis_id && !analysis && !analysisError);
-  const analysisComplete = analysis?.analysis_status === "COMPLETED";
-  const analysisRunning = busy === "analysis";
-  const analysisStatus = analysisRunning ? "Running analysis" : analysisComplete ? "Completed"
+  const analysisStatus = runningAnalysis ? "Running analysis" : analysisCompleted ? "Completed"
     : analysis?.analysis_status ? analysis.analysis_status.replaceAll("_", " ").toLowerCase()
     : loadingAnalysis ? "Loading saved analysis" : analysisError ? "Analysis unavailable"
     : loading ? "Checking remittance" : detailError ? "Remittance status unavailable"
     : ready ? "Ready for analysis" : "Awaiting remittance";
   const journey = [
     ["Intake validation", "Validated", "done"],
-    ["Claim analysis", `A02 · ${analysisStatus}`, analysisComplete ? "done" : "current"],
-    ["Contract benchmark", analysisComplete ? "A11 · Unavailable in workspace" : "A11 · Awaiting analysis", analysisComplete ? "current" : ""],
+    ["Claim analysis", `A02 · ${analysisStatus}`, analysisCompleted ? "done" : "current"],
+    ["Contract benchmark", analysisCompleted ? "A11 · Unavailable in workspace" : "A11 · Awaiting analysis", analysisCompleted ? "current" : ""],
     ["Underpayment detection", "A03 · Awaiting verified benchmark", ""],
   ];
 
   return <>
     <div className="claim-title"><h1 id="workspace-title" tabIndex={-1}>Claim {id}</h1><CopyValue key={id} label="claim ID" value={id}/><span className="claim-badge completed" title="Passed Pre-IDR intake checks and is available for review.">Intake validated</span></div>
-    <nav className="claim-tabs" aria-label="Claim workspace">
-      {tabs.map((name) => <button key={name} type="button" aria-pressed={tab === name} onClick={() => selectTab(name)}>{name}</button>)}
+    <nav className="workflow-stages" aria-label="Claim workflow stages">
+      {stages.map((item) => (
+        <button key={item.id} type="button" className="workflow-stage-btn" aria-current={stage === item.id ? "step" : undefined} onClick={() => setStage(item.id)}>
+          {item.label}
+        </button>
+      ))}
     </nav>
-    {detailError && <p className="error" role="alert">{detailError} <button type="button" onClick={() => load()}>Retry</button></p>}
-    {tab !== "Remittance" && error && <p className="error" role="alert">{error}</p>}
+    {stage === "intake" && <>
+      <nav className="claim-tabs" aria-label="Claim workspace">
+        {tabs.map((name) => <button key={name} type="button" aria-pressed={tab === name} onClick={() => selectTab(name)}>{name}</button>)}
+      </nav>
+      {tab !== "Remittance" && <section className="claim-summary" aria-labelledby="claim-summary-title">
+        <h2 id="claim-summary-title">Claim details</h2>
+        <Details className="claim-kpis" fields={[
+          ["Total billed", billed],
+          ["Service date", date(source?.date_of_service ?? claim.date_of_service)],
+          ["Provider organization", providerName || "Unavailable"],
+          ["Payer organization", payer ?? "Loading…"],
+        ]} />
+      </section>}
+      {detailError && <p className="error" role="alert">{detailError} <button type="button" onClick={() => load()}>Retry</button></p>}
+      {tab !== "Remittance" && error && <p className="error" role="alert">{error}</p>}
 
     {tab === "Overview" && <div className="claim-overview-stack">
       <section className="claim-journey" aria-labelledby="claim-journey-title">
@@ -384,56 +519,68 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
           </li>)}
         </ol>
       </section>
-      <section className="queue-panel claim-panel analysis-card" aria-labelledby="claim-analysis-title">
+      {!loadingAnalysis && !analysisError && !analysisCompleted && !runningAnalysis && !revealingAnalysis && !loading && !detailError &&
+        <section className="queue-panel claim-panel claim-panel-heading" aria-label="Next action">
+          <div>
+            <h2>Next action</h2>
+            <span>{ready ? "The payer record is linked and ready for analysis." : "Link a reviewed payer record to start claim analysis."}</span>
+          </div>
+          {ready ? runAnalysisButton :
+            <button className="primary-action" type="button" onClick={() => selectTab("Remittance")}>Link remittance</button>}
+        </section>}
+      {(runningAnalysis || analysis || claim.analysis_id || analysisError) && <section className="queue-panel claim-panel" aria-label="Claim analysis">
         <div className="claim-panel-heading">
-          <h2 id="claim-analysis-title">Claim analysis (A02)</h2>
-          <span className={analysisComplete ? "claim-badge completed" : "claim-badge"} role="status">{analysisStatus}</span>
+          <div className="claim-panel-title-group">
+            <h2>Claim analysis (A02)</h2>
+            {runningAnalysis && <span className="analysis-step-status"><span className="analysis-spinner" aria-hidden="true" />Running</span>}
+            {!runningAnalysis && !revealingAnalysis && analysisCompleted && <span className="claim-badge completed">Completed</span>}
+          </div>
+          {analysisCompleted && ready && !loading && !detailError && runAnalysisButton}
         </div>
-        {analysisComplete ? <>
-          <p>Saved analysis · Version {analysis.analysis_version}</p>
-          <dl className="analysis-totals">{[
-            ["Billed", money(analysis.financial?.billed_amount_effective, currency)],
-            ["Allowed", money(analysis.financial?.allowed_amount_effective, currency)],
-            ["Paid", money(analysis.financial?.paid_amount_effective, currency)],
-            ["Patient responsibility", money(patientResponsibility?.amount, patientResponsibility?.currency)],
-          ].map(([label, value], index) => <div key={label}><dt>{label}</dt><dd>{value}</dd>
-            {index === 3 && patientResponsibility && <small>From remittance</small>}
-          </div>)}</dl>
-          <details className="analysis-reference">
-            <summary>View analysis details</summary>
-            <Details fields={[
-              ["Snapshot ID", <>{analysis.analysis_id}<CopyValue label="snapshot ID" value={analysis.analysis_id}/></>],
-              ["Analysis version", analysis.analysis_version],
-              ["Saved on", analysis.created_at ? snapshotDateFormat.format(new Date(analysis.created_at)) : "Unavailable"],
-              ["Source snapshot hash", <>{analysis.source_snapshot_hash}<CopyValue label="source snapshot hash" value={analysis.source_snapshot_hash}/></>],
-            ]}/>
-          </details>
-        </> : analysisError ? <p role="alert">{analysisError} <button type="button" onClick={() => {
-          setAnalysisError("");
-          setAnalysisAttempt((value) => value + 1);
-        }}>Retry loading analysis</button></p> : analysisRunning ? <p>Claim analysis is in progress.</p> : !loadingAnalysis && !loading && !detailError && <>
-          <p>{ready
-            ? "Accepted remittance is linked. Run claim analysis to reconcile the billed, allowed, and paid amounts."
-            : "Link the matching payer remittance before running claim analysis."}</p>
-        </>}
-        {!analysisError && !loadingAnalysis && (analysisComplete || (!loading && !detailError)) && <div className="analysis-actions">
-          {ready && !analysisComplete && <button className="primary-action" type="button" disabled={Boolean(busy)} onClick={() => runAction("analysis", async () => {
-            setAnalysis(await request(claimPath + "/analysis", { method: "POST" }));
-          })}>{busy === "analysis" ? "Running analysis..." : "Run claim analysis"}</button>}
-          <button className={ready ? "text-action" : "primary-action"} type="button" onClick={() => selectTab("Remittance")}>{ready ? "View remittance" : "Link remittance"}</button>
-        </div>}
-      </section>
-      {analysisComplete && <section className="queue-panel claim-panel benchmark-card" aria-labelledby="benchmark-title">
-        <div><h2 id="benchmark-title">Contract benchmark (A11)</h2><p>Review the applicable contract rate before checking for underpayment. Benchmark verification is unavailable in this claim workspace.</p></div>
-        <button type="button" disabled>Verify benchmark</button>
+        {runningAnalysis ? <p className="analysis-running" role="status"><span className="analysis-spinner" aria-hidden="true" /> A02 is running. Waiting for the backend result…</p> :
+          analysis ? <>
+            <AnalysisWorkflow analysis={analysis} currency={currency} patientResponsibility={savedPatientResponsibility}
+              step={analysisStep} onFinish={() => setAnalysisStep(analysisStepCount)} />
+            {!revealingAnalysis && (() => {
+              const fin = analysis.financial;
+              const ccy = fin?.currency ?? currency;
+              const billedNum = Number(fin?.billed_amount_effective);
+              const allowedNum = Number(fin?.allowed_amount_effective);
+              const paidNum = Number(fin?.paid_amount_effective);
+              const reduction = fin?.billed_amount_effective != null && fin?.allowed_amount_effective != null && Number.isFinite(billedNum) && Number.isFinite(allowedNum) ? money(billedNum - allowedNum, ccy) : "Unavailable";
+              const paidShare = Number.isFinite(paidNum) && Number.isFinite(allowedNum) && allowedNum > 0
+                ? `${Math.round((paidNum / allowedNum) * 100)}% of allowed`
+                : "Remittance payment";
+              const paidText = money(fin?.paid_amount_effective, ccy);
+              const allowedText = money(fin?.allowed_amount_effective, ccy);
+              const patientText = money(savedPatientResponsibility?.amount, savedPatientResponsibility?.currency);
+              const checksOk = analysis.consistency?.status === "PERFECT_MATCH" && analysis.remittance?.status === "BALANCED";
+              return <div className="analysis-result">
+                <div className="analysis-result-header">
+                  <h3 className="analysis-result-title">Analysis result</h3>
+                  <span className="analysis-version-pill">{humanize(analysis.analysis_status)} · v{analysis.analysis_version}</span>
+                </div>
+                <ul className="analysis-checklist">
+                  <li>
+                    <span className="analysis-check-icon is-ok" aria-hidden="true">✓</span>
+                    <span>Payer paid <strong>{paidText}</strong> ({paidShare}) out of <strong>{allowedText}</strong> allowed</span>
+                  </li>
+                  <li>
+                    <span className="analysis-check-icon is-ok" aria-hidden="true">✓</span>
+                    <span>Patient share is <strong>{patientText}</strong> and the billed-to-allowed difference is <strong>{reduction}</strong></span>
+                  </li>
+                  <li>
+                    <span className={`analysis-check-icon ${checksOk ? "is-ok" : "is-warn"}`} aria-hidden="true">{checksOk ? "✓" : "!"}</span>
+                    <span>Claim checks: <strong>{humanize(analysis.consistency?.status)}</strong> &amp; <strong>{humanize(analysis.remittance?.status)}</strong></span>
+                  </li>
+                </ul>
+              </div>;
+            })()}
+          </> : analysisError ? <p role="alert">{analysisError} <button type="button" onClick={() => {
+            setAnalysisError("");
+            setAnalysisAttempt((value) => value + 1);
+          }}>Retry loading analysis</button></p> : <p role="status">Loading saved analysis...</p>}
       </section>}
-      <section className="queue-panel claim-panel overview-details">
-        <div className="claim-panel-heading"><h2>Claim details</h2><span>Claim version {claim.registration_version}</span></div>
-        <Details fields={[
-          ["Provider organization", providerName], ["Payer ID", <>{claim.payer_organization_id}<CopyValue label="payer ID" value={claim.payer_organization_id}/></>], ["Source system", claim.source_system],
-          ["Source claim ID", claim.source_claim_id], ["Service date", date(source?.date_of_service ?? claim.date_of_service)], ["Total billed", billed],
-        ]}/>
-      </section>
       <details className="queue-panel claim-panel billed-lines">
         <summary>Billed service lines{!loading && !detailError && " · " + lines.length + (lines.length === 1 ? " line" : " lines")}</summary>
         {loading ? <p role="status">Loading service lines...</p> : lines.length > 0 ? <div className="queue-table" tabIndex={0} role="region" aria-label="Service lines">
@@ -450,36 +597,52 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
       </details>
     </div>}
 
-    {tab === "Remittance" && <div className={ready ? "claim-overview remittance-layout remittance-linked" : "claim-overview remittance-layout"}>
-      {(!ready || loading || detailError) && <section className="queue-panel claim-panel">
-        <h2>Linked remittance</h2>
-        {loading ? <p role="status">Loading remittance...</p> : detailError ? <p>Remittance details could not be loaded.</p> :
-          <div className="claim-remittance-summary">
-            <RemittanceIcon/>
-            <h3>{ready ? "Accepted remittance linked" : "No accepted remittance linked"}</h3>
-            <p>{ready ? "Accepted remittance is available for claim analysis." : "Link a reviewed payer remittance to continue to claim analysis."}</p>
-          </div>}
-        <Details fields={[["Claim ID", id], ["Payer ID", claim.payer_organization_id],
-          ["Service date", date(source?.date_of_service ?? claim.date_of_service)]]}/>
-        {notice && <p role="status">{notice}</p>}
-      </section>}
-      {!ready && <section className="queue-panel claim-panel">
-        <h2>Link remittance</h2>
-        <form className="claim-action-form" onSubmit={linkRemittance} aria-busy={busy === "link"}>
-          <label htmlFor="payer-record">Adjudication record ID</label>
-          <input id="payer-record" value={recordId} maxLength={36} onChange={(event) => { setRecordId(event.target.value); setError(""); setNotice(""); }}
-            placeholder="Enter the matching remittance record ID" aria-describedby="payer-record-help" />
-          <p id="payer-record-help">Copy the adjudication record ID from the reviewed remittance for this claim and payer.</p>
-          <button className="primary-action" type="submit" disabled={!uuid.test(recordId.trim()) || Boolean(busy)}>{busy === "link" ? "Linking..." : "Link remittance"}</button>
-          {error && <p className="error" role="alert">{error}</p>}
-        </form>
-      </section>}
-      {adjudications.length > 0 && <section className="queue-panel claim-panel remittance-records" aria-label="Linked payer records">
-        {notice && ready && <p role="status">{notice}</p>}
-        {[...activeAdjudications, ...adjudications.filter((row) => !row.active_for_payment)]
-          .map((row) => <PayerRecord key={row.adjudication_id} row={row} currency={currency}/>)}
-      </section>}
-    </div>}
-    {tab === "Documents & Evidence" && <ClaimDocuments claim={claim} request={request}/>}
+    {tab === "Remittance" && <>
+      <section className="claim-summary" aria-labelledby="remittance-summary-title">
+        <h2 id="remittance-summary-title">Remittance amounts</h2>
+        <Details className="claim-kpis" fields={[
+          ["Billed Amount", remittanceAmount(activeRemittance?.payer_reported_submitted_charge)],
+          ["Allowed Amount", remittanceAmount(activeRemittance?.payer_reported_allowed_amount)],
+          ["Payer Paid", remittanceAmount(activeRemittance?.payer_paid_amount)],
+          ["Patient Responsibility", remittanceAmount(patientResponsibility)],
+        ]} />
+      </section>
+      <div className={ready ? "claim-overview remittance-layout remittance-linked" : "claim-overview remittance-layout"}>
+        {(!ready || loading || detailError) && <section className="queue-panel claim-panel">
+          <h2>Linked remittance</h2>
+          {loading ? <p role="status">Loading remittance...</p> : detailError ? <p>Remittance details could not be loaded.</p> :
+            <div className="claim-remittance-summary">
+              <RemittanceIcon />
+              <h3>{ready ? "Accepted remittance linked" : "No accepted remittance linked"}</h3>
+              <p>{ready ? "Accepted remittance is available for claim analysis." : "Link a reviewed payer remittance to continue to claim analysis."}</p>
+            </div>}
+          <Details fields={[["Claim ID", id], ["Payer ID", claim.payer_organization_id],
+          ["Service date", date(source?.date_of_service ?? claim.date_of_service)]]} />
+          {notice && <p role="status">{notice}</p>}
+        </section>}
+        {!ready && <section className="queue-panel claim-panel">
+          <h2>Link remittance</h2>
+          <form className="claim-action-form" onSubmit={linkRemittance} aria-busy={busy === "link"}>
+            <label htmlFor="payer-record">Adjudication record ID</label>
+            <input id="payer-record" value={recordId} maxLength={36} onChange={(event) => { setRecordId(event.target.value); setError(""); setNotice(""); }}
+              placeholder="Enter the matching remittance record ID" aria-describedby="payer-record-help" />
+            <p id="payer-record-help">Copy the adjudication record ID from the reviewed remittance for this claim and payer.</p>
+            <button className="primary-action" type="submit" disabled={!uuid.test(recordId.trim()) || Boolean(busy)}>{busy === "link" ? "Linking..." : "Link remittance"}</button>
+            {error && <p className="error" role="alert">{error}</p>}
+          </form>
+        </section>}
+        {adjudications.length > 0 && <section className="queue-panel claim-panel remittance-records" aria-label="Linked payer records">
+          {notice && ready && <p role="status">{notice}</p>}
+          {[...activeAdjudications, ...adjudications.filter((row) => !row.active_for_payment)]
+            .map((row) => <PayerRecord key={row.adjudication_id} row={row} currency={currency} />)}
+        </section>}
+      </div>
+    </>}
+    {tab === "Documents" && <ClaimDocuments claim={claim} request={request} />}
+    </>}
+    {stage === "variance" && <ClaimVariance claim={claim} analysis={analysis} activeRemittance={activeRemittance} currency={currency} request={request} onGoToStage1={() => { setStage("intake"); selectTab("Overview"); }} />}
+    {stage === "pathway" && <section className="queue-panel claim-panel"><h2>3. Pathway, Deadlines &amp; Evidence (A05 · A06 · A10)</h2><p className="analysis-result-note">Assesses Federal IDR eligibility, statutory deadlines, and evidence readiness after variance &amp; root cause analysis.</p></section>}
+    {stage === "financials" && <section className="queue-panel claim-panel"><h2>4. Financials &amp; Strategy (A07 · A12 · A14 · A13)</h2><p className="analysis-result-note">Evaluates batch compatibility, consolidates A02/A03 financials, and prepares payer intelligence and BATNA strategy.</p></section>}
+    {stage === "idr" && <section className="queue-panel claim-panel"><h2>5. IDR Preparation (A15)</h2><p className="analysis-result-note">Prepares the draft IDR package from reviewed inputs for human sign-off and signed ZIP export to Provider CRM.</p></section>}
   </>;
 }
