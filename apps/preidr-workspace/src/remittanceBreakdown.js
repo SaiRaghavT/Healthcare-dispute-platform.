@@ -24,6 +24,29 @@ export function minorDecimal(value, digits) {
   return sign + (digits ? absolute.slice(0, -digits) + "." + absolute.slice(-digits) : absolute);
 }
 
+export function remittanceSummary(evidence, digits, active) {
+  const entries = [
+    { key: "billed", label: "Billed", value: evidence.payer_reported_submitted_charge },
+    { key: "allowed", label: "Allowed", value: evidence.payer_reported_allowed_amount },
+    { key: "paid", label: "Paid", value: evidence.payer_paid_amount },
+    { key: "patient", label: "Patient responsibility (remittance)", value: evidence.patient_responsibility_amount },
+  ];
+  const currency = entries[0].value?.currency;
+  const [billed, allowed, paid, patient] = entries.map(({ value }) => minorUnits(value, currency, digits));
+  const chartable = active && evidence.lineage?.event_type !== "REVERSAL";
+  const percent = (value, total) => Number(value * 10000n / total) / 100;
+  const rows = entries.map((entry, index) => {
+    const value = [billed, allowed, paid, patient][index];
+    return { ...entry, width: chartable && billed > 0n && value !== null && value >= 0n && value <= billed
+      ? percent(value, billed) : null };
+  });
+  const split = chartable && allowed > 0n && paid !== null && patient !== null
+    && paid >= 0n && patient >= 0n && paid + patient === allowed
+    ? [paid, patient].map((value, index) => ({ ...entries[index + 2], width: percent(value, allowed) }))
+    : null;
+  return { rows, split };
+}
+
 export function paymentBreakdown(evidence, adjustments, digits, active) {
   if (!active || evidence.lineage?.event_type === "REVERSAL") {
     return { reason: "A payment breakdown is unavailable for inactive or reversed remittance." };

@@ -13,7 +13,6 @@ const categories = [
   ["CASE_PACKET", "Case packet"],
   ["OTHER", "Other"],
 ];
-const stages = Object.entries({ INITIATION: "IDR initiation", ENTITY_SELECTION: "Entity selection", OFFER_SUBMISSION: "Offer submission", GENERAL: "General" });
 const label = (value) => value?.replaceAll("_", " ").toLowerCase() || "Unavailable";
 const uploadedDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
 const documentCategory = (document) => categories.find(([code]) => code === document.document_type)?.[1] || label(document.document_type);
@@ -35,8 +34,6 @@ export default function ClaimDocuments({ claim, request }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [inspection, setInspection] = useState(null);
-  const [stage, setStage] = useState("INITIATION");
-  const [assessment, setAssessment] = useState(null);
   const claimPath = "/documents/claim/" + claim.canonical_claim_id;
   const load = useCallback(async (signal) => {
     const data = await request(claimPath, { signal });
@@ -81,7 +78,6 @@ export default function ClaimDocuments({ claim, request }) {
     try {
       const result = await request(claimPath, { method: "POST", body });
       closeUpload();
-      setAssessment(null);
       setNewDocument(result.is_duplicate ? null : result.document_id);
       setNotice(result.is_duplicate ? "This document is already linked to the claim." : "Document uploaded.");
       await load().catch((failure) => setError(failure.message));
@@ -108,7 +104,6 @@ export default function ClaimDocuments({ claim, request }) {
     setReview(document);
     setReviewError("");
     setBusy("process");
-    setAssessment(null);
     try {
       const { result } = await request("/document-intelligence/process/" + document.document_id, { method: "POST" });
       setProcessing((previous) => ({ ...previous, [document.document_id]: result }));
@@ -207,28 +202,5 @@ export default function ClaimDocuments({ claim, request }) {
         </div>
       </form>
     </dialog>}
-    <section className="queue-panel claim-panel">
-      <h2>Evidence readiness</h2>
-      <form className="claim-action-form" onSubmit={(event) => {
-        event.preventDefault();
-        perform("assess", async () => setAssessment(await request("/evidence-readiness/assess/claim/" + claim.canonical_claim_id + "?stage=" + stage, { method: "POST" })));
-      }}>
-        <label htmlFor="evidence-stage">Assessment stage</label>
-        <select id="evidence-stage" value={stage} disabled={Boolean(busy)} onChange={(event) => { setStage(event.target.value); setAssessment(null); }}>
-          {stages.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-        </select>
-        <button className="primary-action" type="submit" disabled={Boolean(busy)}>{busy === "assess" ? "Checking..." : "Check evidence readiness"}</button>
-      </form>
-      {assessment && <div className="intake-result">
-        <p role="status">Readiness: {label(assessment.readiness_status)} · Checklist version {assessment.checklist_version}</p>
-        <div className="queue-table" tabIndex={0} role="region" aria-label="Evidence readiness findings">
-          <table><thead><tr><th scope="col">Requirement</th><th scope="col">Status</th><th scope="col">Finding</th></tr></thead>
-            <tbody>{assessment.findings.map((finding) => <tr key={finding.requirement_code}><th scope="row">{finding.title}</th>
-              <td>{label(finding.status)}</td><td>{finding.explanation}{finding.recommended_action && <p>{finding.recommended_action}</p>}</td>
-            </tr>)}</tbody>
-          </table>
-        </div>
-      </div>}
-    </section>
   </>;
 }
