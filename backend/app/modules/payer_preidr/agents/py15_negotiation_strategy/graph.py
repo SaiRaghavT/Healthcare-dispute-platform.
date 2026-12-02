@@ -1,14 +1,23 @@
 """Side-effect-free PY-15 LangGraph validation and strategy workflow."""
 from datetime import datetime, timezone
 from typing import Any, TypedDict
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from pydantic import ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from .rules import default_config
-from .schemas import (NegotiationAssessmentRequest, NegotiationAssessmentResponse,
-                      InitialOfferRecommendation, NegotiationCommunicationDraft,
-                      OfferRange, PY15Config, StrategyClass)
+from .schemas import (
+    MAX_IDENTIFIER_LENGTH,
+    MAX_REQUEST_BYTES,
+    InitialOfferRecommendation,
+    NegotiationAssessmentRequest,
+    NegotiationAssessmentResponse,
+    NegotiationCommunicationDraft,
+    OfferRange,
+    PY15Config,
+    StrategyClass,
+    revalidate,
+)
 from .service import assess_negotiation
 
 
@@ -21,56 +30,107 @@ class PY15State(TypedDict, total=False):
 
 
 def _fallback(state, errors, internal=False):
-    raw = state.get("payload") if isinstance(state.get("payload"), dict) else {}
-    try:
-        request = NegotiationAssessmentRequest.model_validate(state.get("payload"))
-        dispute_id, assessment_id = request.dispute_id, request.assessment_id
-        correlation_id, timestamp = request.correlation_id, request.assessment_timestamp
-    except Exception:
-        dispute_id = raw.get("dispute_id") if isinstance(raw.get("dispute_id"), str) and raw.get("dispute_id").strip() else "unknown"
+    value = state.get("request", state.get("payload"))
+    raw = value.__dict__ if isinstance(value, BaseModel) else value if isinstance(value, dict) else {}
+    unavailable: list[str] = []
+
+    def _retained(name, validator, sentinel):
         try:
-            assessment_id = UUID(str(raw.get("assessment_id"))) if raw.get("assessment_id") else uuid4()
-        except (ValueError, TypeError):
-            assessment_id = uuid4()
-        correlation_id = raw.get("correlation_id") if isinstance(raw.get("correlation_id"), str) else "unknown"
-        timestamp = datetime.now(timezone.utc)
-    response = NegotiationAssessmentResponse(dispute_id=dispute_id, assessment_id=assessment_id,
-        correlation_id=correlation_id, assessment_timestamp=timestamp,
+            return validator(raw.get(name))
+        except (ValueError, TypeError, ArithmeticError, RecursionError):
+            unavailable.append(name)
+            return sentinel
+
+    def _identifier(candidate):
+        if not isinstance(candidate, str) or len(candidate) > MAX_IDENTIFIER_LENGTH or not candidate.strip():
+            raise ValueError("invalid identifier")
+        return candidate.strip()
+
+    def _parsed_timestamp(candidate):
+        if not isinstance(candidate, (datetime, str)) or (
+            isinstance(candidate, str) and len(candidate) > MAX_REQUEST_BYTES
+        ):
+            raise ValueError("timestamp unavailable")
+        parsed = TypeAdapter(datetime).validate_python(candidate)
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError("timestamp timezone unavailable")
+        return parsed
+
+    dispute_id = _retained("dispute_id", _identifier, "unknown")
+    assessment_id = _retained("assessment_id", TypeAdapter(UUID).validate_python, UUID(int=0))
+    correlation_id = _retained("correlation_id", _identifier, "unknown")
+    timestamp = _retained("assessment_timestamp", _parsed_timestamp, datetime(1970, 1, 1, tzinfo=timezone.utc))
+    warnings = ["PY-15 could not complete; no action is authorized."]
+    if unavailable:
+        warnings.append(
+            "Missing/invalid metadata uses explicit deterministic sentinel values, not authoritative identities or timestamps."
+        )
+    response = NegotiationAssessmentResponse(
+        dispute_id=dispute_id,
+        assessment_id=assessment_id,
+        correlation_id=correlation_id,
+        assessment_timestamp=timestamp,
         recommendation_status="VALIDATION_ERROR" if not internal else "REVIEW_REQUIRED",
-        should_consider_negotiating=None, strategy=StrategyClass.NO_RECOMMENDATION,
-        strategy_rule_id=None, strategy_rule_version=None, strategy_rule_source_reference=None,
+        should_consider_negotiating=None,
+        strategy=StrategyClass.NO_RECOMMENDATION,
+        strategy_rule_id=None,
+        strategy_rule_version=None,
+        strategy_rule_source_reference=None,
         rationale=["No negotiation recommendation was made because evaluation did not complete."],
-        factors=[], offer_range=OfferRange(status="UNAVAILABLE", missing_information=["assessment_unavailable"],
-            explanation="Offer range unavailable because assessment did not complete."),
-        initial_offer_recommendation=InitialOfferRecommendation(status="UNAVAILABLE",
-            explanation="Offer recommendation unavailable because assessment did not complete."),
-        counteroffer_evaluation=None, concession_assessment=None, negotiation_history=[],
-        human_approved_offer=None, scenario_comparisons=[],
+        factors=[],
+        offer_range=OfferRange(
+            status="UNAVAILABLE",
+            missing_information=["assessment_unavailable"],
+            explanation="Offer range unavailable because assessment did not complete.",
+        ),
+        initial_offer_recommendation=InitialOfferRecommendation(
+            status="UNAVAILABLE",
+            explanation="Offer recommendation unavailable because assessment did not complete.",
+        ),
+        counteroffer_evaluation=None,
+        concession_assessment=None,
+        negotiation_history=[],
+        human_approved_offer=None,
+        scenario_comparisons=[],
         communication_draft=NegotiationCommunicationDraft(),
-        py05_qpa_context=None, py07_eligibility_context=None, py08_deadline_context=None,
-        py11_batching_context=None, financial_context=None, py13_triage_context=None,
-        prediction_status="UNAVAILABLE", prediction=None,
-        human_review_required=True, human_review_reasons=["assessment_execution_failed" if internal else "validation_error"],
-        escalation_required=False, escalation_reasons=[], next_actions=["Route for human review; do not take negotiation or financial action."],
-        missing_information=[], warnings=["PY-15 could not complete; no action is authorized."],
-        ruleset_version=default_config().ruleset_version, software_version=default_config().software_version,
-        validation_errors=errors)
+        py05_qpa_context=None,
+        py07_eligibility_context=None,
+        py08_deadline_context=None,
+        py11_batching_context=None,
+        financial_context=None,
+        py13_triage_context=None,
+        prediction_status="UNAVAILABLE",
+        prediction=None,
+        human_review_required=True,
+        human_review_reasons=["assessment_execution_failed" if internal else "validation_error"],
+        escalation_required=False,
+        escalation_reasons=[],
+        next_actions=["Route for human review; do not take negotiation or financial action."],
+        missing_information=unavailable,
+        warnings=warnings,
+        ruleset_version=default_config().ruleset_version,
+        software_version=default_config().software_version,
+        validation_errors=errors,
+    )
     return response.model_dump(mode="json")
 
 
 def build_py15_graph():
     from langgraph.graph import END, START, StateGraph
+
     graph = StateGraph(PY15State)
 
     def validate_request(state):
         try:
-            request = NegotiationAssessmentRequest.model_validate(state.get("payload"))
+            request = revalidate(NegotiationAssessmentRequest, state.get("payload"))
             raw_config = state.get("config")
-            config = default_config() if raw_config is None else PY15Config.model_validate(raw_config)
+            config = default_config() if raw_config is None else revalidate(PY15Config, raw_config)
             return {"request": request, "validated_config": config}
         except ValidationError as exc:
             errors = [".".join(str(part) for part in item["loc"]) for item in exc.errors()]
             return {"response": _fallback(state, errors)}
+        except (ValueError, TypeError, ArithmeticError, RecursionError):
+            return {"response": _fallback(state, ["invalid_or_oversized_input"])}
 
     def evaluate(state):
         if "response" in state:
