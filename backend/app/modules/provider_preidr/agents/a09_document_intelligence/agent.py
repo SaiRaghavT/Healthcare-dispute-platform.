@@ -27,6 +27,9 @@ from backend.app.modules.provider_preidr.services.A09_document_intelligence.llm_
 from backend.app.modules.provider_preidr.services.A08_document_processing.document_service import (
     DocumentService,
 )
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.word_extractor import (
+    WordExtractionError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +96,8 @@ class DocumentIntelligenceAgent:
                     "Unable to persist failed processing status for %s",
                     document_id,
                 )
+            if isinstance(exc, WordExtractionError):
+                raise
             raise RuntimeError(
                 f"Document extraction failed for {document_id}."
             ) from exc

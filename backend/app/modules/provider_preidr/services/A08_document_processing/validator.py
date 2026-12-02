@@ -12,6 +12,7 @@ class DocumentValidator:
 
     ALLOWED_TYPES = {
         ".pdf": "application/pdf",
+        ".doc": "application/msword",
         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         ".png": "image/png",
@@ -64,6 +65,7 @@ class DocumentValidator:
     def validate_signature(self, file_bytes: bytes, extension: str) -> None:
         signatures = {
             ".pdf": lambda data: data.startswith(b"%PDF-"),
+            ".doc": lambda data: data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
             ".png": lambda data: data.startswith(b"\x89PNG\r\n\x1a\n"),
             ".jpg": lambda data: data.startswith(b"\xff\xd8\xff"),
             ".jpeg": lambda data: data.startswith(b"\xff\xd8\xff"),
