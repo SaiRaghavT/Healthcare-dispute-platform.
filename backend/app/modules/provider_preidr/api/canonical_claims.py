@@ -230,8 +230,18 @@ def intake_monitor_detail(intake_id: UUID,
     )
     evidence = accepted_remittance_snapshot(db, source_type=evidence_type, source_id=evidence_id)
     adjudications = [
-        {key: item["adjudication"].get(key) for key in
-         ("adjudication_id", "active_for_payment", "evidence")}
+        {
+            **{key: item["adjudication"].get(key) for key in
+               ("adjudication_id", "active_for_payment", "evidence")},
+            "payment": {
+                "date": item["transaction"].get("payment_date"),
+                "method": item["transaction"].get("payment_method_code"),
+                "trace_number": (item["transaction"].get("trace") or {}).get("trace_number"),
+                "transaction_control_number": item["transaction"].get("transaction_control_number"),
+                "amount": item["transaction"].get("payment_amount_evidence"),
+                "provider_adjustments": item["transaction"].get("provider_adjustments", []),
+            },
+        }
         for item in evidence["adjudications"]
     ]
     adjudicated_service_line_count = (

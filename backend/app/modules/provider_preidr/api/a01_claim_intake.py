@@ -491,7 +491,25 @@ def get_organization_dashboard_summary(
     }
     staged_rows = [row for row in inventory_rows if row["source"] == "STAGED"]
 
+    from backend.app.modules.provider_preidr.services.A02_claim_analysis.a02_remittance_snapshot import (
+        accepted_canonical_remittance_claim_ids,
+    )
+
+    registered_claim_ids = db.execute(text("""
+        SELECT DISTINCT ON (source_system, source_claim_id) canonical_claim_id
+        FROM public.canonical_claim
+        WHERE provider_organization_id = :provider_id
+        ORDER BY source_system, source_claim_id, registration_version DESC, canonical_claim_id
+    """), {"provider_id": provider_id}).scalars().all()
+    ready_claim_ids = accepted_canonical_remittance_claim_ids(
+        db, registered_claim_ids, source_type="CANONICAL_CLAIM",
+    )
+
     return {
+        "registered_claim_summary": {
+            "total": len(registered_claim_ids),
+            "with_accepted_remittance": len(ready_claim_ids),
+        },
         "claim_inventory": {
             "total": sum(source_counts.values()),
             "staged": source_counts.get("STAGED", 0),

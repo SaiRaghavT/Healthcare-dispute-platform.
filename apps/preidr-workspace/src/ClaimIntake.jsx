@@ -8,45 +8,31 @@ const reviewMessages = {
   REFERENCE_FAILED: "Verify the claim’s provider, payer, and patient references against the configured source.",
 };
 
-export default function ClaimIntake({ onSubmitClaim, onCancel, onOpen, onSessionExpired }) {
-  const [organizations, setOrganizations] = useState(null);
+export default function ClaimIntake({ provider, onSubmitClaim, onCancel, onOpen, onSessionExpired }) {
   const [sources, setSources] = useState([]);
-  const [provider, setProvider] = useState("");
   const [source, setSource] = useState("");
   const [file, setFile] = useState(null);
   const [receipt, setReceipt] = useState(null);
   const [error, setError] = useState("");
   const [fileError, setFileError] = useState("");
-  const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
-    async function load() {
-      try {
-        const response = await fetch(api + "/provider-organizations", { signal: controller.signal });
-        if (response.status === 401 && !controller.signal.aborted) return onSessionExpired();
-        if (!response.ok) throw new Error();
-        const { items } = await response.json();
-        if (controller.signal.aborted) return;
-        setOrganizations(items);
-        if (items.length === 1) setProvider(items[0].id);
-      } catch {
-        if (!controller.signal.aborted) setLoadError("Could not load provider organizations. Return to the queue and try again.");
-      }
-    }
-    load();
     fetch(api + "/claim-intake-monitor?limit=1", { signal: controller.signal })
-      .then((response) => response.ok ? response.json() : null)
+      .then((response) => {
+        if (response.status === 401 && !controller.signal.aborted) onSessionExpired();
+        return response.ok ? response.json() : null;
+      })
       .then((data) => { if (data && !controller.signal.aborted) setSources(data.sources.filter((item) => item.configured)); })
       .catch(() => {});
     return () => controller.abort();
   }, [onSessionExpired]);
 
-  const providerSources = sources.filter((item) => item.provider_organization_id === provider);
+  const providerSources = sources.filter((item) => item.provider_organization_id === provider.id);
   const selectedSource = providerSources.some((item) => item.source_system === source) || !providerSources.length
     ? source : providerSources.length === 1 ? providerSources[0].source_system : "";
-  const canSubmit = provider && selectedSource.trim() && file && !fileError && !busy;
+  const canSubmit = selectedSource.trim() && file && !fileError && !busy;
   const findings = Object.values(receipt?.validation?.findings || {}).flat();
   const result = receipt?.result;
 
@@ -80,7 +66,7 @@ export default function ClaimIntake({ onSubmitClaim, onCancel, onOpen, onSession
         setFileError("The file and import metadata exceed the 2 MB request limit.");
         return;
       }
-      const imported = await onSubmitClaim(provider, body);
+      const imported = await onSubmitClaim(provider.id, body);
       setReceipt({ result: imported });
       if (!imported.canonical_claim_id) {
         const details = await fetch(api + "/claim-intake-monitor/" + encodeURIComponent(imported.intake_id), { cache: "no-store" })
@@ -95,17 +81,12 @@ export default function ClaimIntake({ onSubmitClaim, onCancel, onOpen, onSession
   }
 
   return <>
-    <p className="intake-description">Add an existing billing claim for validation and registration in Provider Pre-IDR.</p>
+    <p className="intake-description">Add an existing billing claim to validate it in Provider Pre-IDR.</p>
     <div className="queue-panel intake-panel">
       <form onSubmit={submit} aria-busy={busy}>
         <fieldset disabled={busy}>
           <label htmlFor="intake-provider">Provider organization</label>
-          <select id="intake-provider" value={provider} required onChange={(event) => { setProvider(event.target.value); setSource(""); setReceipt(null); }}>
-            <option value="">{organizations ? "Select a provider organization" : "Loading provider organizations..."}</option>
-            {organizations?.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-          </select>
-          {organizations?.length === 0 && <p className="intake-help">No provider organizations are available for this account.</p>}
-          {loadError && <p className="error" role="alert">{loadError}</p>}
+          <input id="intake-provider" value={provider.name} readOnly />
 
           <label htmlFor="intake-source">Source system</label>
           {providerSources.length ? <select id="intake-source" required value={selectedSource} onChange={(event) => { setSource(event.target.value); setReceipt(null); }}>
@@ -126,9 +107,9 @@ export default function ClaimIntake({ onSubmitClaim, onCancel, onOpen, onSession
       </form>
       {error && <p className="error" role="alert">{error}</p>}
       {result && <section className="intake-result" aria-labelledby="import-result" aria-live="polite">
-        <h2 id="import-result">{result.canonical_claim_id ? "Registered" : "Needs review"}</h2>
+        <h2 id="import-result">{result.canonical_claim_id ? "Intake validated" : "Needs review"}</h2>
         {result.canonical_claim_id ? <>
-          <p>Registered claim ID: {result.canonical_claim_id}</p>
+          <p>Pre-IDR claim ID: {result.canonical_claim_id}</p>
           <button className="primary-action" type="button" onClick={() => onOpen(result.canonical_claim_id)}>Open claim</button>
         </> : <>
           <p>Intake ID: {result.intake_id}</p>

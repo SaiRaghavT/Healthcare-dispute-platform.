@@ -14,7 +14,7 @@ export const queueOptions: { id: QueueKind; label: string }[] = [
   { id: 'all', label: 'Claim inventory' },
   { id: 'exceptions', label: 'Intake exceptions' },
   { id: 'staged', label: 'Staged intake' },
-  { id: 'registered', label: 'Registered claims' },
+  { id: 'registered', label: 'Intake-validated claims' },
   { id: 'disputes', label: 'Dispute-linked claims' },
 ];
 
@@ -61,6 +61,7 @@ function loadQueue(orgId: string, kind: QueueKind, search: string, offset: numbe
 }
 
 function label(status: string) {
+  if (status === 'REGISTERED' || status === 'CANONICAL_REGISTERED') return 'Intake validated';
   const lower = status.replaceAll('_', ' ').toLowerCase();
   return lower.charAt(0).toUpperCase() + lower.slice(1);
 }
@@ -111,7 +112,7 @@ export function WorkQueue({ orgId, kind, search, offset, canImport, onFilter, on
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: source,
       });
       form.reset();
-      setFeedback({ message: saved.canonical_claim_id ? 'Intake saved and registered by the backend.' : `Intake saved · ${label(saved.intake_status)}`, error: false });
+      setFeedback({ message: saved.canonical_claim_id ? 'Intake validated. The claim is available in the queue.' : `Intake saved · ${label(saved.intake_status)}`, error: false });
       onFilter(saved.canonical_claim_id ? 'registered' : 'staged', '', 0);
       setRevision(value => value + 1);
     } catch (error) {
@@ -127,13 +128,13 @@ export function WorkQueue({ orgId, kind, search, offset, canImport, onFilter, on
       <div><h1 className="text-3xl font-bold text-portal-ink">Work Queue</h1>
         <p className="mt-1 text-sm text-slate-600">Find the claims that need your attention and open the next task.</p></div>
       {canImport && <details className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
-        <summary className="cursor-pointer font-semibold text-portal-accent">Submit a claim</summary>
+        <summary className="cursor-pointer font-semibold text-portal-accent">Import claim</summary>
         <form className="mt-3 space-y-3" onSubmit={event => { event.preventDefault(); void importClaim(event.currentTarget); }}>
           <label className="grid gap-1">Claim source file
             <input type="file" name="claim" accept=".json,application/json" required />
           </label>
-          <p className="max-w-xs text-xs text-slate-600">The current intake service registers claims automatically when validation passes.</p>
-          <button className={primary} disabled={importing}>{importing ? 'Submitting…' : 'Submit claim'}</button>
+          <p className="max-w-xs text-xs text-slate-600">Claims appear in the queue after they pass intake checks.</p>
+          <button className={primary} disabled={importing}>{importing ? 'Importing…' : 'Import claim'}</button>
         </form>
       </details>}
     </div>
@@ -163,7 +164,7 @@ export function WorkQueue({ orgId, kind, search, offset, canImport, onFilter, on
           <thead className="bg-slate-50 text-slate-600"><tr>{['Claim', 'Service date', 'Status', 'Next action'].map(heading =>
             <th key={heading} scope="col" className="px-4 py-3">{heading}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">{page.items.map(claim => <tr key={claim.source_id}>
-            <td className="px-4 py-3"><strong>{claim.claim_reference}</strong><span className="block text-xs text-slate-600">{claim.payer_name ?? (kind === 'registered' ? 'Registered claim' : 'Payer unavailable')}</span></td>
+            <td className="px-4 py-3"><strong>{claim.claim_reference}</strong><span className="block text-xs text-slate-600">{claim.payer_name ?? 'Payer unavailable'}</span></td>
             <td className="px-4 py-3">{claim.date_of_service ?? 'Unavailable'}</td>
             <td className="px-4 py-3">{label(claim.validation_status)}</td>
             <td className="px-4 py-3"><button className={button} aria-label={`${nextAction(claim)} for ${claim.claim_reference}`}
@@ -215,7 +216,7 @@ export function ClaimScreen({ orgId, target, canReview, permissions, onBack, onC
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4">
         <div><p className="text-xs font-semibold uppercase tracking-wide text-portal-accent">Next action</p>
           <h2 className="mt-1 text-lg font-semibold">{nextAction(claim)}</h2>
-          <p className="text-sm text-slate-700">{claim.claim_reference} · {label(claim.validation_status)}</p>
+          <p className="text-sm text-slate-700">{claim.claim_reference} · <span title={target.kind === 'registered' ? 'Passed Pre-IDR intake checks and is available for review.' : undefined}>{label(claim.validation_status)}</span></p>
         </div>
         {target.kind === 'registered' && <button className={button} onClick={onCase}>Open case review</button>}
       </div>
