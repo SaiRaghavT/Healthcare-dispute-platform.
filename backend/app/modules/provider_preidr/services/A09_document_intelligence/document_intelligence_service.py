@@ -30,6 +30,11 @@ from backend.app.modules.provider_preidr.services.A09_document_intelligence.meta
 from backend.app.modules.provider_preidr.services.A09_document_intelligence.financial_validator import (
     FinancialValidator,
 )
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.word_extractor import (
+    DOC_MIME,
+    DOCX_MIME,
+    extract_word,
+)
 
 
 class DocumentIntelligenceService:
@@ -75,17 +80,15 @@ class DocumentIntelligenceService:
                 source=document["filename"],
             )
 
-            # Keep the authoritative PostgreSQL association with every page.
-            for extracted_document in extracted_documents:
-                extracted_document.metadata["dispute_id"] = document.get(
-                    "dispute_id"
-                )
-
+        elif mime_type in {DOC_MIME, DOCX_MIME}:
+            extracted_documents = extract_word(document)
         else:
             raise ValueError(
                 f"Unsupported document format: {mime_type}"
             )
 
+        for extracted_document in extracted_documents:
+            extracted_document.metadata["dispute_id"] = document.get("dispute_id")
         return extracted_documents
 
     # --------------------------------------------------

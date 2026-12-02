@@ -5,6 +5,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 
 from backend.app.modules.provider_preidr.agents.a09_document_intelligence.agent import (
     DocumentIntelligenceAgent,
@@ -14,6 +15,15 @@ from backend.app.modules.provider_preidr.schemas.document_intelligence import (
 )
 from backend.app.modules.provider_preidr.services.A09_document_intelligence.rag_service import (
     RAGService,
+)
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.retrieval_service import (
+    DocumentRetrievalService,
+)
+from backend.app.modules.provider_preidr.services.A09_document_intelligence.word_extractor import (
+    DOC_MIME,
+    DOCX_MIME,
+    WordExtractionError,
+    extract_word,
 )
 from backend.app.modules.provider_preidr.services.provider_context import (
     ProviderContext,
@@ -33,6 +43,37 @@ def document_intelligence_health():
         "agent": "A09 Document Intelligence",
         "status": "healthy",
     }
+
+
+@router.get("/preview/{document_id}", response_class=Response)
+def preview_document(
+    document_id: UUID,
+    provider: ProviderContext = Depends(get_provider_context),
+) -> Response:
+    """Return a PDF or Word text preview within the authenticated provider scope."""
+    try:
+        document = DocumentRetrievalService().retrieve_document(
+            document_id=str(document_id),
+            organization_id=str(provider.organization_id),
+        )
+    except (ValueError, FileNotFoundError) as error:
+        raise HTTPException(status_code=404, detail="Document preview unavailable.") from error
+    mime_type = document["mime_type"]
+    if mime_type in {DOC_MIME, DOCX_MIME}:
+        try:
+            content = extract_word(document)[0].page_content
+        except WordExtractionError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        mime_type = "text/plain"
+    elif mime_type == "application/pdf":
+        content = document["file_bytes"]
+    else:
+        raise HTTPException(status_code=415, detail="Preview is available for PDF and Word documents.")
+    return Response(
+        content=content,
+        media_type=mime_type,
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.post("/process/{document_id}")
