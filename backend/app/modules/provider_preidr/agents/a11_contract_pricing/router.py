@@ -7,9 +7,12 @@ from backend.app.core.human_auth import AuthPrincipal, require_permission
 from backend.app.modules.provider_preidr.agents.a11_contract_pricing.agent import (
     ContractPricingAgent,
 )
+from backend.app.modules.provider_preidr.agents.a11_contract_pricing.claim_pricing import ClaimPricingService
 from backend.app.modules.provider_preidr.agents.a11_contract_pricing.schemas import (
     BenchmarkVerificationRequest,
     BenchmarkVerificationResponse,
+    ClaimBenchmarkVerificationRequest,
+    ClaimPricingResponse,
     ContractPricingRequest,
     ContractPricingResponse,
     PricingCandidateQueueResponse,
@@ -25,9 +28,54 @@ from backend.app.modules.provider_preidr.services.provider_context import (
     require_active_dispute_party,
 )
 from backend.app.core.database import get_db
+from backend.app.modules.provider_preidr.schemas.underpayment import VerifiedContractBenchmark
+from backend.app.modules.provider_preidr.services.auth_audit.organization_membership_authorization import (
+    organization_membership_allows_a03,
+)
 
 
 router = APIRouter(prefix="/contract-pricing", tags=["Contract Pricing Review"])
+
+
+@router.post("/canonical-claims/{claim_id}/analyze", response_model=ClaimPricingResponse)
+def analyze_claim_pricing(
+    claim_id: UUID,
+    _principal: AuthPrincipal = Depends(require_permission("underpayment:view")),
+    provider: ProviderContext = Depends(get_provider_context),
+    db: Session = Depends(get_db),
+):
+    try:
+        return ClaimPricingService(db, provider.organization_id).analyze(claim_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post("/canonical-claims/{claim_id}/benchmarks/verify", response_model=VerifiedContractBenchmark)
+def verify_claim_pricing(
+    claim_id: UUID,
+    request: ClaimBenchmarkVerificationRequest,
+    reviewer: AuthPrincipal = Depends(require_permission("underpayment:execute")),
+    provider: ProviderContext = Depends(get_provider_context),
+    db: Session = Depends(get_db),
+):
+    if not organization_membership_allows_a03(
+        db, user_id=reviewer.user_id, provider_organization_id=provider.organization_id,
+        action="underpayment:execute",
+    ):
+        raise HTTPException(status_code=403, detail="Provider administrator access is required to verify a benchmark.")
+    try:
+        benchmark = ClaimPricingService(db, provider.organization_id).verify(claim_id, request, reviewer.user_id)
+        db.commit()
+        return benchmark
+    except LookupError as error:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except FileNotFoundError as error:
+        db.rollback()
+        raise HTTPException(status_code=422, detail="The original contract file is unavailable.") from error
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.post("/analyze", response_model=ContractPricingResponse)

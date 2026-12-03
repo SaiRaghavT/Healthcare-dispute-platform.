@@ -350,6 +350,13 @@ class ContractPricingAgent:
         )
 
     @staticmethod
+    def _require_line_basis(candidate: PricingTermCandidate, basis: str) -> None:
+        if basis != "PER_SERVICE_LINE":
+            raise ValueError("A03 requires an expected allowed amount for the complete service line.")
+        if re.search(r"\bper\s+(?:service\s+)?unit\b", candidate.source_text, re.IGNORECASE):
+            raise ValueError("The source passage states a per-unit rate. Use a source that states the complete service-line amount.")
+
+    @staticmethod
     def _require_source_amount(candidate: PricingTermCandidate, amount: Decimal) -> None:
         dollar_amount = r"\$\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?"
         source_amounts = {
@@ -415,6 +422,7 @@ class ContractPricingAgent:
                 "current source passage."
             )
 
+        self._require_line_basis(candidate, request.expected_amount_basis)
         self._require_source_amount(candidate, request.expected_allowed_amount)
 
         if request.provider_identifier is not None:

@@ -17,7 +17,7 @@ const label = (value) => value?.replaceAll("_", " ").toLowerCase() || "Unavailab
 const uploadedDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
 const documentCategory = (document) => categories.find(([code]) => code === document.document_type)?.[1] || label(document.document_type);
 
-export default function ClaimDocuments({ claim, request }) {
+export default function ClaimDocuments({ claim, request, onOpenPricing }) {
   const [documents, setDocuments] = useState(null);
   const [upload, setUpload] = useState(false);
   const [category, setCategory] = useState("");
@@ -33,7 +33,6 @@ export default function ClaimDocuments({ claim, request }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [inspection, setInspection] = useState(null);
   const claimPath = "/documents/claim/" + claim.canonical_claim_id;
   const load = useCallback(async (signal) => {
     const data = await request(claimPath, { signal });
@@ -50,11 +49,11 @@ export default function ClaimDocuments({ claim, request }) {
     if (upload) drawer.current.showModal();
   }, [upload]);
 
-  async function perform(action, operation) {
-    setBusy(action);
+  async function retryList() {
+    setBusy("reload");
     setError("");
     setNotice("");
-    try { await operation(); } catch (failure) { setError(failure.message); }
+    try { await load(); } catch (failure) { setError(failure.message); }
     finally { setBusy(""); }
   }
 
@@ -88,19 +87,12 @@ export default function ClaimDocuments({ claim, request }) {
     }
   }
 
-  function inspectVersions(document) {
-    perform("versions", async () => {
-      const result = await request("/documents/" + document.document_id + "/versions");
-      setInspection({ name: document.document_name, result });
-    });
-  }
-
   function extraction(document) {
     return processing[document.document_id] || document.metadata?.document_intelligence_runs?.at(-1);
   }
 
   async function processDocument(document) {
-    if (busy) return;
+    if (busy || extraction(document)?.processing_status === "PROCESSING") return;
     setReview(document);
     setReviewError("");
     setBusy("process");
@@ -109,11 +101,22 @@ export default function ClaimDocuments({ claim, request }) {
       setProcessing((previous) => ({ ...previous, [document.document_id]: result }));
     } catch (failure) {
       setReviewError(failure.message);
-      await load().catch((refreshFailure) => setError(refreshFailure.message));
+      try {
+        await load();
+        setProcessing((previous) => {
+          const next = { ...previous };
+          delete next[document.document_id];
+          return next;
+        });
+      } catch (refreshFailure) {
+        setError(refreshFailure.message);
+      }
     } finally {
       setBusy("");
     }
   }
+
+  const reviewedDocument = documents?.find(({ document_id }) => document_id === review?.document_id) || review;
 
   return <>
     <section className="queue-panel claim-panel document-list">
@@ -122,30 +125,33 @@ export default function ClaimDocuments({ claim, request }) {
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {documents === null ? error ? <button type="button" onClick={() => perform("reload", () => load())}>Retry document list</button> : <p role="status">Loading documents...</p>
+      {documents === null ? error ? <button type="button" onClick={retryList}>Retry document list</button> : <p role="status">Loading documents...</p>
         : documents.length === 0 ? <p>No documents linked to this claim.</p> :
           <div className="queue-table" tabIndex={0} role="region" aria-label="Claim documents">
             <table><thead><tr>{["Document", "Category", "Uploaded", "Processing status", "Actions"].map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
-              <tbody>{documents.map((document) => <tr key={document.document_id} className={document.document_id === newDocument ? "document-new" : undefined}>
+              <tbody>{documents.map((document) => {
+                const result = extraction(document);
+                const status = result?.processing_status || "NOT_PROCESSED";
+                return <tr key={document.document_id} className={document.document_id === newDocument ? "document-new" : undefined}>
                 <th scope="row">{document.document_name}</th><td>{documentCategory(document)}</td>
                 <td>{document.created_at ? uploadedDate.format(new Date(document.created_at)) : "Unavailable"}</td>
-                <td><span className="claim-badge document-processing">{label(extraction(document)?.processing_status || "NOT_PROCESSED")}</span></td>
-                <td><button className="text-action" type="button" disabled={Boolean(busy)} onClick={() => inspectVersions(document)}>Version history</button>
-                  {extraction(document) && extraction(document).processing_status !== "PROCESSING"
-                    ? <button className="text-action" type="button" disabled={Boolean(busy)} onClick={() => { setReviewError(""); setReview(document); }}>Review extraction</button>
-                    : <button className="text-action" type="button" disabled={Boolean(busy)} onClick={() => processDocument(document)}>Process document</button>}</td>
-              </tr>)}</tbody>
+                <td><span className={`claim-badge document-processing ${status.toLowerCase()}`}>{label(status)}</span></td>
+                <td>
+                  {status !== "NOT_PROCESSED" && <button className="text-action" type="button" disabled={Boolean(busy)} onClick={() => { setReviewError(""); setReview(document); }}>
+                    {status === "FAILED" ? "View failure details" : status === "PROCESSING" ? "View processing status" : "Review extraction"}
+                  </button>}
+                  {(status === "FAILED" || status === "PARTIAL" || status === "NOT_PROCESSED") && <button className="text-action" type="button" disabled={Boolean(busy)} onClick={() => processDocument(document)}>
+                    {status === "NOT_PROCESSED" ? "Process document" : "Retry processing"}
+                  </button>}</td>
+              </tr>;
+              })}</tbody>
             </table>
           </div>}
-      {inspection && <div className="intake-result">
-        <div className="claim-panel-heading"><h3>{inspection.name}</h3><button type="button" onClick={() => setInspection(null)}>Close details</button></div>
-        <ul>{inspection.result.versions.map((version) => <li key={version.document_version_id}>Version {version.version_number}{version.version_notes ? " · " + version.version_notes : ""}</li>)}</ul>
-      </div>}
       {busy && <p role="status">Working...</p>}
     </section>
-    {review && <DocumentReview key={review.document_id} document={review} category={documentCategory(review)}
-      result={extraction(review)} working={busy === "process"} error={reviewError} request={request}
-      onClose={() => setReview(null)} onRetry={() => processDocument(review)}/>}
+    {reviewedDocument && <DocumentReview key={reviewedDocument.document_id} document={reviewedDocument} category={documentCategory(reviewedDocument)}
+      result={extraction(reviewedDocument)} working={busy === "process"} error={reviewError} request={request}
+      onClose={() => setReview(null)} onRetry={() => processDocument(reviewedDocument)} onOpenPricing={onOpenPricing}/>}
     {upload && <dialog className="document-drawer" ref={drawer} aria-labelledby="document-drawer-title" onCancel={(event) => {
       event.preventDefault();
       if (!busy) closeUpload();

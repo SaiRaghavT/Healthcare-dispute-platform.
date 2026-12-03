@@ -123,12 +123,7 @@ class ContractPricingResponse(ContractPricingBase):
     extraction: PricingExtractionSummary = Field(default_factory=PricingExtractionSummary)
 
 
-class BenchmarkVerificationRequest(ContractPricingBase):
-    """Human-confirmed benchmark details tied to a persisted A11 candidate."""
-
-    dispute_id: UUID
-    candidate_id: UUID
-
+class BenchmarkVerificationTerms(ContractPricingBase):
     source_type: BenchmarkSourceType
     payer_identifier: str = Field(min_length=1, max_length=255)
     provider_identifier: str | None = Field(default=None, max_length=255)
@@ -140,6 +135,25 @@ class BenchmarkVerificationRequest(ContractPricingBase):
     currency: str = Field(pattern=r"^[A-Z]{3}$")
     expected_allowed_amount: Decimal = Field(ge=0)
     expected_amount_basis: str = Field(min_length=1, max_length=1000)
+
+
+class BenchmarkVerificationRequest(BenchmarkVerificationTerms):
+    """Human-confirmed benchmark details tied to a persisted dispute candidate."""
+
+    dispute_id: UUID
+    candidate_id: UUID
+
+
+class ClaimBenchmarkVerificationRequest(BenchmarkVerificationTerms):
+    candidate_id: UUID
+    source_document_id: UUID
+
+
+class ClaimPricingResponse(ContractPricingBase):
+    payer_identifier: str | None = None
+    candidates: list[PricingTermCandidate] = Field(default_factory=list)
+    verified_benchmarks: list[VerifiedContractBenchmark] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
 
 
 class BenchmarkVerificationResponse(ContractPricingBase):
