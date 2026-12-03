@@ -8,8 +8,18 @@ from typing import List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
-from sqlalchemy import text
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
+from backend.app.core.database import get_db
+from backend.app.core.human_auth import AuthPrincipal, require_permission
+from backend.app.modules.provider_preidr.models import CanonicalClaim
+from backend.app.modules.provider_preidr.services.auth_audit.organization_membership_authorization import (
+    organization_membership_allows_a02,
+)
+from backend.app.modules.provider_preidr.services.provider_context import ProviderContext, get_provider_context
+from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.eligibility_repository import IdrEligibilityRepository
+from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.statutory_rules import HOSPITAL_OR_ASC_FACILITY_POS
 
 from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.agent import (
     FederalIdrEligibilityAgent,
@@ -19,6 +29,7 @@ from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.sche
     A05Output,
     CoverageType,
     NetworkStatus,
+    ReviewedA05EligibilityRequest,
     SavedIdrEligibilityDetermination,
 )
 
@@ -26,6 +37,86 @@ router = APIRouter(
     prefix="/federal-idr",
     tags=["Federal IDR Eligibility"],
 )
+
+
+class ReviewedClaimFacts(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    coverage_type: CoverageType
+    network_status: NetworkStatus
+    place_of_service: str = Field(pattern=r"^[0-9]{2}$")
+    facility_network_status: NetworkStatus | None = None
+    state_of_service: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+    notice_and_consent_given: bool
+    provider_specialty: str | None = Field(default=None, max_length=100)
+    source_reference: str = Field(min_length=1, max_length=256)
+
+
+def _owned_registered_claim(db: Session, claim_id: UUID, organization_id: UUID) -> CanonicalClaim:
+    claim = db.scalar(select(CanonicalClaim).where(
+        CanonicalClaim.canonical_claim_id == claim_id,
+        CanonicalClaim.provider_organization_id == organization_id,
+    ))
+    if claim is None:
+        raise HTTPException(status_code=404, detail="Registered claim not found.")
+    return claim
+
+
+@router.get("/canonical-claims/{claim_id}/latest", response_model=Optional[SavedIdrEligibilityDetermination])
+def get_workspace_eligibility(
+    claim_id: UUID,
+    _principal: AuthPrincipal = Depends(require_permission("claim:view")),
+    provider: ProviderContext = Depends(get_provider_context),
+    db: Session = Depends(get_db),
+):
+    _owned_registered_claim(db, claim_id, provider.organization_id)
+    return IdrEligibilityRepository().get_latest_for_claim(provider.organization_id, claim_id, db=db)
+
+
+@router.post("/canonical-claims/{claim_id}", response_model=SavedIdrEligibilityDetermination)
+def assess_workspace_eligibility(
+    claim_id: UUID,
+    facts: ReviewedClaimFacts,
+    principal: AuthPrincipal = Depends(require_permission("analysis:execute")),
+    provider: ProviderContext = Depends(get_provider_context),
+    db: Session = Depends(get_db),
+):
+    claim = _owned_registered_claim(db, claim_id, provider.organization_id)
+    if not organization_membership_allows_a02(
+        db, user_id=principal.user_id, provider_organization_id=provider.organization_id, action="analysis:execute",
+    ):
+        raise HTTPException(status_code=403, detail="Claim analysis access is required for this provider organization.")
+    facility = facts.place_of_service in HOSPITAL_OR_ASC_FACILITY_POS
+    if facts.coverage_type == CoverageType.OTHER:
+        raise HTTPException(status_code=422, detail="Confirm the coverage type before checking eligibility.")
+    if facts.coverage_type == CoverageType.COMMERCIAL_FULLY_INSURED and not facts.state_of_service:
+        raise HTTPException(status_code=422, detail="Confirm the state of service for fully insured coverage.")
+    if facility and not facts.facility_network_status:
+        raise HTTPException(status_code=422, detail="Confirm the facility's network status before checking eligibility.")
+    if facility and facts.notice_and_consent_given and not facts.provider_specialty:
+        raise HTTPException(status_code=422, detail="Confirm the provider specialty when notice and consent was signed.")
+
+    canonical = claim.normalized_claim
+    service_lines = canonical.get("lines", [])
+    known_places = {line["place_of_service"] for line in service_lines if line.get("place_of_service")}
+    if known_places and known_places != {facts.place_of_service}:
+        raise HTTPException(status_code=422, detail="The entered place of service conflicts with the saved service lines.")
+    request = ReviewedA05EligibilityRequest(
+        **facts.model_dump(exclude={"source_reference"}, mode="json"),
+        claim_id=claim_id, organization_id=provider.organization_id,
+        procedure_codes=list(dict.fromkeys(line["service_code"] for line in service_lines if line.get("service_code"))),
+        date_of_service=canonical.get("date_of_service"),
+        reviewed_source_reference=facts.source_reference,
+        reviewer_id=principal.user_id,
+    )
+    result = FederalIdrEligibilityAgent().evaluate(request)
+    result = result.model_copy(update={
+        "claim_version": claim.registration_version,
+        "evaluated_facts": {
+            **result.evaluated_facts, "reviewer_id": str(principal.user_id), "source_reference": facts.source_reference,
+        },
+    })
+    return IdrEligibilityRepository().save_determination(request, result, db=db, require_database=True)
 
 
 def get_optional_db() -> Generator[Optional[Session], None, None]:
