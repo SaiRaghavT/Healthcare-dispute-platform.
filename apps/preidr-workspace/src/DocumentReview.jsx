@@ -88,7 +88,7 @@ export default function DocumentReview({ document, category, result, working, er
       <section aria-label="Source document">
         <h3>Source document</h3>
         {preview.url && <iframe className="document-pdf" title="Original PDF" key={field?.page_number || 1}
-          src={preview.url + "#page=" + (field?.page_number || 1)}/>}
+          src={preview.url + "#page=" + (field?.page_number || 1)} />}
         {preview.text && <div className="document-word-preview">
           <strong>Word text preview</strong>
           <div>{preview.text}</div>
@@ -123,27 +123,6 @@ export default function DocumentReview({ document, category, result, working, er
               close();
               onOpenPricing();
             }}>Open Contract &amp; Pricing</button>
-          </>}
-          {fields.length === 0 ? !isContract && <p>No structured fields were extracted.</p> : <>
-            <h4>Structured fields</h4>
-            <div className="queue-table" role="region" aria-label="Extracted values" tabIndex={0}>
-              <table><thead><tr><th scope="col">Field</th><th scope="col">Extracted value</th><th scope="col">Source</th></tr></thead>
-                <tbody>{fields.map((item, index) => <tr key={index} className={item === field ? "review-selected" : undefined}>
-                  <th scope="row">{readable(item.field_name)}<small>{needsReview(item) ? "Check against source" : "Extracted"}</small></th>
-                  <td>{item.extracted_value}</td>
-                  <td><button className="text-action" type="button" aria-pressed={item === field} onClick={() => setSelected(index)}>{sourceLabel(item)}</button></td>
-                </tr>)}</tbody>
-              </table>
-            </div>
-            <div className="document-field-details">
-              <h3>Field details</h3>
-              {needsReview(field) && <p className="review-warning">Review needed · Check the low-confidence value against the source.</p>}
-              <dl className="claim-facts">
-                <div><dt>Field</dt><dd>{readable(field.field_name)}</dd></div>
-                <div><dt>Extracted value</dt><dd>{field.extracted_value}</dd></div>
-                <div><dt>Source</dt><dd>{sourceLabel(field)}</dd></div>
-              </dl>
-            </div>
           </>}
         </>}
       </section>

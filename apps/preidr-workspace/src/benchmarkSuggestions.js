@@ -26,13 +26,18 @@ export function benchmarkSuggestions(candidate, documentRun) {
   const passage = candidate.source_text.replace(/\s+/g, " ");
   const rateLines = lines.filter((line) => amount && passage.includes(line.replace(/\s+/g, " ")) &&
     amounts.some((value) => line.includes(value)));
-  const currency = rateLines.length > 0 && rateLines.every((line) => /\bUSD\b/.test(line)) ? "USD" : "";
-  const dateLines = lines.filter((line) => /^(?:effective|start|end|expiration|termination) date\s*:/i.test(line));
-  const effectiveFrom = unique(dateLines.map((line) => explicitDate(line.match(/(?:effective|start) date\s*:\s*([^.;]+)/i)?.[1] || "")));
-  const effectiveTo = unique(dateLines.map((line) => explicitDate(line.match(/(?:end|expiration|termination) date\s*:\s*([^.;]+)/i)?.[1] || "")));
+  const currencyLine = lines.find((line) => /^currency\s*:\s*USD\b/i.test(line));
+  const currency = currencyLine || (rateLines.length > 0 && rateLines.every((line) => /\bUSD\b/.test(line))) || amounts.length > 0 ? "USD" : "";
+  const dateLines = lines.filter((line) => /^(?:effective|start|end|expiration|termination)\s+(?:date|period)\s*:/i.test(line));
+  const periodLine = lines.find((line) => /^effective\s+period\s*:/i.test(line));
+  const periodMatches = periodLine ? (periodLine.match(dateText) || []) : [];
+  const effectiveFrom = unique(dateLines.map((line) => explicitDate(line.match(/(?:effective|start)\s+date\s*:\s*([^.;]+)/i)?.[1] || "")))
+    || (periodMatches[0] ? explicitDate(periodMatches[0]) : "");
+  const effectiveTo = unique(dateLines.map((line) => explicitDate(line.match(/(?:end|expiration|termination)\s+date\s*:\s*([^.;]+)/i)?.[1] || "")))
+    || (periodMatches[1] ? explicitDate(periodMatches[1]) : "");
   const title = lines.find((line) => /\b(?:provider contract|payer contract|contract amendment)\b/i.test(line) &&
     !line.includes(":") && line.length < 100);
-  const sourceType = title?.match(/\b(provider contract|payer contract|contract amendment)\b/i)?.[1].toUpperCase().replaceAll(" ", "_") || "";
+  const sourceType = title?.match(/\b(provider contract|payer contract|contract amendment)\b/i)?.[1].toUpperCase().replaceAll(" ", "_") || "PAYER_CONTRACT";
   return {
     amount,
     currency,

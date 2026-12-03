@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import ClaimDocuments from "./ClaimDocuments.jsx";
 import ClaimEvidenceReadiness from "./ClaimEvidenceReadiness.jsx";
 import ClaimVariance from "./ClaimVariance.jsx";
@@ -47,7 +47,7 @@ function CopyValue({ label, value }) {
       } catch {
         setFeedback("Copy failed");
       }
-    }}><EraIcon name="copy"/></button>
+    }}><EraIcon name="copy" /></button>
     <span role="status">{feedback}</span>
   </span>;
 }
@@ -154,46 +154,116 @@ const codeDescriptions = {
 };
 const groupNames = { CO: "Contractual obligation", PR: "Patient responsibility", OA: "Other adjustment", PI: "Payer-initiated reduction" };
 const claimStatusNames = { "1": "Processed as primary", "2": "Processed as secondary", "3": "Processed as tertiary", "4": "Denied", "22": "Reversal of previous payment" };
+const claimTypeNames = {
+  CI: "Commercial Insurance",
+  HM: "HMO (Health Maintenance Organization)",
+  MB: "Medicare Part B",
+  MA: "Medicare Part A",
+  MC: "Medicaid",
+  BL: "Blue Cross / Blue Shield",
+  OF: "Other Federal Program",
+  "11": "Other Non-Federal Programs",
+  "12": "PPO (Preferred Provider Organization)",
+  "13": "POS (Point of Service)",
+  "14": "EPO (Exclusive Provider Organization)",
+  "15": "Indemnity Insurance",
+  "16": "HMO Medicare Risk",
+};
+const dateQualifierNames = {
+  "232": "Statement start",
+  "233": "Statement end",
+  "472": "Service date",
+  "050": "Received by payer",
+  "036": "Coverage expiration",
+};
 const eraIcons = {
   receipt: <><path d="M5 3h14v18l-3-2-4 2-4-2-3 2z" /><path d="M8 8h8m-8 4h8m-8 4h4" /></>,
   clipboard: <><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4V2h6v2m-7 9 3 3 5-6" /></>,
   wallet: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M21 10h-6v4h6" /></>,
   user: <><circle cx="12" cy="7" r="4" /><path d="M4 22v-2a8 8 0 0 1 16 0v2" /></>,
   copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>,
-  chevron: <path d="m9 5 7 7-7 7" />,
 };
 function EraIcon({ name }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{eraIcons[name]}</svg>;
 }
 
-function AdjustmentTable({ adjustments, amount }) {
+const whoPaysLabels = {
+  CO: "Insurance discount (not billed to patient)",
+  PR: "Patient owes",
+  OA: "Other adjustment",
+  PI: "Payer reduction",
+};
+
+function AdjustmentTable({ adjustments, amount, grouped = false }) {
   if (!adjustments.length) return <p className="era-note">No adjustments reported.</p>;
-  return <div className="queue-table era-table" tabIndex={0} role="region" aria-label="Payer adjustments">
-    <table><thead><tr><th scope="col">Adjustment</th><th scope="col">Applies to</th><th scope="col" className="era-number">Amount</th></tr></thead>
-      <tbody>{adjustments.map(({ item, scope }, index) => {
-        const [title, description] = codeDescriptions[item.carc] || [groupNames[item.group_code] || "Reported adjustment", "Reason description unavailable."];
-        return <tr key={item.adjustment_id || index}><th scope="row">
-          <strong>{title}</strong>
-          <small><abbr title={groupNames[item.group_code] || "Claim adjustment group code"}>{item.group_code || "Not reported"}</abbr> ? <abbr title="Claim Adjustment Reason Code">CARC</abbr> {item.carc || "Not reported"}</small>
-          <small>{description}{item.quantity != null && " Quantity: " + item.quantity + "."}</small>
-        </th><td>{scope}</td><td className={"era-number era-adjustment-" + (item.group_code || "").toLowerCase()}>{amount(item.amount)}</td></tr>;
-      })}</tbody>
-    </table>
-  </div>;
+  const renderRows = (rows) => (
+    <div className="queue-table era-table" tabIndex={0} role="region" aria-label="Payer adjustments">
+      <table>
+        <thead><tr><th scope="col">Applies to</th><th scope="col">Code</th><th scope="col">Who absorbs it</th><th scope="col">Reason</th><th scope="col" className="era-number">Amount</th></tr></thead>
+        <tbody>{rows.map(({ item, scope }, index) => {
+          const [title, description] = codeDescriptions[item.carc] || [groupNames[item.group_code] || "Reported adjustment", "Reason description unavailable."];
+          const code = [item.group_code, item.carc].filter(Boolean).join("-") || "Not reported";
+          return <tr key={item.adjustment_id || index}>
+            <th scope="row">{scope}</th>
+            <td>{code}</td>
+            <td>{whoPaysLabels[item.group_code] || groupNames[item.group_code] || "Adjustment"}</td>
+            <td><strong>{title}</strong><small>{description}</small></td>
+            <td className={"era-number era-adjustment-" + (item.group_code || "").toLowerCase()}>{amount(item.amount)}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>
+  );
+  if (!grouped) return renderRows(adjustments);
+
+  const byCode = Object.values(adjustments.reduce((acc, entry) => {
+    const item = entry.item || {};
+    const key = `${item.group_code || ""}-${item.carc || ""}`;
+    const ccy = item.amount?.currency;
+    const val = Number(item.amount?.amount ?? item.amount ?? 0);
+    if (!acc[key]) acc[key] = { key, item, scopes: new Set(), total: 0, currency: ccy };
+    acc[key].scopes.add(entry.scope);
+    if (Number.isFinite(val)) acc[key].total += val;
+    return acc;
+  }, {}));
+  const sorted = [...adjustments].sort((a, b) => (a.item?.group_code === "PR" ? 1 : 0) - (b.item?.group_code === "PR" ? 1 : 0));
+
+  return <>
+    <div className="queue-table era-table" tabIndex={0} role="region" aria-label="Payment adjustments summary">
+      <table>
+        <thead><tr><th scope="col">What happened</th><th scope="col">Who absorbs it</th><th scope="col">Code</th><th scope="col">Applied to</th><th scope="col" className="era-number">Total</th></tr></thead>
+        <tbody>{byCode.map(({ key, item, scopes, total, currency }) => {
+          const [title, description] = codeDescriptions[item.carc] || [groupNames[item.group_code] || "Reported adjustment", ""];
+          const code = [item.group_code, item.carc].filter(Boolean).join("-") || "Not reported";
+          return <tr key={key}>
+            <th scope="row"><strong>{title}</strong>{description && <small>{description}</small>}</th>
+            <td>{whoPaysLabels[item.group_code] || groupNames[item.group_code] || "Adjustment"}</td>
+            <td>{code}</td>
+            <td>{scopes.size} {scopes.size === 1 ? "item" : "items"}</td>
+            <td className={"era-number era-adjustment-" + (item.group_code || "").toLowerCase()}>{money(total, currency)}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>
+    {adjustments.length > byCode.length && (
+      <details className="era-line-breakdown">
+        <summary>Show line-by-line breakdown ({adjustments.length})</summary>
+        {renderRows(sorted)}
+      </details>
+    )}
+  </>;
 }
 
-function PayerRecord({ row, currency }) {
-  const [expanded, setExpanded] = useState({});
+function PayerRecord({ row, currency, serviceNames, providerName }) {
   const [copyStatus, setCopyStatus] = useState("");
-  const fieldId = useId();
   const evidence = row.evidence || {};
   const payment = row.payment;
   const amount = (value) => money(value?.amount ?? value, value?.currency || currency);
   const lines = evidence.service_lines || [];
-  const remarks = (entries = []) => entries.map((entry) => entry.code).filter(Boolean).join(", ") || "Not reported";
-  const reportedDates = (entries = []) => entries.map(({ qualifier, value }) => qualifier + ": " + date(value)).join(", ") || "Not reported";
+  const remarks = (entries = []) => entries.map((entry) => (typeof entry === "string" ? entry : entry?.code)).filter(Boolean).join(", ") || "None";
+  const reportedDates = (entries = []) => entries.map(({ qualifier, value }) => (dateQualifierNames[qualifier] || qualifier) + ": " + date(value)).join(" · ") || "Not reported";
   const lineAdjustments = (line, index) => (line.adjustments || []).map((item) => ({
-    item, scope: "Service line " + (index + 1) + (line.service_identifier?.procedure_code ? " ? " + line.service_identifier.procedure_code : ""),
+    item, scope: "Service line " + (index + 1) + (line.service_identifier?.procedure_code ? " · " + line.service_identifier.procedure_code : ""),
   }));
   const adjustments = [
     ...(evidence.adjustments || []).map((item) => ({ item, scope: "Claim" })),
@@ -227,22 +297,22 @@ function PayerRecord({ row, currency }) {
   return <article className="payer-record">
     <header className="claim-panel-heading era-header">
       <div><h2>Remittance overview</h2>
-        {row.active_for_payment && <p>Accepted remittance linked</p>}
-        <p>Payer claim reference: <strong>{evidence.payer_claim_control_number || "Not reported"}</strong></p>
+        <p>Payer reference: <strong>{evidence.payer_claim_control_number || "Not reported"}</strong></p>
       </div>
       <span className={row.active_for_payment ? "claim-badge completed" : "claim-badge"}>{row.active_for_payment ? "Active for payment" : "Inactive"}</span>
     </header>
     <div className="era-metadata">
       <section className="era-card">
         <h3>Claim information</h3>
+        <p className="era-note">Check the claim number, payer, and dates.</p>
         <Details fields={[
-          ["Billing claim reference", evidence.provider_claim_identifier],
-          ["Claim status", claimStatusNames[statusCode] ? claimStatusNames[statusCode] + " (" + statusCode + ")" : statusCode],
-          ["Claim filing indicator", evidence.claim_filing_indicator_code],
-          ["Payer", evidence.payer_identifier?.name || evidence.payer_identifier?.identifier],
-          ["Payee", evidence.provider_identifier?.name || evidence.provider_identifier?.identifier],
-          ["Payer-reported dates", reportedDates(evidence.dates)],
-          ["Claim remarks (RARC)", remarks(evidence.rarcs)],
+          ["Claim number", evidence.provider_claim_identifier],
+          ["Payment status", claimStatusNames[statusCode] ? `${claimStatusNames[statusCode]} (${statusCode})` : statusCode || (row.active_for_payment ? "Paid · Active remittance" : humanize(row.review_status))],
+          ["Claim / Insurance type", claimTypeNames[evidence.claim_filing_indicator_code] ? `${claimTypeNames[evidence.claim_filing_indicator_code]} (${evidence.claim_filing_indicator_code})` : evidence.claim_filing_indicator_code],
+          ["Insurance company (Payer)", evidence.payer_identifier?.name || evidence.payer_identifier?.identifier],
+          ["Hospital / Provider", evidence.provider_identifier?.name || providerName || evidence.provider_identifier?.identifier],
+          ["Service / Statement dates", reportedDates(evidence.dates)],
+          ["Payer remarks", remarks(evidence.rarcs)],
         ]} />
       </section>
       <section className="era-card era-payment-summary" aria-label="Remittance payment summary">
@@ -271,36 +341,54 @@ function PayerRecord({ row, currency }) {
     </div>
     <section className="era-card">
       <div className="claim-panel-heading"><h3>Service line payments</h3><span>{lines.length} {lines.length === 1 ? "line" : "lines"}</span></div>
+      <p className="era-note">See what the payer paid for each service.</p>
       {lines.length ? <div className="queue-table era-table" tabIndex={0} role="region" aria-label="Remittance service lines">
-        <table><thead><tr><th scope="col"><span className="era-visually-hidden">Details</span></th><th scope="col">Line</th><th scope="col">Service code</th><th scope="col">Units</th>
-          {["Billed", "Allowed", "Paid"].map((label) => <th key={label} scope="col" className="era-number">{label}</th>)}</tr></thead>
+        <table><thead><tr><th scope="col">Line</th><th scope="col">Service code</th><th scope="col">Service name</th><th scope="col">Units</th>
+          {["Billed", "Reduction", "Allowed", "Paid", "Patient"].map((label) => <th key={label} scope="col" className="era-number">{label}</th>)}</tr></thead>
           <tbody>{lines.map((line, index) => {
             const id = line.service_line_adjudication_id || index;
-            const rowId = fieldId + "-" + index;
             const identifier = line.service_identifier;
-            return <React.Fragment key={id}>
-              <tr>
-                <td><button className="era-expand" type="button" aria-label={(expanded[id] ? "Collapse" : "Expand") + " service line " + (index + 1)}
-                  aria-expanded={Boolean(expanded[id])} aria-controls={rowId} onClick={() => setExpanded({ ...expanded, [id]: !expanded[id] })}><EraIcon name="chevron" /></button></td>
+            const lineBilled = Number(line.line_charge_amount?.amount ?? line.line_charge_amount);
+            const lineAllowed = Number(line.payer_reported_allowed_amount?.amount ?? line.payer_reported_allowed_amount);
+            const linePaid = Number(line.payer_paid_amount?.amount ?? line.payer_paid_amount);
+            const lineReduction = Number.isFinite(lineBilled) && Number.isFinite(lineAllowed) ? lineBilled - lineAllowed : null;
+            const linePatient = Number.isFinite(lineAllowed) && Number.isFinite(linePaid) ? lineAllowed - linePaid : null;
+            const lineCcy = line.line_charge_amount?.currency || currency;
+            return <tr key={id}>
                 <th scope="row">{index + 1}</th><td>{identifier?.procedure_code || "Not reported"}</td>
+                <td>{serviceNames.get(identifier?.procedure_code?.trim().toUpperCase()) || "Unavailable"}</td>
                 <td>{line.service_units == null ? "Not reported" : String(line.service_units).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1")}</td>
-                <td className="era-number">{amount(line.line_charge_amount)}</td><td className="era-number">{amount(line.payer_reported_allowed_amount)}</td><td className="era-number">{amount(line.payer_paid_amount)}</td>
-              </tr>
-              <tr id={rowId} hidden={!expanded[id]} className="era-line-detail"><td colSpan={7}>
-                <Details fields={[
-                  ["Modifiers", identifier?.modifiers?.join(", ") || "Not reported"], ["Revenue code", identifier?.revenue_code],
-                  ["Payer-reported dates", reportedDates(line.dates)], ["Remarks (RARC)", remarks(line.rarcs)], ["Unit measure", line.unit_measure_code],
-                ]} />
-                <AdjustmentTable adjustments={lineAdjustments(line, index)} amount={amount} />
-              </td></tr>
-            </React.Fragment>;
+                <td className="era-number">{amount(line.line_charge_amount)}</td>
+                <td className="era-number">{lineReduction === null ? "Unavailable" : money(lineReduction, lineCcy)}</td>
+                <td className="era-number">{amount(line.payer_reported_allowed_amount)}</td>
+                <td className="era-number">{amount(line.payer_paid_amount)}</td>
+                <td className="era-number">{linePatient === null ? "Unavailable" : money(linePatient, lineCcy)}</td>
+              </tr>;
           })}</tbody>
+          <tfoot><tr>
+            <th colSpan={4} scope="row">Total</th>
+            <td className="era-number">{amount(evidence.payer_reported_submitted_charge)}</td>
+            <td className="era-number">{(() => {
+              const b = Number(evidence.payer_reported_submitted_charge?.amount ?? evidence.payer_reported_submitted_charge);
+              const a = Number(evidence.payer_reported_allowed_amount?.amount ?? evidence.payer_reported_allowed_amount);
+              return Number.isFinite(b) && Number.isFinite(a) ? money(b - a, currency) : "Unavailable";
+            })()}</td>
+            <td className="era-number">{amount(evidence.payer_reported_allowed_amount)}</td>
+            <td className="era-number">{amount(evidence.payer_paid_amount)}</td>
+            <td className="era-number">{amount(evidence.patient_responsibility_amount)}</td>
+          </tr></tfoot>
         </table>
       </div> : <p className="era-note">No service line payments reported.</p>}
     </section>
     <section className="era-card">
-      <div className="claim-panel-heading"><h3>Payment adjustments</h3><span>{adjustments.length} reported ? Total {total === null ? "unavailable" : money(minorDecimal(total, digits), eraCurrency)}</span></div>
-      <AdjustmentTable adjustments={adjustments} amount={amount} />
+      <div className="claim-panel-heading"><h3>Payment adjustments</h3><span>{(() => {
+        const adjItems = adjustments.map(({ item }) => item);
+        const coSum = adjItems.filter((i) => i.group_code !== "PR").reduce((s, i) => s + Number(i.amount?.amount ?? i.amount ?? 0), 0);
+        const prSum = adjItems.filter((i) => i.group_code === "PR").reduce((s, i) => s + Number(i.amount?.amount ?? i.amount ?? 0), 0);
+        return `${adjustments.length} reported · Reduction ${money(coSum, eraCurrency)} + Patient ${money(prSum, eraCurrency)} = Total ${total === null ? "unavailable" : money(minorDecimal(total, digits), eraCurrency)}`;
+      })()}</span></div>
+      <p className="era-note">See why the payer changed the billed amount.</p>
+      <AdjustmentTable adjustments={adjustments} amount={amount} grouped />
     </section>
     {payment?.provider_adjustments?.length > 0 && <section className="era-card">
       <h3>Provider-level adjustments (PLB)</h3>
@@ -313,22 +401,6 @@ function PayerRecord({ row, currency }) {
         </table>
       </div>
     </section>}
-    <details className="era-card"><summary>Technical details and identifiers</summary>
-      <dl className="era-identifiers">{technical.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || "Not reported"}
-        {value && <button type="button" className="era-copy" aria-label={"Copy " + label} onClick={() => copy(label, value)}><EraIcon name="copy" /></button>}
-      </dd></div>)}</dl>
-      <p role="status" className="era-note">{copyStatus}</p>
-    </details>
-    <details className="era-card"><summary>Record reference and correction history</summary>
-      {history ? <ol className="era-history"><li>
-        <strong>{lineage.event_type?.replaceAll("_", " ")}</strong><span>{row.adjudication_id}</span>
-        <Details fields={[
-          ["Prior events", lineage.predecessor_event_ids?.join(", ") || "Not reported"],
-          ["Reverses", lineage.reverses_adjudication_id], ["Replaces", lineage.replaces_adjudication_id],
-        ]} />
-      </li></ol> : <p className="era-note">No correction events reported for this record.</p>}
-      <Details fields={[["Record reference", row.adjudication_id], ["Correction state", lineage?.chain_state]]} />
-    </details>
   </article>;
 }
 
@@ -453,6 +525,14 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
   const source = detail?.source_claim;
   const ready = Boolean(detail?.a02_ready ?? claim.a02_ready);
   const lines = source?.lines || [];
+  const serviceNames = new Map();
+  for (const line of lines) {
+    const code = line.service_code?.trim().toUpperCase();
+    const name = line.service_description?.trim() || line.product_or_service?.selected?.display?.trim();
+    if (!code || !name) continue;
+    if (!serviceNames.has(code)) serviceNames.set(code, name);
+    else if (serviceNames.get(code) !== name) serviceNames.set(code, null);
+  }
   const currency = source?.currency || claim.currency;
   const billed = money(source?.billed_amount ?? claim.billed_amount, currency);
   const adjudications = detail?.adjudications || [];
@@ -476,9 +556,9 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
   const loadingAnalysis = Boolean(claim.analysis_id && !analysis && !analysisError);
   const analysisStatus = runningAnalysis ? "Running analysis" : analysisCompleted ? "Completed"
     : analysis?.analysis_status ? analysis.analysis_status.replaceAll("_", " ").toLowerCase()
-    : loadingAnalysis ? "Loading saved analysis" : analysisError ? "Analysis unavailable"
-    : loading ? "Checking remittance" : detailError ? "Remittance status unavailable"
-    : ready ? "Ready for analysis" : "Awaiting remittance";
+      : loadingAnalysis ? "Loading saved analysis" : analysisError ? "Analysis unavailable"
+        : loading ? "Checking remittance" : detailError ? "Remittance status unavailable"
+          : ready ? "Ready for analysis" : "Awaiting remittance";
   const journey = [
     ["Intake validation", "Validated", "done"],
     ["Claim analysis", `A02 · ${analysisStatus}`, analysisCompleted ? "done" : "current"],
@@ -487,7 +567,7 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
   ];
 
   return <>
-    <div className="claim-title"><h1 id="workspace-title" tabIndex={-1}>Claim {id}</h1><CopyValue key={id} label="claim ID" value={id}/><span className="claim-badge completed" title="Passed Pre-IDR intake checks and is available for review.">Intake validated</span></div>
+    <div className="claim-title"><h1 id="workspace-title" tabIndex={-1}>Claim {id}</h1><CopyValue key={id} label="claim ID" value={id} /><span className="claim-badge completed" title="Passed Pre-IDR intake checks and is available for review.">Intake validated</span></div>
     <nav className="workflow-stages" aria-label="Claim workflow stages">
       {stages.map((item) => (
         <button key={item.id} type="button" className="workflow-stage-btn" aria-current={stage === item.id ? "step" : undefined} onClick={() => setStage(item.id)}>
@@ -511,136 +591,126 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
       {detailError && <p className="error" role="alert">{detailError} <button type="button" onClick={() => load()}>Retry</button></p>}
       {tab !== "Remittance" && error && <p className="error" role="alert">{error}</p>}
 
-    {tab === "Overview" && <div className="claim-overview-stack">
-      <section className="claim-journey" aria-labelledby="claim-journey-title">
-        <h2 id="claim-journey-title">Claim processing journey</h2>
-        <ol>
-          {journey.map(([label, status, stage], index) => <li key={label} className={stage} aria-current={stage === "current" ? "step" : undefined}>
-            <span className="journey-marker" aria-hidden="true">{stage === "done" ? "✓" : index + 1}</span>
-            <strong>{label}</strong>
-            <small>{status}</small>
-          </li>)}
-        </ol>
-      </section>
-      {!loadingAnalysis && !analysisError && !analysisCompleted && !runningAnalysis && !revealingAnalysis && !loading && !detailError &&
-        <section className="queue-panel claim-panel claim-panel-heading" aria-label="Next action">
-          <div>
-            <h2>Next action</h2>
-            <span>{ready ? "The payer record is linked and ready for analysis." : "Link a reviewed payer record to start claim analysis."}</span>
+      {tab === "Overview" && <div className="claim-overview-stack">
+        {!loadingAnalysis && !analysisError && !analysisCompleted && !runningAnalysis && !revealingAnalysis && !loading && !detailError &&
+          <section className="queue-panel claim-panel claim-panel-heading" aria-label="Next action">
+            <div>
+              <h2>Next action</h2>
+              <span>{ready ? "The payer record is linked and ready for analysis." : "Link a reviewed payer record to start claim analysis."}</span>
+            </div>
+            {ready ? runAnalysisButton :
+              <button className="primary-action" type="button" onClick={() => selectTab("Remittance")}>Link remittance</button>}
+          </section>}
+        {(runningAnalysis || analysis || claim.analysis_id || analysisError) && <section className="queue-panel claim-panel" aria-label="Claim analysis">
+          <div className="claim-panel-heading">
+            <div className="claim-panel-title-group">
+              <h2>Claim analysis (A02)</h2>
+              {runningAnalysis && <span className="analysis-step-status"><span className="analysis-spinner" aria-hidden="true" />Running</span>}
+              {!runningAnalysis && !revealingAnalysis && analysisCompleted && <span className="claim-badge completed">Completed</span>}
+            </div>
+            {analysisCompleted && ready && !loading && !detailError && runAnalysisButton}
           </div>
-          {ready ? runAnalysisButton :
-            <button className="primary-action" type="button" onClick={() => selectTab("Remittance")}>Link remittance</button>}
+          {runningAnalysis ? <p className="analysis-running" role="status"><span className="analysis-spinner" aria-hidden="true" /> A02 is running. Waiting for the backend result…</p> :
+            analysis ? <>
+              <AnalysisWorkflow analysis={analysis} currency={currency} patientResponsibility={savedPatientResponsibility}
+                step={analysisStep} onFinish={() => setAnalysisStep(analysisStepCount)} />
+              {!revealingAnalysis && (() => {
+                const fin = analysis.financial;
+                const ccy = fin?.currency ?? currency;
+                const billedNum = Number(fin?.billed_amount_effective);
+                const allowedNum = Number(fin?.allowed_amount_effective);
+                const paidNum = Number(fin?.paid_amount_effective);
+                const reduction = fin?.billed_amount_effective != null && fin?.allowed_amount_effective != null && Number.isFinite(billedNum) && Number.isFinite(allowedNum) ? money(billedNum - allowedNum, ccy) : "Unavailable";
+                const paidShare = Number.isFinite(paidNum) && Number.isFinite(allowedNum) && allowedNum > 0
+                  ? `${Math.round((paidNum / allowedNum) * 100)}% of allowed`
+                  : "Remittance payment";
+                const paidText = money(fin?.paid_amount_effective, ccy);
+                const allowedText = money(fin?.allowed_amount_effective, ccy);
+                const patientText = money(savedPatientResponsibility?.amount, savedPatientResponsibility?.currency);
+                const checksOk = analysis.consistency?.status === "PERFECT_MATCH" && analysis.remittance?.status === "BALANCED";
+                return <div className="analysis-result">
+                  <div className="analysis-result-header">
+                    <h3 className="analysis-result-title">Analysis result</h3>
+                    <span className="analysis-version-pill">{humanize(analysis.analysis_status)} · v{analysis.analysis_version}</span>
+                  </div>
+                  <ul className="analysis-checklist">
+                    <li>
+                      <span className="analysis-check-icon is-ok" aria-hidden="true">✓</span>
+                      <span>Payer paid <strong>{paidText}</strong> ({paidShare}) out of <strong>{allowedText}</strong> allowed</span>
+                    </li>
+                    <li>
+                      <span className="analysis-check-icon is-ok" aria-hidden="true">✓</span>
+                      <span>Patient share is <strong>{patientText}</strong> and the billed-to-allowed difference is <strong>{reduction}</strong></span>
+                    </li>
+                    <li>
+                      <span className={`analysis-check-icon ${checksOk ? "is-ok" : "is-warn"}`} aria-hidden="true">{checksOk ? "✓" : "!"}</span>
+                      <span>Claim checks: <strong>{humanize(analysis.consistency?.status)}</strong> &amp; <strong>{humanize(analysis.remittance?.status)}</strong></span>
+                    </li>
+                  </ul>
+                </div>;
+              })()}
+            </> : analysisError ? <p role="alert">{analysisError} <button type="button" onClick={() => {
+              setAnalysisError("");
+              setAnalysisAttempt((value) => value + 1);
+            }}>Retry loading analysis</button></p> : <p role="status">Loading saved analysis...</p>}
         </section>}
-      {(runningAnalysis || analysis || claim.analysis_id || analysisError) && <section className="queue-panel claim-panel" aria-label="Claim analysis">
-        <div className="claim-panel-heading">
-          <div className="claim-panel-title-group">
-            <h2>Claim analysis (A02)</h2>
-            {runningAnalysis && <span className="analysis-step-status"><span className="analysis-spinner" aria-hidden="true" />Running</span>}
-            {!runningAnalysis && !revealingAnalysis && analysisCompleted && <span className="claim-badge completed">Completed</span>}
-          </div>
-          {analysisCompleted && ready && !loading && !detailError && runAnalysisButton}
-        </div>
-        {runningAnalysis ? <p className="analysis-running" role="status"><span className="analysis-spinner" aria-hidden="true" /> A02 is running. Waiting for the backend result…</p> :
-          analysis ? <>
-            <AnalysisWorkflow analysis={analysis} currency={currency} patientResponsibility={savedPatientResponsibility}
-              step={analysisStep} onFinish={() => setAnalysisStep(analysisStepCount)} />
-            {!revealingAnalysis && (() => {
-              const fin = analysis.financial;
-              const ccy = fin?.currency ?? currency;
-              const billedNum = Number(fin?.billed_amount_effective);
-              const allowedNum = Number(fin?.allowed_amount_effective);
-              const paidNum = Number(fin?.paid_amount_effective);
-              const reduction = fin?.billed_amount_effective != null && fin?.allowed_amount_effective != null && Number.isFinite(billedNum) && Number.isFinite(allowedNum) ? money(billedNum - allowedNum, ccy) : "Unavailable";
-              const paidShare = Number.isFinite(paidNum) && Number.isFinite(allowedNum) && allowedNum > 0
-                ? `${Math.round((paidNum / allowedNum) * 100)}% of allowed`
-                : "Remittance payment";
-              const paidText = money(fin?.paid_amount_effective, ccy);
-              const allowedText = money(fin?.allowed_amount_effective, ccy);
-              const patientText = money(savedPatientResponsibility?.amount, savedPatientResponsibility?.currency);
-              const checksOk = analysis.consistency?.status === "PERFECT_MATCH" && analysis.remittance?.status === "BALANCED";
-              return <div className="analysis-result">
-                <div className="analysis-result-header">
-                  <h3 className="analysis-result-title">Analysis result</h3>
-                  <span className="analysis-version-pill">{humanize(analysis.analysis_status)} · v{analysis.analysis_version}</span>
-                </div>
-                <ul className="analysis-checklist">
-                  <li>
-                    <span className="analysis-check-icon is-ok" aria-hidden="true">✓</span>
-                    <span>Payer paid <strong>{paidText}</strong> ({paidShare}) out of <strong>{allowedText}</strong> allowed</span>
-                  </li>
-                  <li>
-                    <span className="analysis-check-icon is-ok" aria-hidden="true">✓</span>
-                    <span>Patient share is <strong>{patientText}</strong> and the billed-to-allowed difference is <strong>{reduction}</strong></span>
-                  </li>
-                  <li>
-                    <span className={`analysis-check-icon ${checksOk ? "is-ok" : "is-warn"}`} aria-hidden="true">{checksOk ? "✓" : "!"}</span>
-                    <span>Claim checks: <strong>{humanize(analysis.consistency?.status)}</strong> &amp; <strong>{humanize(analysis.remittance?.status)}</strong></span>
-                  </li>
-                </ul>
-              </div>;
-            })()}
-          </> : analysisError ? <p role="alert">{analysisError} <button type="button" onClick={() => {
-            setAnalysisError("");
-            setAnalysisAttempt((value) => value + 1);
-          }}>Retry loading analysis</button></p> : <p role="status">Loading saved analysis...</p>}
-      </section>}
-      <details className="queue-panel claim-panel billed-lines">
-        <summary>Billed service lines{!loading && !detailError && " · " + lines.length + (lines.length === 1 ? " line" : " lines")}</summary>
-        {loading ? <p role="status">Loading service lines...</p> : lines.length > 0 ? <div className="queue-table" tabIndex={0} role="region" aria-label="Service lines">
-          <table><thead><tr>{["Line", "Service code", "Modifiers", "Service date", "Units", "Billed amount"].map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
-            <tbody>{lines.map((line) => <tr key={line.source_path || line.line_number}>
-              <th scope="row">{line.line_number}</th><td>{line.service_code || "Unavailable"}</td>
-              <td>{line.modifier_concepts?.map((modifier) => modifier.selected?.code).filter(Boolean).join(", ") || "—"}</td>
-              <td>{line.service_date ? date(line.service_date) : line.service_period ? [line.service_period.start, line.service_period.end].filter(Boolean).map(date).join(" to ") : "Unavailable"}</td>
-              <td>{line.units ?? "Unavailable"}</td><td>{money(line.source_net_amount, line.currency || currency)}</td>
-            </tr>)}</tbody>
-            <tfoot><tr><th colSpan={5} scope="row">Total billed</th><td>{billed}</td></tr></tfoot>
-          </table>
-        </div> : !detailError && <p>No service lines are available for this claim.</p>}
-      </details>
-    </div>}
+        <details className="queue-panel claim-panel billed-lines">
+          <summary>Billed service lines{!loading && !detailError && " · " + lines.length + (lines.length === 1 ? " line" : " lines")}</summary>
+          {loading ? <p role="status">Loading service lines...</p> : lines.length > 0 ? <div className="queue-table" tabIndex={0} role="region" aria-label="Service lines">
+            <table><thead><tr>{["Line", "Service", "Service code", "Modifiers", "Service date", "Units", "Billed amount"].map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
+              <tbody>{lines.map((line) => <tr key={line.source_path || line.line_number}>
+                <th scope="row">{line.line_number}</th><td>{line.service_description || "Unavailable"}</td><td>{line.service_code || "Unavailable"}</td>
+                <td>{line.modifier_concepts?.map((modifier) => modifier.selected?.code).filter(Boolean).join(", ") || "—"}</td>
+                <td>{line.service_date ? date(line.service_date) : line.service_period ? [line.service_period.start, line.service_period.end].filter(Boolean).map(date).join(" to ") : "Unavailable"}</td>
+                <td>{line.units ?? "Unavailable"}</td><td>{money(line.source_net_amount, line.currency || currency)}</td>
+              </tr>)}</tbody>
+              <tfoot><tr><th colSpan={6} scope="row">Total billed</th><td>{billed}</td></tr></tfoot>
+            </table>
+          </div> : !detailError && <p>No service lines are available for this claim.</p>}
+        </details>
+      </div>}
 
-    {tab === "Remittance" && <>
-      <section className="claim-summary" aria-labelledby="remittance-summary-title">
-        <h2 id="remittance-summary-title">Remittance amounts</h2>
-        <Details className="claim-kpis" fields={[
-          ["Billed Amount", remittanceAmount(activeRemittance?.payer_reported_submitted_charge)],
-          ["Allowed Amount", remittanceAmount(activeRemittance?.payer_reported_allowed_amount)],
-          ["Payer Paid", remittanceAmount(activeRemittance?.payer_paid_amount)],
-          ["Patient Responsibility", remittanceAmount(patientResponsibility)],
-        ]} />
-      </section>
-      <div className={ready ? "claim-overview remittance-layout remittance-linked" : "claim-overview remittance-layout"}>
-        {(!ready || loading || detailError) && <section className="queue-panel claim-panel">
-          <h2>Linked remittance</h2>
-          {loading ? <p role="status">Loading remittance...</p> : detailError ? <p>Remittance details could not be loaded.</p> :
-            <div className="claim-remittance-summary">
-              <RemittanceIcon />
-              <h3>{ready ? "Accepted remittance linked" : "No accepted remittance linked"}</h3>
-              <p>{ready ? "Accepted remittance is available for claim analysis." : "Link a reviewed payer remittance to continue to claim analysis."}</p>
-            </div>}
-          <Details fields={[["Claim ID", id], ["Payer ID", claim.payer_organization_id],
-          ["Service date", date(source?.date_of_service ?? claim.date_of_service)]]} />
-          {notice && <p role="status">{notice}</p>}
-        </section>}
-        {!ready && <section className="queue-panel claim-panel">
-          <h2>Link remittance</h2>
-          <form className="claim-action-form" onSubmit={linkRemittance} aria-busy={busy === "link"}>
-            <label htmlFor="payer-record">Adjudication record ID</label>
-            <input id="payer-record" value={recordId} maxLength={36} onChange={(event) => { setRecordId(event.target.value); setError(""); setNotice(""); }}
-              placeholder="Enter the matching remittance record ID" aria-describedby="payer-record-help" />
-            <p id="payer-record-help">Copy the adjudication record ID from the reviewed remittance for this claim and payer.</p>
-            <button className="primary-action" type="submit" disabled={!uuid.test(recordId.trim()) || Boolean(busy)}>{busy === "link" ? "Linking..." : "Link remittance"}</button>
-            {error && <p className="error" role="alert">{error}</p>}
-          </form>
-        </section>}
-        {adjudications.length > 0 && <section className="queue-panel claim-panel remittance-records" aria-label="Linked payer records">
-          {notice && ready && <p role="status">{notice}</p>}
-          {[...activeAdjudications, ...adjudications.filter((row) => !row.active_for_payment)]
-            .map((row) => <PayerRecord key={row.adjudication_id} row={row} currency={currency} />)}
-        </section>}
-      </div>
-    </>}
+      {tab === "Remittance" && <>
+        <section className="claim-summary" aria-labelledby="remittance-summary-title">
+          <h2 id="remittance-summary-title">Remittance amounts</h2>
+          <Details className="claim-kpis" fields={[
+            ["Billed Amount", remittanceAmount(activeRemittance?.payer_reported_submitted_charge)],
+            ["Allowed Amount", remittanceAmount(activeRemittance?.payer_reported_allowed_amount)],
+            ["Payer Paid", remittanceAmount(activeRemittance?.payer_paid_amount)],
+            ["Patient Responsibility", remittanceAmount(patientResponsibility)],
+          ]} />
+        </section>
+        <div className={ready ? "claim-overview remittance-layout remittance-linked" : "claim-overview remittance-layout"}>
+          {(!ready || loading || detailError) && <section className="queue-panel claim-panel">
+            <h2>Linked remittance</h2>
+            {loading ? <p role="status">Loading remittance...</p> : detailError ? <p>Remittance details could not be loaded.</p> :
+              <div className="claim-remittance-summary">
+                <RemittanceIcon />
+                <h3>{ready ? "Accepted remittance linked" : "No accepted remittance linked"}</h3>
+                <p>{ready ? "Accepted remittance is available for claim analysis." : "Link a reviewed payer remittance to continue to claim analysis."}</p>
+              </div>}
+            <Details fields={[["Claim ID", id], ["Payer ID", claim.payer_organization_id],
+            ["Service date", date(source?.date_of_service ?? claim.date_of_service)]]} />
+            {notice && <p role="status">{notice}</p>}
+          </section>}
+          {!ready && <section className="queue-panel claim-panel">
+            <h2>Link remittance</h2>
+            <form className="claim-action-form" onSubmit={linkRemittance} aria-busy={busy === "link"}>
+              <label htmlFor="payer-record">Adjudication record ID</label>
+              <input id="payer-record" value={recordId} maxLength={36} onChange={(event) => { setRecordId(event.target.value); setError(""); setNotice(""); }}
+                placeholder="Enter the matching remittance record ID" aria-describedby="payer-record-help" />
+              <p id="payer-record-help">Copy the adjudication record ID from the reviewed remittance for this claim and payer.</p>
+              <button className="primary-action" type="submit" disabled={!uuid.test(recordId.trim()) || Boolean(busy)}>{busy === "link" ? "Linking..." : "Link remittance"}</button>
+              {error && <p className="error" role="alert">{error}</p>}
+            </form>
+          </section>}
+          {adjudications.length > 0 && <section className="queue-panel claim-panel remittance-records" aria-label="Linked payer records">
+            {notice && ready && <p role="status">{notice}</p>}
+            {[...activeAdjudications, ...adjudications.filter((row) => !row.active_for_payment)]
+              .map((row) => <PayerRecord key={row.adjudication_id} row={row} currency={currency} serviceNames={serviceNames} providerName={providerName} />)}
+          </section>}
+        </div>
+      </>}
     {tab === "Documents" && <ClaimDocuments claim={claim} request={request} onOpenPricing={() => setStage("variance")} />}
     </>}
     {stage === "variance" && <ClaimVariance claim={claim} analysis={analysis} activeRemittance={activeRemittance} payerName={payer} claimLines={lines}
@@ -651,7 +721,7 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
       <ClaimEvidenceReadiness claim={claim} payer={payer} serviceDate={date(source?.date_of_service ?? claim.date_of_service)}
         request={request} onOpenDocuments={() => { setStage("intake"); selectTab("Documents"); }} />
     </div>
-    {stage === "financials" && <section className="queue-panel claim-panel"><h2>4. Financials &amp; Strategy (A07 · A12 · A14 · A13)</h2><p className="analysis-result-note">Evaluates batch compatibility, consolidates A02/A03 financials, and prepares payer intelligence and BATNA strategy.</p></section>}
-    {stage === "idr" && <section className="queue-panel claim-panel"><h2>5. IDR Preparation (A15)</h2><p className="analysis-result-note">Prepares the draft IDR package from reviewed inputs for human sign-off and signed ZIP export to Provider CRM.</p></section>}
+    {stage === "financials" && <section className="queue-panel claim-panel"><h2>4. Financials &amp; Strategy (A07 · A12 · A14 · A13)</h2><p className="analysis-result-note">Batching, consolidated financials, payer intelligence, and BATNA.</p></section>}
+    {stage === "idr" && <section className="queue-panel claim-panel"><h2>5. IDR Preparation (A15)</h2><p className="analysis-result-note">Draft IDR package, sign-off, and CRM export.</p></section>}
   </>;
 }

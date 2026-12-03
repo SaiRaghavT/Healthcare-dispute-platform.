@@ -19,18 +19,18 @@ const unavailable = "The sign-in service is unavailable. Try again shortly.";
 
 function Icon({ name }) {
   const paths = {
-    recovery: <path d="m3 17 6-6 4 4 8-8m-6 0h6v6"/>,
-    clock: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
-    payment: <><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6.5 9.5v5m11-5v5"/></>,
-    brand: <><path d="M7 3h9l5 5v13H7zM16 3v6h5M4 7H3v16h14v-2"/><path d="M14 10v7m-3.5-3.5h7" strokeWidth="2.6"/></>,
-    claims: <><path d="M12 21H3V3h11l4 4v4M14 3v5h4M6 9h5m-5 3h4m-4 3h2"/><circle cx="16.5" cy="15.5" r="4.5"/><path d="m20 19 3 3"/></>,
-    home: <path d="m2 11 10-8 10 8M5 9v12h5v-6h4v6h5V9"/>,
-    evidence: <><path d="M12 2c3 2.6 6 3.2 9 3.5V12c0 4.5-3.4 8.2-9 11-5.6-2.8-9-6.5-9-11V5.5c3-.3 6-.9 9-3.5Z"/><path d="M12 8v8m-4-4h8" strokeWidth="2.5"/></>,
-    deadlines: <><rect x="2" y="5" width="20" height="17" rx="2"/><path d="M2 10h20M7 2v6m10-6v6M6 16l2 2 4-4m2 2 2 2 4-4"/></>,
-    email: <><rect x="2" y="4" width="20" height="16" rx="1.5"/><path d="m3 6 9 7 9-7"/></>,
-    lock: <><rect x="4" y="10" width="16" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v3"/></>,
-    eye: <><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12Z"/><circle cx="12" cy="12" r="3"/></>,
-    hidden: <><path d="m3 3 18 18M10 5a12 12 0 0 1 2 0c7 0 11 7 11 7a20 20 0 0 1-4 4M6 7a21 21 0 0 0-5 5s4 7 11 7a12 12 0 0 0 4-.7"/></>,
+    recovery: <path d="m3 17 6-6 4 4 8-8m-6 0h6v6" />,
+    clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+    payment: <><rect x="3" y="6" width="18" height="12" rx="2" /><circle cx="12" cy="12" r="2.5" /><path d="M6.5 9.5v5m11-5v5" /></>,
+    brand: <><path d="M7 3h9l5 5v13H7zM16 3v6h5M4 7H3v16h14v-2" /><path d="M14 10v7m-3.5-3.5h7" strokeWidth="2.6" /></>,
+    claims: <><path d="M12 21H3V3h11l4 4v4M14 3v5h4M6 9h5m-5 3h4m-4 3h2" /><circle cx="16.5" cy="15.5" r="4.5" /><path d="m20 19 3 3" /></>,
+    home: <path d="m2 11 10-8 10 8M5 9v12h5v-6h4v6h5V9" />,
+    evidence: <><path d="M12 2c3 2.6 6 3.2 9 3.5V12c0 4.5-3.4 8.2-9 11-5.6-2.8-9-6.5-9-11V5.5c3-.3 6-.9 9-3.5Z" /><path d="M12 8v8m-4-4h8" strokeWidth="2.5" /></>,
+    deadlines: <><rect x="2" y="5" width="20" height="17" rx="2" /><path d="M2 10h20M7 2v6m10-6v6M6 16l2 2 4-4m2 2 2 2 4-4" /></>,
+    email: <><rect x="2" y="4" width="20" height="16" rx="1.5" /><path d="m3 6 9 7 9-7" /></>,
+    lock: <><rect x="4" y="10" width="16" height="12" rx="2" /><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v3" /></>,
+    eye: <><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12Z" /><circle cx="12" cy="12" r="3" /></>,
+    hidden: <><path d="m3 3 18 18M10 5a12 12 0 0 1 2 0c7 0 11 7 11 7a20 20 0 0 1-4 4M6 7a21 21 0 0 0-5 5s4 7 11 7a12 12 0 0 0 4-.7" /></>,
   };
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -192,10 +192,10 @@ function App() {
 
   if (user) return <div className="workspace">
     <aside className="workspace-sidebar">
-      <div className="workspace-brand"><Icon name="brand"/>{productName}</div>
+      <div className="workspace-brand"><Icon name="brand" />{productName}</div>
       <nav aria-label="Workspace">
-        <button type="button" aria-current={page === "dashboard" ? "page" : undefined} onClick={() => setPage("dashboard")}><Icon name="home"/>Dashboard</button>
-        <button type="button" aria-current={page !== "dashboard" ? "page" : undefined} onClick={() => setPage("queue")}><Icon name="claims"/>Claims Queue</button>
+        <button type="button" aria-current={page === "dashboard" ? "page" : undefined} onClick={() => setPage("dashboard")}><Icon name="home" />Dashboard</button>
+        <button type="button" aria-current={page !== "dashboard" ? "page" : undefined} onClick={() => setPage("queue")}><Icon name="claims" />Claims Queue</button>
       </nav>
     </aside>
     <div className="workspace-body">
@@ -225,13 +225,13 @@ function App() {
         {providers?.items?.length === 0 && <p role="status">Your account has no active provider organization.</p>}
         {providers?.items?.length > 1 && !activeProvider && <p role="status">Select a provider organization to continue.</p>}
         {page === "dashboard" && activeProvider && <Dashboard key={activeProvider.id} providerId={activeProvider.id}
-          onSessionExpired={sessionExpired} onOpenQueue={() => setPage("queue")}/>}
+          onSessionExpired={sessionExpired} onOpenQueue={() => setPage("queue")} onOpenClaim={openClaim} />}
         {page === "queue" && activeProvider && <ClaimsQueue key={activeProvider.id} providerId={activeProvider.id} user={user} onSessionExpired={sessionExpired}
-          onRegister={() => setPage("intake")} onOpen={openClaim}/>}
+          onRegister={() => setPage("intake")} onOpen={openClaim} />}
         {page === "intake" && activeProvider && <ClaimIntake provider={activeProvider} onSubmitClaim={importClaim} onCancel={() => setPage("queue")}
-          onOpen={openImportedClaim} onSessionExpired={sessionExpired}/>}
+          onOpen={openImportedClaim} onSessionExpired={sessionExpired} />}
         {page === "claim" && selectedClaim && activeProvider && <ClaimWorkspace key={selectedClaim.canonical_claim_id} claim={selectedClaim} providerName={activeProvider.name}
-          csrfToken={sessionCsrf} onSessionExpired={sessionExpired}/>}
+          csrfToken={sessionCsrf} onSessionExpired={sessionExpired} />}
       </main>
     </div>
   </div>;
@@ -243,13 +243,13 @@ function App() {
         <p className="login-lede">Underpayment recovery, negotiation and dispute readiness for providers.</p>
         <ul className="login-steps">
           {storySteps.map(([icon, title, description]) => <li key={icon}>
-            <span className="login-step-icon"><Icon name={icon}/></span>
+            <span className="login-step-icon"><Icon name={icon} /></span>
             <div><strong>{title}</strong><span>{description}</span></div>
           </li>)}
         </ul>
       </div>
       <svg className="login-rings" viewBox="0 0 400 400" aria-hidden="true">
-        {[120, 200, 280, 360].map((radius) => <circle key={radius} cx="400" cy="400" r={radius}/>)}
+        {[120, 200, 280, 360].map((radius) => <circle key={radius} cx="400" cy="400" r={radius} />)}
       </svg>
     </aside>
     <main className="login-access" aria-labelledby="access-title">
@@ -259,10 +259,10 @@ function App() {
         <p className="login-subtitle">Sign in to continue to {productName}.</p>
         <form onSubmit={signIn} aria-busy={busy}>
           <label htmlFor="email">Work email</label>
-          <div className="login-field"><Icon name="email"/><input id="email" name="email" type="email" required maxLength={320} autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="name@hospital.org" /></div>
+          <div className="login-field"><Icon name="email" /><input id="email" name="email" type="email" required maxLength={320} autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="name@hospital.org" /></div>
           <label htmlFor="password">Password</label>
-          <div className="login-field"><Icon name="lock"/><input id="password" name="password" type={showPassword ? "text" : "password"} required maxLength={1024} autoComplete="current-password" />
-            <button className="visibility" type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Hide password" : "Show password"}><Icon name={showPassword ? "hidden" : "eye"}/></button>
+          <div className="login-field"><Icon name="lock" /><input id="password" name="password" type={showPassword ? "text" : "password"} required maxLength={1024} autoComplete="current-password" />
+            <button className="visibility" type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Hide password" : "Show password"}><Icon name={showPassword ? "hidden" : "eye"} /></button>
           </div>
           <button className="submit" type="submit" disabled={busy}>{busy ? "Signing in..." : "Continue"}</button>
           <div className="signin-status" role="alert">{error}</div>
@@ -273,4 +273,4 @@ function App() {
   </div>;
 }
 
-createRoot(document.getElementById("root")).render(<StrictMode><App/></StrictMode>);
+createRoot(document.getElementById("root")).render(<StrictMode><App /></StrictMode>);

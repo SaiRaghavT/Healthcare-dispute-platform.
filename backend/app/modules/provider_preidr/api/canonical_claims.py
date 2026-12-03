@@ -110,6 +110,7 @@ def registered_claims(
         latest.c.normalized_claim["payer_organization_id"].astext.label("payer_organization_id"),
         latest.c.normalized_claim["billed_amount"].astext.label("billed_amount"),
         latest.c.normalized_claim["currency"].astext.label("currency"),
+        latest.c.normalized_claim["lines"].label("lines"),
         ClaimIntake.linked_dispute_id, ClaimIntake.linked_dispute_claim_id,
         latest_analysis.c.analysis_id, latest_analysis.c.analysis_version, latest_analysis.c.analysis_status,
     ).select_from(latest).outerjoin(latest_analysis, true() if can_view_analysis else false()).outerjoin(
@@ -217,6 +218,15 @@ def intake_monitor_detail(intake_id: UUID,
             CanonicalClaim.source_claim_id == intake.source_claim_id,
         ).order_by(CanonicalClaim.registration_version.desc())).all()
     registration = next((row for row in registrations if row.intake_id == intake_id), None)
+    if registration and isinstance(registration.normalized_claim, dict):
+        reg_norm = registration.normalized_claim
+        for key in (
+            "provenance", "source_references", "patient_reference", "provider_reference",
+            "payer_reference", "diagnoses", "lines", "selected_business_identifier",
+            "date_of_service", "billed_amount", "currency",
+        ):
+            if key not in source_claim and key in reg_norm:
+                source_claim[key] = reg_norm[key]
     related = db.execute(select(ClaimIntake.intake_id, ClaimIntake.intake_status,
                                 ClaimIntake.claim_received_date).where(
         ClaimIntake.provider_organization_id == intake.provider_organization_id,
@@ -259,8 +269,34 @@ def intake_monitor_detail(intake_id: UUID,
         AppAuthAuditEvent.resource_id.in_([intake_id] + ([registration.canonical_claim_id] if registration else [])),
         AppAuthAuditEvent.event_type.in_(["A01_CLAIM_REGISTERED", "A01_CLAIM_APPROVAL_DECIDED"]),
     ).order_by(AppAuthAuditEvent.occurred_at, AppAuthAuditEvent.event_id)).mappings().all()
+    intake_payload = ClaimIntakeDetailResponse.model_validate(intake).model_dump(mode="json")
+    if not intake_payload.get("lines") and source_claim.get("lines"):
+        intake_payload["lines"] = [
+            {
+                "line_number": ln.get("line_number") or (idx + 1),
+                "service_code": ln.get("service_code") or "",
+                "service_description": ln.get("service_description"),
+                "place_of_service": ln.get("place_of_service"),
+                "modifiers": ln.get("modifiers") or ln.get("modifier_concepts") or [],
+                "units": float(ln.get("units") or 1),
+                "billed_amount": float(ln.get("source_net_amount") if ln.get("source_net_amount") is not None else (ln.get("billed_amount") or 0)),
+                "service_date": ln.get("service_date"),
+                "currency": ln.get("currency") or source_claim.get("currency") or "USD",
+            }
+            for idx, ln in enumerate(source_claim["lines"])
+            if isinstance(ln, dict)
+        ]
+    elif intake_payload.get("lines") and source_claim.get("lines"):
+        mods_by_num = {
+            ln.get("line_number") or (idx + 1): (ln.get("modifiers") or ln.get("modifier_concepts") or [])
+            for idx, ln in enumerate(source_claim["lines"])
+            if isinstance(ln, dict)
+        }
+        for idx, ln in enumerate(intake_payload["lines"]):
+            if not ln.get("modifiers"):
+                ln["modifiers"] = mods_by_num.get(ln.get("line_number") or (idx + 1), [])
     return {
-        "intake": ClaimIntakeDetailResponse.model_validate(intake),
+        "intake": intake_payload,
         "review": service.review_state(intake),
         "saved_validation": _saved_intake_validation(intake, registration),
         "processing_history": ((intake.validation_result or {}).get("_a01_workflow") or {}).get("validation_history", []),
