@@ -1,9 +1,8 @@
 import React, { useState } from "react";
 
-const assessmentDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
 const label = (value) => value ? String(value).toLowerCase().replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase()) : "Unavailable";
 function amount(value, currency) {
-  if (value == null) return "Unavailable";
+  if (value == null) return "—";
   if (!currency || !/^[A-Z]{3}$/.test(currency)) return String(value);
   return new Intl.NumberFormat("en-US", { style: "currency", currency, currencyDisplay: "code" }).format(value);
 }
@@ -41,7 +40,9 @@ export default function PaymentVariance({
           {selected && <span className={`claim-badge payment-status ${selected.assessment_status?.toLowerCase() || ""}`}>{label(selected.assessment_status)}</span>}
         </div>
         {selected ? <>
-          <strong className="payment-value">{noUnderpayment ? "None detected" : amount(selected.total_potential_underpayment, selected.currency)}</strong>
+          <strong className={noUnderpayment || selected.total_potential_underpayment == null ? "payment-value" : "payment-value payment-underpayment-text"}>
+            {noUnderpayment ? "None detected" : selected.total_potential_underpayment != null ? amount(selected.total_potential_underpayment, selected.currency) : needsBenchmark ? "Benchmark required" : "Not calculated"}
+          </strong>
           {noUnderpayment ? <p>No potential underpayment was found on the assessed service lines.</p>
             : selected.summary && <p>{selected.summary}</p>}
           <p className="payment-version">Assessment v{selected.assessment_version} · A02 analysis v{selected.analysis_version}</p>
@@ -82,42 +83,40 @@ export default function PaymentVariance({
           </select>
         </label>}
       </div>
-      {findings.length ? <div className="queue-table" tabIndex={0} role="region" aria-label="Line-by-line payment findings">
+      {findings.length ? <div className="queue-table era-table" tabIndex={0} role="region" aria-label="Line-by-line payment findings">
         <table>
-          <thead><tr>{["Line", "Expected allowed", "Actual allowed", "Actual paid", "Potential underpayment", "Finding"].map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr></thead>
+          <thead><tr>
+            <th scope="col">Line</th>
+            {["Expected allowed", "Actual allowed", "Underpayment (Expected − Actual)", "Actual paid"].map((heading) => <th key={heading} scope="col" className="era-number">{heading}</th>)}
+          </tr></thead>
           <tbody>{findings.map((finding) => {
             const currency = finding.currency || selected.currency;
-            const service = claimLines?.find((line) => line.line_number === finding.line_number)?.service_code;
+            const lineInfo = claimLines?.find((line) => line.line_number === finding.line_number);
+            const service = lineInfo?.service_code;
+            const desc = lineInfo?.service_description;
+            const hasUnderpay = Number(finding.potential_underpayment_amount) > 0;
             return <tr key={finding.finding_id}>
-              <th scope="row">{finding.line_number ?? "Claim"}{service && <small className="payment-service-code">CPT / HCPCS {service}</small>}</th>
-              <td>{amount(finding.expected_allowed_amount, currency)}</td>
-              <td>{amount(finding.actual_allowed_amount, currency)}</td>
-              <td>{amount(finding.actual_paid_amount, currency)}</td>
-              <td>{amount(finding.potential_underpayment_amount, currency)}</td>
-              <td>
-                <strong>{label(finding.finding_type)}</strong>
-                <p>{finding.explanation}</p>
-                {finding.benchmark_id && <details className="payment-source">
-                  <summary>Benchmark v{finding.benchmark_version}</summary>
-                  <code>{finding.benchmark_id}</code>
-                </details>}
-              </td>
+              <th scope="row">
+                Line {finding.line_number ?? "Claim"}
+                {service && <small className="payment-service-code">{desc ? `${desc} (${service})` : `CPT ${service}`}</small>}
+              </th>
+              <td className="era-number">{amount(finding.expected_allowed_amount, currency)}</td>
+              <td className="era-number">{amount(finding.actual_allowed_amount, currency)}</td>
+              <td className={`era-number${hasUnderpay ? " payment-underpayment-text" : ""}`}><strong>{amount(finding.potential_underpayment_amount, currency)}</strong></td>
+              <td className="era-number">{amount(finding.actual_paid_amount, currency)}</td>
             </tr>;
           })}</tbody>
+          <tfoot><tr>
+            <th scope="row">Total</th>
+            {["expected_allowed_amount", "actual_allowed_amount", "potential_underpayment_amount", "actual_paid_amount"].map((field) => {
+              const vals = findings.map((f) => Number(f[field])).filter(Number.isFinite);
+              const totalVal = vals.length ? vals.reduce((sum, v) => sum + v, 0) : null;
+              const isUnderpay = field === "potential_underpayment_amount" && Number(totalVal) > 0;
+              return <td key={field} className={`era-number${isUnderpay ? " payment-underpayment-text" : ""}`}>{amount(totalVal, selected.currency)}</td>;
+            })}
+          </tr></tfoot>
         </table>
       </div> : <p>{noUnderpayment ? "No service lines were flagged for review." : "The assessment returned no line-level findings."}</p>}
-      {selected.limitations?.length > 0 && <details>
-        <summary>Assessment limitations</summary>
-        <ul>{selected.limitations.map((item, index) => <li key={index}>{typeof item === "string" ? item : JSON.stringify(item)}</li>)}</ul>
-      </details>}
-      <details className="payment-source">
-        <summary>Assessment source and version</summary>
-        <dl className="claim-facts">
-          <div><dt>Assessment version</dt><dd>{selected.assessment_version}</dd></div>
-          <div><dt>Assessed at</dt><dd>{assessmentDate.format(new Date(selected.assessed_at))}</dd></div>
-          <div><dt>Saved A02 analysis</dt><dd>{selected.analysis_id}</dd></div>
-        </dl>
-      </details>
     </section>}
   </section>;
 }

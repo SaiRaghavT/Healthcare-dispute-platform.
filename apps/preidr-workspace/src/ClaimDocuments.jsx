@@ -141,7 +141,7 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
                     {status === "FAILED" ? "View failure details" : status === "PROCESSING" ? "View processing status" : "Review extraction"}
                   </button>}
                   {(status === "FAILED" || status === "PARTIAL" || status === "NOT_PROCESSED") && <button className="text-action" type="button" disabled={Boolean(busy)} onClick={() => processDocument(document)}>
-                    {status === "NOT_PROCESSED" ? "Process document" : "Retry processing"}
+                    {status === "NOT_PROCESSED" ? "Extract details" : "Retry processing"}
                   </button>}</td>
               </tr>;
               })}</tbody>

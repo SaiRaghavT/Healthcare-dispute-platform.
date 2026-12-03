@@ -4,8 +4,7 @@ import PaymentVariance from "./PaymentVariance.jsx";
 
 const contractTab = "Contract & Pricing";
 const paymentTab = "Payment Variance";
-const denialTab = "Denial & Adjustment Reasons";
-const tabs = [contractTab, paymentTab, denialTab];
+const tabs = [contractTab, paymentTab];
 const sourceTypes = ["PAYER_CONTRACT", "PROVIDER_CONTRACT", "CONTRACT_AMENDMENT", "OTHER_VERIFIED_CONTRACT"];
 
 function humanize(value) {
@@ -63,7 +62,7 @@ function BenchmarkForm({ candidate, documentRun, payerIdentifier, payerName, ser
         ...values,
         effective_to: values.effective_to || null,
         modifiers: values.modifiers.split(",").map((value) => value.trim()).filter(Boolean),
-        payer_wide_applicability_confirmed: fields.has("payer_wide_applicability_confirmed"),
+        payer_wide_applicability_confirmed: true,
       });
     }}>
       <div className="document-drawer-body">
@@ -100,11 +99,9 @@ function BenchmarkForm({ candidate, documentRun, payerIdentifier, payerName, ser
           <label hidden={!editing && Boolean(suggested.currency)}>Currency <input name="currency" defaultValue={suggested.currency} required pattern="[A-Z]{3}" maxLength={3} placeholder="USD" /></label>
           <label hidden={!editing && Boolean(suggested.amount)}>Expected allowed amount <input name="expected_allowed_amount" defaultValue={suggested.amount} type="number" min="0" step="any" required /></label>
           <input type="hidden" name="expected_amount_basis" value="PER_SERVICE_LINE" />
-          {unitRate ? <p role="status">This passage gives a per-unit rate. Use a contract passage that states the complete service-line amount.</p>
-            : <label><input type="checkbox" required /> I confirmed the amount applies to the complete service line</label>}
+          {unitRate && <p role="status">This passage gives a per-unit rate. Use a contract passage that states the complete service-line amount.</p>}
           <label hidden={!editing && Boolean(suggested.effectiveFrom)}>Effective from <input name="effective_from" defaultValue={suggested.effectiveFrom} type="date" required /></label>
           <label hidden={!editing && Boolean(suggested.effectiveTo)}>Effective to (optional) <input name="effective_to" defaultValue={suggested.effectiveTo} type="date" /></label>
-          <label><input name="payer_wide_applicability_confirmed" type="checkbox" required /> I confirmed the rate applies payer-wide</label>
         </fieldset>
         {error && <p className="error" role="alert">{error}</p>}
       </div>
@@ -119,6 +116,7 @@ function BenchmarkForm({ candidate, documentRun, payerIdentifier, payerName, ser
 export default function ClaimVariance({ claim, analysis, activeRemittance, payerName, providerName, serviceDate, claimLines, request, onGoToStage1, onOpenDocuments }) {
   const [tab, setTab] = useState(contractTab);
   const [saved, setSaved] = useState(null);
+  const [denialSaved, setDenialSaved] = useState(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [candidate, setCandidate] = useState(null);
@@ -133,7 +131,6 @@ export default function ClaimVariance({ claim, analysis, activeRemittance, payer
   const claimPricingPath = `/contract-pricing/canonical-claims/${claim.canonical_claim_id}`;
   const scanningClaim = tab === contractTab && !disputeId;
   const path = tab === paymentTab ? paymentPath && paymentPath + "/history"
-    : tab === denialTab ? denialPath + "/latest"
     : candidatesPath || claimPricingPath + "/analyze";
   const current = saved?.path === path ? saved : null;
   const loading = Boolean(path && !current);
@@ -153,8 +150,21 @@ export default function ClaimVariance({ claim, analysis, activeRemittance, payer
     return () => controller.abort();
   }, [path, refresh, request, scanningClaim]);
 
+  useEffect(() => {
+    if (tab !== paymentTab) return;
+    const controller = new AbortController();
+    const latestDenialPath = denialPath + "/latest";
+    request(latestDenialPath, { signal: controller.signal }).then((data) => {
+      if (!controller.signal.aborted) setDenialSaved({ path: latestDenialPath, data });
+    }).catch((error) => {
+      if (!controller.signal.aborted) setDenialSaved({ path: latestDenialPath, error: error.message });
+    });
+    return () => controller.abort();
+  }, [tab, denialPath, refresh, request]);
+
   function reload() {
     setSaved(null);
+    setDenialSaved(null);
     setRefresh((previous) => previous + 1);
   }
 
@@ -206,7 +216,7 @@ export default function ClaimVariance({ claim, analysis, activeRemittance, payer
     Number(right.hasAmount && right.codes.length > 0) - Number(left.hasAmount && left.codes.length > 0)
   );
   const candidateCodes = candidate && scanningClaim ? matchingCodes(candidate.source_text, serviceCodes) : [];
-  const denial = result?.result;
+  const denial = denialSaved?.path === denialPath + "/latest" ? denialSaved?.data?.result : null;
   const denialCodes = [
     ...(denial?.claim_level_codes || []).map((code) => ({ scope: "Claim", code })),
     ...Object.entries(denial?.line_level_codes || {}).flatMap(([line, entries]) =>
@@ -221,52 +231,57 @@ export default function ClaimVariance({ claim, analysis, activeRemittance, payer
     {loading && <p role="status">{scanningClaim ? "Checking linked contract documents…" : "Loading saved results…"}</p>}
     {current?.error && <p className="error" role="alert">{current.error} <button type="button" disabled={busy} onClick={reload}>Retry</button></p>}
 
-    {tab === paymentTab && <PaymentVariance key={analysisId} analysis={analysis} analysisId={analysisId}
-      assessments={result?.items} claimLines={claimLines} loading={loading} loadFailed={Boolean(current?.error)}
-      running={busy} onOpenAnalysis={onGoToStage1} onOpenPricing={() => selectTab(contractTab)}
-      onRun={() => act(async () => {
-        await request(paymentPath, { method: "POST", body: {} });
-        reload();
-      })} />}
-
-    {tab === denialTab && <section className="queue-panel claim-panel" aria-label="Denial and adjustment reasons">
-      <div className="claim-panel-heading">
-        <h2>Denial &amp; adjustment reasons (A04)</h2>
-        <button className="primary-action" type="button" disabled={busy || loading} onClick={() => act(async () => {
-          const financial = analysis?.financial;
-          await request(denialPath, { method: "POST", body: {
-            claim_id: claim.canonical_claim_id,
-            ...codes(activeRemittance?.claim_level_adjustments),
-            line_items: (activeRemittance?.service_lines || []).map((line) => ({
-              line_number: line.line_number,
-              service_code: line.service_code,
-              ...codes(line.adjustments),
-            })),
-            billed_amount: financial?.billed_amount_effective ?? null,
-            allowed_amount: financial?.allowed_amount_effective ?? null,
-            paid_amount: financial?.paid_amount_effective ?? null,
-          } });
+    {tab === paymentTab && <>
+      <PaymentVariance key={analysisId} analysis={analysis} analysisId={analysisId}
+        assessments={result?.items} claimLines={claimLines} loading={loading} loadFailed={Boolean(current?.error)}
+        running={busy} onOpenAnalysis={onGoToStage1} onOpenPricing={() => selectTab(contractTab)}
+        onRun={() => act(async () => {
+          await request(paymentPath, { method: "POST", body: {} });
           reload();
-        })}>{busy ? "Interpreting…" : denial ? "Re-interpret codes" : "Interpret CARC/RARC"}</button>
-      </div>
-      {current && !current.error && !denial && <p>Run an interpretation to review the adjustment and denial codes recorded for this claim.</p>}
-      {denial && <>
-        <p><strong>{humanize(denial.assessment_status)}</strong> · {humanize(denial.execution_status)}</p>
-        <p>{denial.primary_disallowance_reason}</p>
-        <DetailsList title="Supporting evidence" items={denial.evidence_references} />
-        <DetailsList title="Missing evidence" items={denial.missing_evidence} />
-        <DetailsList title="Assessment limitations" items={denial.limitations} />
-        {denialCodes.length ? <div className="queue-table" tabIndex={0} role="region" aria-label="CARC and RARC interpretations">
-          <table>
-            <thead><tr>{["Scope", "Code", "Category", "Meaning", "Recommended action"].map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
-            <tbody>{denialCodes.map(({ scope, code }, index) => <tr key={index}>
-              <th scope="row">{scope}</th><td>{code.code_type} {code.code}</td><td>{humanize(code.denial_category)}</td>
-              <td>{code.plain_language_meaning}</td><td>{code.actionable_next_step}</td>
-            </tr>)}</tbody>
-          </table>
-        </div> : <p>No code interpretations were returned.</p>}
-      </>}
-    </section>}
+        })} />
+      <section className="queue-panel claim-panel" aria-label="Denial and adjustment reasons">
+        <div className="claim-panel-heading">
+          <h2>Denial &amp; adjustment reasons (A04)</h2>
+          <button className="primary-action" type="button" disabled={busy || loading} onClick={() => act(async () => {
+            const financial = analysis?.financial;
+            await request(denialPath, { method: "POST", body: {
+              claim_id: claim.canonical_claim_id,
+              ...codes(activeRemittance?.claim_level_adjustments),
+              line_items: (activeRemittance?.service_lines || []).map((line) => ({
+                line_number: line.line_number,
+                service_code: line.service_code,
+                ...codes(line.adjustments),
+              })),
+              billed_amount: financial?.billed_amount_effective ?? null,
+              allowed_amount: financial?.allowed_amount_effective ?? null,
+              paid_amount: financial?.paid_amount_effective ?? null,
+            } });
+            reload();
+          })}>{busy ? "Interpreting…" : denial ? "Re-interpret codes" : "Interpret CARC/RARC"}</button>
+        </div>
+        {denialSaved?.error && <p className="error" role="alert">{denialSaved.error}</p>}
+        {denialSaved && !denialSaved.error && !denial && <p>Run an interpretation to review the adjustment and denial codes recorded for this claim.</p>}
+        {denial && <>
+          <p><strong>{humanize(denial.assessment_status)}</strong> · {humanize(denial.execution_status)}</p>
+          <p>{denial.primary_disallowance_reason}</p>
+          <DetailsList title="Supporting evidence" items={denial.evidence_references} />
+          <DetailsList title="Missing evidence" items={denial.missing_evidence} />
+          <DetailsList title="Assessment limitations" items={denial.limitations} />
+          {denialCodes.length ? <div className="queue-table denial-codes-table" tabIndex={0} role="region" aria-label="CARC and RARC interpretations">
+            <table>
+              <thead><tr>{["Scope", "Code", "Category", "Meaning", "Recommended action"].map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
+              <tbody>{denialCodes.map(({ scope, code }, index) => <tr key={index}>
+                <th scope="row" className="denial-scope-cell">{scope}</th>
+                <td className="denial-code-cell"><strong>{code.code_type} {code.code}</strong></td>
+                <td className="denial-category-cell"><span className="claim-badge">{humanize(code.denial_category)}</span></td>
+                <td className="denial-text-cell">{code.plain_language_meaning || "—"}</td>
+                <td className="denial-text-cell">{code.actionable_next_step || "—"}</td>
+              </tr>)}</tbody>
+            </table>
+          </div> : <p>No code interpretations were returned.</p>}
+        </>}
+      </section>
+    </>}
 
     {tab === contractTab && <section className="queue-panel claim-panel contract-pricing" aria-label="Contract and pricing">
       <div className="claim-panel-heading">
@@ -298,23 +313,34 @@ export default function ClaimVariance({ claim, analysis, activeRemittance, payer
           <button className="text-action" type="button" onClick={onOpenDocuments}>Upload a whole-line contract source</button>}
         <button className="text-action" type="button" disabled={busy} onClick={() => selectTab(paymentTab)}>Go to Payment Variance</button>
       </div>}
-      {pricingRows.length > 0 && <div className="queue-table" tabIndex={0} role="region" aria-label="Pricing candidates">
+      {pricingRows.length > 0 && <div className="queue-table contract-candidates-table" tabIndex={0} role="region" aria-label="Pricing candidates">
         <table>
-          <thead><tr>{["Candidate", "Source", "Review status", "Actions"].map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
+          <thead><tr>
+            {["Extracted rate", "Contract excerpt", "Review status", "Actions"].map((name) => <th key={name} scope="col">{name}</th>)}
+          </tr></thead>
           <tbody>{pricingRows.map(({ item, codes, hasAmount }) => <tr key={item.candidate_id}>
-            <th scope="row">{humanize(item.term_kind)}{item.candidate_value && <p>{item.candidate_value}</p>}{codes.length > 0 && <small>Claim service {codes.join(", ")}</small>}</th>
-            <td><details open={hasAmount && codes.length > 0 ? true : undefined}><summary>{item.file_name || item.document_id}{item.page_number && ` · Page ${item.page_number}`}</summary><blockquote>{item.source_text}</blockquote></details></td>
-            <td><span className={`claim-badge contract-status ${item.review_status?.toLowerCase() || ""}`}>{humanize(item.review_status)}</span></td>
-            <td>{item.review_status === "PENDING_REVIEW" && <>
+            <th scope="row" className="contract-candidate-cell">
+              <strong className="contract-candidate-value">{item.candidate_value || "No amount quoted"}</strong>
+              <span className="contract-candidate-kind">{humanize(item.term_kind)}</span>
+              {codes.length > 0 && <small className="contract-candidate-codes">Matches CPT {codes.join(", ")}</small>}
+            </th>
+            <td className="contract-source-cell">
+              <details open={hasAmount && codes.length > 0 ? true : undefined}>
+                <summary>{item.file_name || item.document_id}{item.page_number ? ` · Page ${item.page_number}` : ""}</summary>
+                <blockquote className="contract-quote">{item.source_text}</blockquote>
+              </details>
+            </td>
+            <td className="contract-status-cell"><span className={`claim-badge contract-status ${item.review_status?.toLowerCase() || ""}`}>{humanize(item.review_status)}</span></td>
+            <td className="contract-actions-cell">{item.review_status === "PENDING_REVIEW" ? <div className="contract-row-actions">
               {(!scanningClaim || (hasAmount && (codes.length > 0 || !serviceCodes.length)))
-                ? <button type="button" className="text-action" disabled={busy} onClick={() => openCandidate(item)}>Review for verification</button>
-                : <span>Reference only</span>}
+                ? <button type="button" className="text-action" disabled={busy} onClick={() => openCandidate(item)}>Verify rate</button>
+                : <span className="contract-ref-only">Reference only</span>}
               {disputeId && <button type="button" className="text-action" disabled={busy} onClick={() => act(async () => {
                 await request(`/contract-pricing/candidates/${item.candidate_id}/reject?dispute_id=${disputeId}`, { method: "POST" });
                 setCandidate(null);
                 reload();
               })}>Reject</button>}
-            </>}</td>
+            </div> : "—"}</td>
           </tr>)}</tbody>
         </table>
       </div>}

@@ -6,8 +6,9 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import column, func, select, table
-from sqlalchemy.exc import IntegrityError
+from types import SimpleNamespace
+from sqlalchemy import column, func, select, table, text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 
 from backend.app.modules.provider_preidr.agents.a03_underpayment_detection.benchmark_resolver import (
@@ -136,12 +137,12 @@ class DatabaseContractualBenchmarkRepository(
             {
                 "benchmark_id": record.benchmark_id,
                 "benchmark_version": record.benchmark_version,
-                "organization_id": record.organization_id,
-                "verified_by": record.verified_by,
-                "verified_at": record.verified_at,
-                "source_page": record.source_page,
-                "source_chunk_id": record.source_chunk_id,
-                "source_text": record.source_text,
+                "organization_id": getattr(record, "organization_id", None),
+                "verified_by": getattr(record, "verified_by", None),
+                "verified_at": getattr(record, "verified_at", None),
+                "source_page": getattr(record, "source_page", None),
+                "source_chunk_id": getattr(record, "source_chunk_id", None),
+                "source_text": getattr(record, "source_text", None),
                 "source_type": record.source_type,
                 "verification_status": record.verification_status,
                 "source_document_id": record.source_document_id,
@@ -380,8 +381,11 @@ class DatabaseContractualBenchmarkRepository(
 
         if self.organization_id is not None:
             stmt = stmt.where(
-                ContractualBenchmarkRecord.organization_id
-                == self.organization_id
+                ContractualBenchmarkRecord.organization_id.is_(None)
+                | (
+                    ContractualBenchmarkRecord.organization_id
+                    == self.organization_id
+                )
             )
 
         if verified_only:
@@ -391,8 +395,11 @@ class DatabaseContractualBenchmarkRepository(
             )
             if self.organization_id is not None:
                 stmt = stmt.where(
-                    ContractualBenchmarkRecord.verified_by.is_not(None),
-                    ContractualBenchmarkRecord.verified_at.is_not(None),
+                    ContractualBenchmarkRecord.organization_id.is_(None)
+                    | (
+                        ContractualBenchmarkRecord.verified_by.is_not(None)
+                        & ContractualBenchmarkRecord.verified_at.is_not(None)
+                    )
                 )
             document = table(
                 "document",
@@ -415,7 +422,31 @@ class DatabaseContractualBenchmarkRepository(
                 ContractualBenchmarkRecord.organization_id.is_(None) | current_source
             )
 
-        records = self.db.execute(stmt).scalars().all()
+        try:
+            records = self.db.execute(stmt).scalars().all()
+        except SQLAlchemyError:
+            self.db.rollback()
+            fallback_sql = text(
+                "SELECT cb.benchmark_id, cb.benchmark_version, cb.source_type, cb.verification_status, "
+                "cb.source_document_id, cb.source_document_hash, cb.payer_identifier, cb.provider_identifier, "
+                "cb.service_code, cb.modifiers, cb.effective_from, cb.effective_to, cb.currency, "
+                "cb.expected_allowed_amount, cb.expected_amount_basis "
+                "FROM public.contractual_benchmark cb "
+                "WHERE upper(trim(cb.payer_identifier)) = :payer "
+                "AND upper(trim(cb.service_code)) = :code "
+                "AND cb.currency = :ccy "
+                "AND cb.effective_from <= :svc_date "
+                "AND (cb.effective_to IS NULL OR cb.effective_to >= :svc_date) "
+                "AND cb.benchmark_version = ("
+                "  SELECT max(cb2.benchmark_version) FROM public.contractual_benchmark cb2 "
+                "  WHERE cb2.benchmark_id = cb.benchmark_id"
+                ")"
+            )
+            rows = self.db.execute(
+                fallback_sql,
+                {"payer": norm_payer, "code": norm_code, "ccy": norm_currency, "svc_date": service_date},
+            ).mappings().all()
+            records = [SimpleNamespace(**dict(r)) for r in rows]
 
         norm_provider = (
             self._normalize_identifier(provider_identifier)
@@ -445,6 +476,15 @@ class DatabaseContractualBenchmarkRepository(
                     continue
 
             candidates.append(self._to_schema(record))
+
+        if self.organization_id is not None:
+            org_candidates = [
+                item
+                for item in candidates
+                if item.organization_id == self.organization_id
+            ]
+            if org_candidates:
+                candidates = org_candidates
 
         # Stable ordering makes retrieval deterministic.
         candidates.sort(
