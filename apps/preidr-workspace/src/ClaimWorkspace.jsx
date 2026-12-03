@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useState } from "react";
 import ClaimDocuments from "./ClaimDocuments.jsx";
+import ClaimEvidenceReadiness from "./ClaimEvidenceReadiness.jsx";
 import ClaimVariance from "./ClaimVariance.jsx";
 import { adjustmentTotal, minorDecimal, remittanceSummary } from "./remittanceBreakdown.js";
 
@@ -369,7 +370,9 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
     const result = await response.json().catch(() => null);
     if (!response.ok) {
       const detail = result?.detail;
-      const message = typeof detail === "string" ? detail : detail?.message;
+      const message = Array.isArray(detail)
+        ? detail.map(({ loc, msg }) => [loc?.slice(1).join(" "), msg].filter(Boolean).join(" — ")).join(". ")
+        : typeof detail === "string" ? detail : detail?.message;
       throw new Error(response.status >= 500 ? "The claim service is unavailable. Try again." : message || "The claim request could not be completed.");
     }
     return result;
@@ -479,8 +482,8 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
   const journey = [
     ["Intake validation", "Validated", "done"],
     ["Claim analysis", `A02 · ${analysisStatus}`, analysisCompleted ? "done" : "current"],
-    ["Contract benchmark", analysisCompleted ? "A11 · Unavailable in workspace" : "A11 · Awaiting analysis", analysisCompleted ? "current" : ""],
-    ["Underpayment detection", "A03 · Awaiting verified benchmark", ""],
+    ["Contract benchmark", "A11 · Review in Stage 2", analysisCompleted ? "current" : ""],
+    ["Underpayment detection", analysisCompleted ? "A03 · Review in Stage 2" : "A03 · Awaiting analysis", ""],
   ];
 
   return <>
@@ -638,10 +641,16 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
         </section>}
       </div>
     </>}
-    {tab === "Documents" && <ClaimDocuments claim={claim} request={request} />}
+    {tab === "Documents" && <ClaimDocuments claim={claim} request={request} onOpenPricing={() => setStage("variance")} />}
     </>}
-    {stage === "variance" && <ClaimVariance claim={claim} analysis={analysis} activeRemittance={activeRemittance} currency={currency} request={request} onGoToStage1={() => { setStage("intake"); selectTab("Overview"); }} />}
-    {stage === "pathway" && <section className="queue-panel claim-panel"><h2>3. Pathway, Deadlines &amp; Evidence (A05 · A06 · A10)</h2><p className="analysis-result-note">Assesses Federal IDR eligibility, statutory deadlines, and evidence readiness after variance &amp; root cause analysis.</p></section>}
+    {stage === "variance" && <ClaimVariance claim={claim} analysis={analysis} activeRemittance={activeRemittance} payerName={payer} claimLines={lines}
+      providerName={providerName} serviceDate={date(source?.date_of_service ?? claim.date_of_service)} request={request}
+      onGoToStage1={() => { setStage("intake"); selectTab("Overview"); }}
+      onOpenDocuments={() => { setStage("intake"); selectTab("Documents"); }} />}
+    <div hidden={stage !== "pathway"}>
+      <ClaimEvidenceReadiness claim={claim} payer={payer} serviceDate={date(source?.date_of_service ?? claim.date_of_service)}
+        request={request} onOpenDocuments={() => { setStage("intake"); selectTab("Documents"); }} />
+    </div>
     {stage === "financials" && <section className="queue-panel claim-panel"><h2>4. Financials &amp; Strategy (A07 · A12 · A14 · A13)</h2><p className="analysis-result-note">Evaluates batch compatibility, consolidates A02/A03 financials, and prepares payer intelligence and BATNA strategy.</p></section>}
     {stage === "idr" && <section className="queue-panel claim-panel"><h2>5. IDR Preparation (A15)</h2><p className="analysis-result-note">Prepares the draft IDR package from reviewed inputs for human sign-off and signed ZIP export to Provider CRM.</p></section>}
   </>;

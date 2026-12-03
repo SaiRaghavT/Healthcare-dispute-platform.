@@ -1,304 +1,341 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
+import { benchmarkSuggestions } from "./benchmarkSuggestions.js";
+import PaymentVariance from "./PaymentVariance.jsx";
+
+const contractTab = "Contract & Pricing";
+const paymentTab = "Payment Variance";
+const denialTab = "Denial & Adjustment Reasons";
+const tabs = [contractTab, paymentTab, denialTab];
+const sourceTypes = ["PAYER_CONTRACT", "PROVIDER_CONTRACT", "CONTRACT_AMENDMENT", "OTHER_VERIFIED_CONTRACT"];
 
 function humanize(value) {
-  return value ? String(value).toLowerCase().replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase()) : "Unavailable";
+  return value ? String(value).toLowerCase().replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase()) : "Unavailable";
 }
 
 function money(value, currency) {
   if (value == null) return "Unavailable";
-  if (!currency || !/^[A-Z]{3}$/.test(currency)) return String(value);
-  return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(value);
+  return currency ? `${value} ${currency}` : String(value);
 }
 
-function extractRemittanceCodes(remittance) {
-  const carc = new Set();
-  const rarc = new Set();
-  const collect = (items = []) => items.forEach((item) => {
-    if (item?.carc) carc.add(item.group_code ? `${item.group_code}-${item.carc}` : String(item.carc));
-    (item?.rarc_codes || []).forEach((code) => code && rarc.add(String(code)));
-    if (item?.rarc) rarc.add(String(item.rarc));
+function matchingCodes(passage, serviceCodes) {
+  return serviceCodes.filter((code) => {
+    const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, "i").test(passage);
   });
-  collect(remittance?.claim_level_adjustments);
-  (remittance?.service_lines || []).forEach((line) => collect(line.adjustments));
-  return { carc: [...carc], rarc: [...rarc] };
 }
 
-export default function ClaimVariance({ claim, analysis, activeRemittance, currency, request, onGoToStage1 }) {
+function codes(adjustments = []) {
+  return {
+    carc_codes: [...new Set(adjustments.filter((item) => item.carc).map(({ group_code, carc }) => group_code ? `${group_code}-${carc}` : String(carc)))],
+    rarc_codes: [...new Set(adjustments.flatMap(({ rarc_codes, rarc }) => [...(rarc_codes || []), rarc]).filter(Boolean))],
+  };
+}
+
+function DetailsList({ title, items }) {
+  if (!items?.length) return null;
+  return <details><summary>{title}</summary><ul>{items.map((item, index) =>
+    <li key={index}>{typeof item === "string" ? item : Object.entries(item || {}).map(([key, value]) =>
+      `${humanize(key)}: ${typeof value === "object" ? JSON.stringify(value) : value}`).join(" · ")}</li>
+  )}</ul></details>;
+}
+
+function BenchmarkForm({ candidate, documentRun, payerIdentifier, payerName, serviceCodes, busy, error, onVerify, onCancel }) {
+  const drawer = React.useRef(null);
+  const [editing, setEditing] = useState(false);
+  const suggested = benchmarkSuggestions(candidate, documentRun);
+  const serviceCode = serviceCodes.length === 1 ? serviceCodes[0] : "";
+  const unitRate = /\bper\s+(?:service\s+)?unit\b/i.test(candidate.source_text);
+  useEffect(() => {
+    const dialog = drawer.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return <dialog ref={drawer} className="document-drawer benchmark-drawer" aria-labelledby="benchmark-title" onCancel={(event) => {
+    event.preventDefault();
+    if (!busy) onCancel();
+  }}>
+    <form className="claim-action-form document-upload" aria-busy={busy} onSubmit={(event) => {
+      event.preventDefault();
+      if (unitRate) return;
+      const fields = new FormData(event.currentTarget);
+      const values = Object.fromEntries([...fields].map(([key, value]) => [key, value.trim()]));
+      onVerify({
+        ...values,
+        effective_to: values.effective_to || null,
+        modifiers: values.modifiers.split(",").map((value) => value.trim()).filter(Boolean),
+        payer_wide_applicability_confirmed: fields.has("payer_wide_applicability_confirmed"),
+      });
+    }}>
+      <div className="document-drawer-body">
+        <div className="claim-panel-heading">
+          <h2 id="benchmark-title">Verify pricing candidate</h2>
+          <button className="text-action document-close" type="button" aria-label="Close verification" onClick={onCancel} disabled={busy}>×</button>
+        </div>
+        <p>Review the suggested terms against the source. Fill in any missing details.</p>
+        {!editing && <dl className="claim-facts benchmark-summary">
+          {payerIdentifier && <div><dt>Payer</dt><dd>{payerName || payerIdentifier}</dd></div>}
+          {serviceCode && <div><dt>Service code</dt><dd>{serviceCode}</dd></div>}
+          {suggested.amount && <div><dt>Expected allowed</dt><dd>{money(suggested.amount, suggested.currency)}</dd></div>}
+          <div><dt>Amount basis</dt><dd>{unitRate ? "Per unit · unsupported for Payment Variance" : "Complete service line"}</dd></div>
+          {suggested.effectiveFrom && <div><dt>Effective dates</dt><dd>{suggested.effectiveFrom} to {suggested.effectiveTo || "no end date entered"}</dd></div>}
+          {suggested.sourceType && <div><dt>Source type</dt><dd>{humanize(suggested.sourceType)}</dd></div>}
+        </dl>}
+        <section className="benchmark-source" aria-label="Contract excerpt">
+          <strong>{candidate.file_name || "Source document"}{candidate.page_number && ` · Page ${candidate.page_number}`}</strong>
+          <blockquote>{candidate.source_text}</blockquote>
+          {suggested.supportingLines.length > 0 && <ul>{suggested.supportingLines.map((line) => <li key={line}>{line}</li>)}</ul>}
+        </section>
+        {!editing && <button className="text-action" type="button" disabled={busy} onClick={() => setEditing(true)}>Edit details</button>}
+        <fieldset className="benchmark-fields" disabled={busy}>
+          <label hidden={!editing && Boolean(suggested.sourceType)}>Source type <select name="source_type" required defaultValue={suggested.sourceType}>
+            <option value="" disabled>Select source type</option>
+            {sourceTypes.map((type) => <option key={type} value={type}>{humanize(type)}</option>)}
+          </select></label>
+          <label hidden={!editing && Boolean(payerIdentifier)}>Payer identifier <input name="payer_identifier" defaultValue={payerIdentifier || ""} readOnly={Boolean(payerIdentifier)} required maxLength={255} pattern=".*\S.*" /></label>
+          <label hidden={!editing && Boolean(serviceCode)}>Service code {serviceCodes.length > 0 ? <select name="service_code" required defaultValue={serviceCode}>
+            <option value="" disabled>Select a service code</option>
+            {serviceCodes.map((code) => <option key={code} value={code}>{code}</option>)}
+          </select> : <input name="service_code" required maxLength={50} pattern=".*\S.*" />}</label>
+          <label hidden={!editing}>Modifiers (comma separated) <input name="modifiers" /></label>
+          <label hidden={!editing && Boolean(suggested.currency)}>Currency <input name="currency" defaultValue={suggested.currency} required pattern="[A-Z]{3}" maxLength={3} placeholder="USD" /></label>
+          <label hidden={!editing && Boolean(suggested.amount)}>Expected allowed amount <input name="expected_allowed_amount" defaultValue={suggested.amount} type="number" min="0" step="any" required /></label>
+          <input type="hidden" name="expected_amount_basis" value="PER_SERVICE_LINE" />
+          {unitRate ? <p role="status">This passage gives a per-unit rate. Use a contract passage that states the complete service-line amount.</p>
+            : <label><input type="checkbox" required /> I confirmed the amount applies to the complete service line</label>}
+          <label hidden={!editing && Boolean(suggested.effectiveFrom)}>Effective from <input name="effective_from" defaultValue={suggested.effectiveFrom} type="date" required /></label>
+          <label hidden={!editing && Boolean(suggested.effectiveTo)}>Effective to (optional) <input name="effective_to" defaultValue={suggested.effectiveTo} type="date" /></label>
+          <label><input name="payer_wide_applicability_confirmed" type="checkbox" required /> I confirmed the rate applies payer-wide</label>
+        </fieldset>
+        {error && <p className="error" role="alert">{error}</p>}
+      </div>
+      <div className="document-drawer-actions">
+        <button type="button" onClick={onCancel} disabled={busy}>Cancel</button>
+        <button className="primary-action" type="submit" disabled={busy || unitRate}>{busy ? "Verifying…" : "Verify benchmark"}</button>
+      </div>
+    </form>
+  </dialog>;
+}
+
+export default function ClaimVariance({ claim, analysis, activeRemittance, payerName, providerName, serviceDate, claimLines, request, onGoToStage1, onOpenDocuments }) {
+  const [tab, setTab] = useState(contractTab);
+  const [saved, setSaved] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [candidate, setCandidate] = useState(null);
+  const [documentRun, setDocumentRun] = useState(null);
+  const [verifiedBenchmark, setVerifiedBenchmark] = useState(null);
+  const [refresh, setRefresh] = useState(0);
   const analysisId = analysis?.analysis_id || claim.analysis_id;
   const disputeId = claim.dispute_id;
-  const [candidates, setCandidates] = useState(null);
-  const [canonicalBenchmarks, setCanonicalBenchmarks] = useState(null);
-  const [underpayment, setUnderpayment] = useState(null);
-  const [carcResult, setCarcResult] = useState(null);
-  const [docId, setDocId] = useState("");
-  const [serviceCode, setServiceCode] = useState("");
-  const [expectedAmount, setExpectedAmount] = useState("");
-  const [effectiveFrom, setEffectiveFrom] = useState(() => new Date().toISOString().slice(0, 10));
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
-
-  const loadAll = useCallback(async (signal) => {
-    try {
-      const benchRes = await request(`/contract-pricing/canonical-claims/${claim.canonical_claim_id}/benchmarks`, { signal });
-      if (!signal?.aborted) {
-        setCanonicalBenchmarks(benchRes);
-        if (benchRes?.documents?.length) setDocId((prev) => prev || benchRes.documents[0].document_id);
-        if (benchRes?.service_codes?.length) setServiceCode((prev) => prev || benchRes.service_codes[0]);
-      }
-    } catch {
-      if (!signal?.aborted) setCanonicalBenchmarks({ verified_benchmarks: [], documents: [], service_codes: [] });
-    }
-    if (disputeId) {
-      try {
-        const res = await request(`/contract-pricing/candidates?dispute_id=${disputeId}`, { signal });
-        if (!signal?.aborted) setCandidates(res.candidates || []);
-      } catch (err) {
-        if (!signal?.aborted && !String(err.message).includes("404")) setCandidates([]);
-      }
-    }
-    if (analysisId) {
-      try {
-        const res = await request(`/canonical-analysis/${analysisId}/underpayment/latest`, { signal });
-        if (!signal?.aborted) setUnderpayment(res);
-      } catch {
-        if (!signal?.aborted) setUnderpayment(null);
-      }
-    }
-    try {
-      const res = await request(`/carc-rarc/claims/${claim.canonical_claim_id}/latest`, { signal });
-      if (!signal?.aborted) setCarcResult(res?.result || res);
-    } catch {
-      if (!signal?.aborted) setCarcResult(null);
-    }
-  }, [analysisId, claim.canonical_claim_id, disputeId, request]);
+  const paymentPath = analysisId && `/canonical-analysis/${analysisId}/underpayment`;
+  const denialPath = `/carc-rarc/claims/${claim.canonical_claim_id}`;
+  const candidatesPath = disputeId && `/contract-pricing/candidates?dispute_id=${disputeId}`;
+  const claimPricingPath = `/contract-pricing/canonical-claims/${claim.canonical_claim_id}`;
+  const scanningClaim = tab === contractTab && !disputeId;
+  const path = tab === paymentTab ? paymentPath && paymentPath + "/history"
+    : tab === denialTab ? denialPath + "/latest"
+    : candidatesPath || claimPricingPath + "/analyze";
+  const current = saved?.path === path ? saved : null;
+  const loading = Boolean(path && !current);
+  const result = current?.data;
+  const verifiedBenchmarks = disputeId
+    ? (verifiedBenchmark ? [verifiedBenchmark] : [])
+    : (result?.verified_benchmarks || []);
 
   useEffect(() => {
+    if (!path) return;
     const controller = new AbortController();
-    loadAll(controller.signal);
+    request(path, { signal: controller.signal, method: scanningClaim ? "POST" : "GET" }).then((data) => {
+      if (!controller.signal.aborted) setSaved({ path, data });
+    }).catch((error) => {
+      if (!controller.signal.aborted) setSaved({ path, error: error.message });
+    });
     return () => controller.abort();
-  }, [loadAll]);
+  }, [path, refresh, request, scanningClaim]);
 
-  async function runAction(name, operation) {
-    setBusy(name);
-    setError("");
+  function reload() {
+    setSaved(null);
+    setRefresh((previous) => previous + 1);
+  }
+
+  function selectTab(next) {
+    if (next === tab) return;
+    setSaved(null);
+    setActionError("");
+    setCandidate(null);
+    setTab(next);
+  }
+
+  async function act(action) {
+    setBusy(true);
+    setActionError("");
     try {
-      await operation();
-    } catch (err) {
-      setError(err.message);
+      await action();
+    } catch (error) {
+      setActionError(error.message);
     } finally {
-      setBusy("");
+      setBusy(false);
     }
   }
 
-  const verifiedCandidates = (candidates || []).filter((c) => c.review_status === "VERIFIED");
-  const pendingCandidates = (candidates || []).filter((c) => c.review_status === "PENDING_REVIEW");
-  const verifiedBenchmarks = canonicalBenchmarks?.verified_benchmarks || [];
-  const claimDocs = canonicalBenchmarks?.documents || [];
-  const hasVerified = verifiedBenchmarks.length > 0 || verifiedCandidates.length > 0;
-  const remCodes = extractRemittanceCodes(activeRemittance);
-  const a03Currency = underpayment?.currency || currency;
-  const a04Codes = carcResult?.claim_level_codes || [];
+  async function openCandidate(item) {
+    setDocumentRun(null);
+    if (scanningClaim) {
+      await act(async () => {
+        try {
+          const response = await request("/documents/claim/" + claim.canonical_claim_id);
+          const document = response.documents.find(({ document_id }) => document_id === item.document_id);
+          const run = document?.metadata?.document_intelligence_runs?.at(-1);
+          setDocumentRun(run?.result || run || null);
+        } finally {
+          setCandidate(item);
+        }
+      });
+    } else {
+      setActionError("");
+      setCandidate(item);
+    }
+  }
+
+  const serviceCodes = [...new Set((claimLines || []).map((line) => line.service_code).filter(Boolean))];
+  const pricingRows = (result?.candidates || []).map((item) => ({
+    item,
+    codes: matchingCodes(item.source_text, serviceCodes),
+    hasAmount: /\$\s*\d/.test(item.candidate_value || ""),
+  })).sort((left, right) =>
+    Number(right.hasAmount && right.codes.length > 0) - Number(left.hasAmount && left.codes.length > 0)
+  );
+  const candidateCodes = candidate && scanningClaim ? matchingCodes(candidate.source_text, serviceCodes) : [];
+  const denial = result?.result;
+  const denialCodes = [
+    ...(denial?.claim_level_codes || []).map((code) => ({ scope: "Claim", code })),
+    ...Object.entries(denial?.line_level_codes || {}).flatMap(([line, entries]) =>
+      entries.map((code) => ({ scope: `Line ${line}`, code }))),
+  ];
 
   return <>
-    {error && <p className="error" role="alert">{error}</p>}
+    <nav className="claim-tabs" aria-label="Variance and root cause">
+      {tabs.map((name) => <button key={name} type="button" aria-pressed={tab === name} disabled={busy} onClick={() => selectTab(name)}>{name}</button>)}
+    </nav>
+    {actionError && !candidate && <p className="error" role="alert">{actionError}</p>}
+    {loading && <p role="status">{scanningClaim ? "Checking linked contract documents…" : "Loading saved results…"}</p>}
+    {current?.error && <p className="error" role="alert">{current.error} <button type="button" disabled={busy} onClick={reload}>Retry</button></p>}
 
-    <section className="queue-panel claim-panel" aria-label="Contract and pricing benchmark">
+    {tab === paymentTab && <PaymentVariance key={analysisId} analysis={analysis} analysisId={analysisId}
+      assessments={result?.items} claimLines={claimLines} loading={loading} loadFailed={Boolean(current?.error)}
+      running={busy} onOpenAnalysis={onGoToStage1} onOpenPricing={() => selectTab(contractTab)}
+      onRun={() => act(async () => {
+        await request(paymentPath, { method: "POST", body: {} });
+        reload();
+      })} />}
+
+    {tab === denialTab && <section className="queue-panel claim-panel" aria-label="Denial and adjustment reasons">
       <div className="claim-panel-heading">
-        <div className="claim-panel-title-group">
-          <h2>Contract &amp; pricing benchmark (A11)</h2>
-          {hasVerified && <span className="claim-badge completed">Verified</span>}
-        </div>
+        <h2>Denial &amp; adjustment reasons (A04)</h2>
+        <button className="primary-action" type="button" disabled={busy || loading} onClick={() => act(async () => {
+          const financial = analysis?.financial;
+          await request(denialPath, { method: "POST", body: {
+            claim_id: claim.canonical_claim_id,
+            ...codes(activeRemittance?.claim_level_adjustments),
+            line_items: (activeRemittance?.service_lines || []).map((line) => ({
+              line_number: line.line_number,
+              service_code: line.service_code,
+              ...codes(line.adjustments),
+            })),
+            billed_amount: financial?.billed_amount_effective ?? null,
+            allowed_amount: financial?.allowed_amount_effective ?? null,
+            paid_amount: financial?.paid_amount_effective ?? null,
+          } });
+          reload();
+        })}>{busy ? "Interpreting…" : denial ? "Re-interpret codes" : "Interpret CARC/RARC"}</button>
       </div>
-
-      {verifiedBenchmarks.length > 0 && (
-        <div className="queue-table" tabIndex={0} role="region" aria-label="Verified contract benchmarks">
+      {current && !current.error && !denial && <p>Run an interpretation to review the adjustment and denial codes recorded for this claim.</p>}
+      {denial && <>
+        <p><strong>{humanize(denial.assessment_status)}</strong> · {humanize(denial.execution_status)}</p>
+        <p>{denial.primary_disallowance_reason}</p>
+        <DetailsList title="Supporting evidence" items={denial.evidence_references} />
+        <DetailsList title="Missing evidence" items={denial.missing_evidence} />
+        <DetailsList title="Assessment limitations" items={denial.limitations} />
+        {denialCodes.length ? <div className="queue-table" tabIndex={0} role="region" aria-label="CARC and RARC interpretations">
           <table>
-            <thead><tr><th scope="col">Service code</th><th scope="col">Expected allowed</th><th scope="col">Effective</th><th scope="col">Source</th></tr></thead>
-            <tbody>{verifiedBenchmarks.map((b) => <tr key={`${b.benchmark_id}-${b.benchmark_version}`}>
-              <th scope="row">{b.service_code}</th>
-              <td>{money(b.expected_allowed_amount, b.currency || currency)}</td>
-              <td>{b.effective_from}</td>
-              <td>{humanize(b.source_type)}</td>
+            <thead><tr>{["Scope", "Code", "Category", "Meaning", "Recommended action"].map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
+            <tbody>{denialCodes.map(({ scope, code }, index) => <tr key={index}>
+              <th scope="row">{scope}</th><td>{code.code_type} {code.code}</td><td>{humanize(code.denial_category)}</td>
+              <td>{code.plain_language_meaning}</td><td>{code.actionable_next_step}</td>
             </tr>)}</tbody>
           </table>
-        </div>
-      )}
+        </div> : <p>No code interpretations were returned.</p>}
+      </>}
+    </section>}
 
-      {disputeId && candidates && candidates.length > 0 && (
-        <div className="queue-table" tabIndex={0} role="region" aria-label="Pricing candidates">
-          <table>
-            <thead><tr><th scope="col">Service code</th><th scope="col">Rate</th><th scope="col">Effective</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
-            <tbody>{candidates.map((c) => <tr key={c.candidate_id}>
-              <th scope="row">{c.service_code || "All"}</th>
-              <td>{money(c.contracted_rate ?? c.benchmark_amount, c.currency || currency)}</td>
-              <td>{c.effective_from || "Unspecified"}</td>
-              <td>{humanize(c.review_status)}</td>
-              <td>{c.review_status === "PENDING_REVIEW" ? <>
-                <button className="primary-action" type="button" disabled={Boolean(busy)} onClick={() => runAction("verify-" + c.candidate_id, async () => {
-                  await request("/contract-pricing/benchmarks/verify", {
-                    method: "POST",
-                    body: {
-                      dispute_id: disputeId,
-                      candidate_id: c.candidate_id,
-                      source_type: c.source_type || "CONTRACT",
-                      payer_identifier: c.payer_identifier || claim.payer_organization_id,
-                      provider_identifier: claim.provider_organization_id,
-                      payer_wide_applicability_confirmed: Boolean(c.payer_wide_applicability_confirmed),
-                      service_code: c.service_code || "GENERAL",
-                      modifiers: c.modifiers || [],
-                      effective_from: c.effective_from || new Date().toISOString().slice(0, 10),
-                    },
-                  });
-                  await loadAll();
-                })}>Verify benchmark</button>
-                <button className="text-action" type="button" disabled={Boolean(busy)} onClick={() => runAction("reject-" + c.candidate_id, async () => {
-                  await request(`/contract-pricing/candidates/${c.candidate_id}/reject?dispute_id=${disputeId}`, { method: "POST" });
-                  await loadAll();
-                })}>Reject</button>
-              </> : "—"}</td>
-            </tr>)}</tbody>
-          </table>
-        </div>
-      )}
-
-      {claimDocs.length > 0 ? (
-        <form className="claim-action-form" onSubmit={(event) => {
-          event.preventDefault();
-          runAction("verify-canonical", async () => {
-            await request(`/contract-pricing/canonical-claims/${claim.canonical_claim_id}/benchmarks/verify`, {
-              method: "POST",
-              body: {
-                source_document_id: docId,
-                service_code: serviceCode.trim(),
-                expected_allowed_amount: expectedAmount.trim(),
-                effective_from: effectiveFrom,
-              },
-            });
-            setExpectedAmount("");
-            await loadAll();
-          });
-        }}>
-          <label htmlFor="a11-doc">Source contract document</label>
-          <select id="a11-doc" value={docId} onChange={(e) => setDocId(e.target.value)} disabled={Boolean(busy)}>
-            {claimDocs.map((d) => <option key={d.document_id} value={d.document_id}>{d.document_name} ({humanize(d.document_type)})</option>)}
-          </select>
-          <label htmlFor="a11-code">Service code</label>
-          <input id="a11-code" value={serviceCode} onChange={(e) => setServiceCode(e.target.value)} placeholder="e.g. 99214" required disabled={Boolean(busy)} />
-          <label htmlFor="a11-rate">Contracted allowed amount ({currency || "USD"})</label>
-          <input id="a11-rate" type="number" step="0.01" min="0.01" value={expectedAmount} onChange={(e) => setExpectedAmount(e.target.value)} placeholder="e.g. 1200.00" required disabled={Boolean(busy)} />
-          <label htmlFor="a11-date">Effective from</label>
-          <input id="a11-date" type="date" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} required disabled={Boolean(busy)} />
-          <button className="primary-action" type="submit" disabled={Boolean(busy) || !docId || !serviceCode.trim() || !expectedAmount.trim()}>
-            {busy === "verify-canonical" ? "Verifying..." : "Verify contract benchmark"}
-          </button>
-        </form>
-      ) : !hasVerified && (
-        <p className="analysis-result-note">
-          Upload a contract or fee-schedule document in Stage 1 (Documents) to verify a benchmark directly on this claim{disputeId ? ", or review dispute candidates above" : ""}.
-        </p>
-      )}
-      {pendingCandidates.length > 0 && <p className="analysis-result-note">{pendingCandidates.length} dispute candidate(s) awaiting human verification.</p>}
-    </section>
-
-    <section className="queue-panel claim-panel" aria-label="Underpayment detection">
+    {tab === contractTab && <section className="queue-panel claim-panel contract-pricing" aria-label="Contract and pricing">
       <div className="claim-panel-heading">
-        <div className="claim-panel-title-group">
-          <h2>Underpayment detection (A03)</h2>
-          {underpayment && <span className="claim-badge completed">{humanize(underpayment.assessment_status)}</span>}
-        </div>
-        {analysisId ? (
-          <button className="primary-action" type="button" disabled={Boolean(busy)} onClick={() => runAction("a03", async () => {
-            const res = await request(`/canonical-analysis/${analysisId}/underpayment`, {
-              method: "POST",
-              body: {},
-            });
-            setUnderpayment(res);
-          })}>{busy === "a03" ? "Running check..." : underpayment ? "Re-run underpayment check" : "Run underpayment check"}</button>
-        ) : (
-          <button type="button" onClick={onGoToStage1}>Go to Claim &amp; Analysis</button>
-        )}
+        <h2>Contract &amp; Pricing</h2>
+        <button className="primary-action" type="button" disabled={busy || loading || Boolean(candidate)} onClick={() => act(async () => {
+          if (disputeId) {
+            await request("/contract-pricing/analyze", { method: "POST", body: { dispute_id: disputeId } });
+            reload();
+          } else reload();
+        })}>{busy && !candidate ? "Working…" : result ? "Find pricing candidates again" : "Find pricing candidates"}</button>
       </div>
-      {!analysisId ? (
-        <p className="analysis-result-note">Run Claim Analysis (A02) in Stage 1 first before running underpayment detection.</p>
-      ) : !underpayment ? (
-        <p className="analysis-result-note">Click <strong>Run underpayment check</strong> to compare the saved A02 result against verified contract benchmarks.</p>
-      ) : (
-        <div className="analysis-result">
-          <ul className="analysis-checklist">
-            <li>
-              <span className="analysis-check-icon is-ok" aria-hidden="true">✓</span>
-              <span>Status: <strong>{humanize(underpayment.assessment_status)}</strong> · Version {underpayment.assessment_version}</span>
-            </li>
-            <li>
-              <span className={`analysis-check-icon ${Number(underpayment.total_potential_underpayment) > 0 ? "is-warn" : "is-ok"}`} aria-hidden="true">{Number(underpayment.total_potential_underpayment) > 0 ? "!" : "✓"}</span>
-              <span>Total potential underpayment: <strong>{money(underpayment.total_potential_underpayment ?? 0, a03Currency)}</strong></span>
-            </li>
-            {underpayment.summary && <li>
-              <span className="analysis-check-icon is-info" aria-hidden="true">•</span>
-              <span>{underpayment.summary}</span>
-            </li>}
-          </ul>
-          {underpayment.findings?.length > 0 && (
-            <div className="queue-table" tabIndex={0} role="region" aria-label="Underpayment findings">
-              <table>
-                <thead><tr><th scope="col">Line</th><th scope="col">Finding</th><th scope="col">Expected</th><th scope="col">Actual paid</th><th scope="col">Variance</th></tr></thead>
-                <tbody>{underpayment.findings.map((f) => <tr key={f.finding_id}>
-                  <th scope="row">{f.line_number ?? "Claim"}</th>
-                  <td><strong>{humanize(f.finding_type)}</strong><p className="finding-note">{f.explanation}</p></td>
-                  <td>{money(f.expected_allowed_amount, f.currency || a03Currency)}</td>
-                  <td>{money(f.actual_paid_amount, f.currency || a03Currency)}</td>
-                  <td>{money(f.potential_underpayment_amount, f.currency || a03Currency)}</td>
-                </tr>)}</tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-    </section>
-
-    <section className="queue-panel claim-panel" aria-label="CARC and RARC interpretation">
-      <div className="claim-panel-heading">
-        <div className="claim-panel-title-group">
-          <h2>Adjustment &amp; denial context (A04)</h2>
-          {carcResult && <span className="claim-badge completed">{humanize(carcResult.assessment_status)}</span>}
-        </div>
-        <button className="primary-action" type="button" disabled={Boolean(busy)} onClick={() => runAction("a04", async () => {
-          const fin = analysis?.financial;
-          const res = await request(`/carc-rarc/claims/${claim.canonical_claim_id}`, {
-            method: "POST",
-            body: {
-              claim_id: claim.canonical_claim_id,
-              carc_codes: remCodes.carc,
-              rarc_codes: remCodes.rarc,
-              billed_amount: fin?.billed_amount_effective ?? null,
-              allowed_amount: fin?.allowed_amount_effective ?? null,
-              paid_amount: fin?.paid_amount_effective ?? null,
-            },
-          });
-          setCarcResult(res);
-        })}>{busy === "a04" ? "Interpreting..." : carcResult ? "Re-interpret codes" : "Interpret CARC/RARC"}</button>
-      </div>
-      {!carcResult ? (
-        <p className="analysis-result-note">
-          {remCodes.carc.length || remCodes.rarc.length
-            ? `Found ${remCodes.carc.length} CARC and ${remCodes.rarc.length} RARC code(s) on the active remittance. Click Interpret CARC/RARC to explain them.`
-            : "Click Interpret CARC/RARC to analyze any adjustment or denial codes for this claim."}
-        </p>
-      ) : a04Codes.length === 0 ? (
-        <p className="analysis-result-note">No CARC or RARC adjustment codes were reported for interpretation.</p>
-      ) : (
-        <div className="queue-table" tabIndex={0} role="region" aria-label="CARC and RARC interpretations">
-          <table>
-            <thead><tr><th scope="col">Code</th><th scope="col">Category</th><th scope="col">Meaning</th><th scope="col">Recommended action</th></tr></thead>
-            <tbody>{a04Codes.map((item, idx) => <tr key={`${item.code_type}-${item.code}-${idx}`}>
-              <th scope="row">{item.code_type} {item.code}</th>
-              <td>{humanize(item.denial_category)}</td>
-              <td>{item.plain_language_meaning}</td>
-              <td>{item.actionable_next_step}</td>
-            </tr>)}</tbody>
-          </table>
-        </div>
-      )}
-    </section>
+      <dl className="claim-facts contract-claim-context">
+        <div><dt>Claim</dt><dd>{claim.external_claim_id || claim.source_claim_id || claim.canonical_claim_id}</dd></div>
+        <div><dt>Payer</dt><dd>{payerName || "Unavailable"}</dd></div>
+        <div><dt>Provider</dt><dd>{providerName || "Unavailable"}</dd></div>
+        <div><dt>Service date</dt><dd>{serviceDate}</dd></div>
+      </dl>
+      {result && !pricingRows.length && <div className="contract-empty">
+        <h3>No pricing candidates found</h3>
+        <p>{result.limitations?.[0] || "Check that the relevant contract is available, then run the search again."}</p>
+        <button className="text-action" type="button" disabled={busy} onClick={onOpenDocuments}>Go to Documents</button>
+      </div>}
+      {pricingRows.length > 0 && <DetailsList title="Contract review notes" items={result?.limitations} />}
+      {verifiedBenchmarks.length > 0 && <div className="contract-verified">
+        {verifiedBenchmarks.map((benchmark) => <p key={benchmark.benchmark_id} role="status">
+          <strong>{benchmark.expected_amount_basis?.trim().toUpperCase() === "PER_SERVICE_LINE" ? "Verified benchmark" : "Historical benchmark · unsupported amount basis"}</strong> · {benchmark.service_code} · {money(benchmark.expected_allowed_amount, benchmark.currency)} · Effective {benchmark.effective_from}
+        </p>)}
+        {verifiedBenchmarks.some((benchmark) => benchmark.expected_amount_basis?.trim().toUpperCase() !== "PER_SERVICE_LINE") &&
+          <button className="text-action" type="button" onClick={onOpenDocuments}>Upload a whole-line contract source</button>}
+        <button className="text-action" type="button" disabled={busy} onClick={() => selectTab(paymentTab)}>Go to Payment Variance</button>
+      </div>}
+      {pricingRows.length > 0 && <div className="queue-table" tabIndex={0} role="region" aria-label="Pricing candidates">
+        <table>
+          <thead><tr>{["Candidate", "Source", "Review status", "Actions"].map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
+          <tbody>{pricingRows.map(({ item, codes, hasAmount }) => <tr key={item.candidate_id}>
+            <th scope="row">{humanize(item.term_kind)}{item.candidate_value && <p>{item.candidate_value}</p>}{codes.length > 0 && <small>Claim service {codes.join(", ")}</small>}</th>
+            <td><details open={hasAmount && codes.length > 0 ? true : undefined}><summary>{item.file_name || item.document_id}{item.page_number && ` · Page ${item.page_number}`}</summary><blockquote>{item.source_text}</blockquote></details></td>
+            <td><span className={`claim-badge contract-status ${item.review_status?.toLowerCase() || ""}`}>{humanize(item.review_status)}</span></td>
+            <td>{item.review_status === "PENDING_REVIEW" && <>
+              {(!scanningClaim || (hasAmount && (codes.length > 0 || !serviceCodes.length)))
+                ? <button type="button" className="text-action" disabled={busy} onClick={() => openCandidate(item)}>Review for verification</button>
+                : <span>Reference only</span>}
+              {disputeId && <button type="button" className="text-action" disabled={busy} onClick={() => act(async () => {
+                await request(`/contract-pricing/candidates/${item.candidate_id}/reject?dispute_id=${disputeId}`, { method: "POST" });
+                setCandidate(null);
+                reload();
+              })}>Reject</button>}
+            </>}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+      {candidate && <BenchmarkForm key={candidate.candidate_id} candidate={candidate} documentRun={documentRun} payerName={payerName} payerIdentifier={result?.payer_identifier} serviceCodes={candidateCodes} busy={busy} error={actionError} onCancel={() => {
+        setCandidate(null);
+        setActionError("");
+      }} onVerify={(values) => act(async () => {
+        if (disputeId) {
+          const response = await request("/contract-pricing/benchmarks/verify", { method: "POST", body: {
+            ...values, dispute_id: disputeId, candidate_id: candidate.candidate_id,
+          } });
+          setVerifiedBenchmark(response.benchmark);
+          reload();
+        } else {
+          await request(claimPricingPath + "/benchmarks/verify", { method: "POST", body: {
+            ...values, source_document_id: candidate.document_id, candidate_id: candidate.candidate_id,
+          } });
+          reload();
+        }
+        setCandidate(null);
+      })} />}
+    </section>}
   </>;
 }

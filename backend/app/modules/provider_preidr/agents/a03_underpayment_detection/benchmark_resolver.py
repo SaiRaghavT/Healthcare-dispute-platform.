@@ -649,6 +649,13 @@ def resolve_benchmarks(
             if provider_specific
             else payer_wide
         )
+        # Whole-line rates are comparable within the established provider
+        # scope. Preserve the engine's diagnostic when none are comparable.
+        comparable = [
+            benchmark for benchmark in preferred_candidates
+            if benchmark.expected_amount_basis.strip().upper() == "PER_SERVICE_LINE"
+        ]
+        preferred_candidates = comparable or preferred_candidates
 
         if len(preferred_candidates) == 1:
 

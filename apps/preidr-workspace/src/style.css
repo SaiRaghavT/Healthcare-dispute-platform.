@@ -1824,6 +1824,48 @@ label {
 .document-list .queue-table { margin-top: 1rem; }
 .document-list .queue-table .text-action { display: block; min-height: 0; padding: .2rem 0; text-align: left; }
 .document-processing { white-space: nowrap; }
+.document-processing.failed { color: #991b1b; background: #fee2e2; }
+.document-processing.partial { color: #92400e; background: #fff7ed; }
+.benchmark-fields { display: grid; gap: .75rem; border: 0; padding: 0; margin: 0; min-width: 0; }
+.benchmark-fields label { display: grid; gap: .3rem; }
+.benchmark-fields label[hidden] { display: none; }
+.benchmark-summary { margin-bottom: 1rem; }
+.benchmark-fields label:has(input[type="checkbox"]) { display: flex; align-items: center; }
+.contract-claim-context { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .75rem; margin: 0; }
+.contract-claim-context div, .contract-claim-context div:last-child { grid-template-columns: minmax(0, 1fr); border: 1px solid var(--line); padding: .75rem; border-radius: .65rem; font-weight: inherit; }
+.contract-claim-context dt { color: var(--dim); }
+.contract-claim-context dd { overflow-wrap: anywhere; }
+.contract-empty, .contract-verified { border: 1px solid var(--line); background: var(--bg); border-radius: .75rem; padding: 1rem; }
+.contract-empty h3, .contract-verified p { margin: 0 0 .5rem; }
+.contract-status.pending_review { color: #92400e; background: #fff7ed; }
+.contract-status.verified { color: #166534; background: #dcfce7; }
+.contract-status.rejected { color: #991b1b; background: #fee2e2; }
+.contract-status.stale { color: var(--dim); background: var(--bg); }
+.payment-variance { display: grid; gap: 1rem; }
+.payment-variance > *, .payment-overview > * { min-width: 0; }
+.payment-header, .payment-outcome-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .65rem 1rem; }
+.payment-header h2, .payment-outcome-heading h3, .payment-result h3 { margin: 0; }
+.payment-header p { margin: .35rem 0 0; color: var(--dim); }
+.payment-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr)); gap: 1rem; }
+.payment-outcome { background: var(--tint); }
+.payment-value { display: block; margin-top: .65rem; color: var(--accent); font-size: clamp(1.6rem, 3vw, 2.5rem); line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.payment-outcome p, .payment-remittance p { margin: .65rem 0; }
+.payment-version { color: var(--dim); font-size: .85rem; }
+.payment-status { background: var(--surface); }
+.payment-status.partial, .payment-status.insufficient_data { color: #854d0e; background: #fef3c7; }
+.payment-status.failed { color: #991b1b; background: #fee2e2; }
+.payment-amounts { display: grid; margin: .65rem 0; }
+.payment-amounts > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .35rem 1rem; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.payment-amounts dt { color: var(--dim); }
+.payment-amounts dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.payment-result { display: grid; gap: .85rem; }
+.payment-result td p { margin: .3rem 0; }
+.payment-result td:nth-child(-n+5) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.payment-source { overflow-wrap: anywhere; }
+.payment-service-code { display: block; margin-top: .25rem; color: var(--dim); font-weight: 500; }
+.benchmark-drawer.document-drawer { width: min(36rem, 100%); }
+.benchmark-source { margin: 0 0 1rem; padding: 1rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--bg); overflow-wrap: anywhere; }
+.benchmark-source blockquote { margin: .5rem 0 0; white-space: pre-wrap; }
 .document-new { background: var(--tint); }
 .document-drawer { inset: 0 0 0 auto; width: min(30rem, 100%); height: 100%; max-height: none; max-width: none; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--line); color: var(--ink); background: var(--surface); box-shadow: -12px 0 36px #101b3926; }
 .document-drawer::backdrop { background: #1c276240; }
@@ -1871,6 +1913,10 @@ label {
 .document-field-details { margin-top: 1.25rem; }
 .document-review-warnings, .document-field-details .review-warning { padding: .65rem .85rem; border-radius: .55rem; }
 .document-review-warnings { padding-left: 1.8rem; color: var(--dim); background: var(--bg); }
+.document-contract-highlights { margin-block: 1rem; padding: .85rem; background: var(--bg); border: 1px solid var(--line); border-radius: .55rem; }
+.document-contract-highlights h4 { margin: 0 0 .55rem; }
+.document-contract-highlights ul { margin: 0; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
+.document-contract-highlights li + li { margin-top: .35rem; }
 .document-review .review-warning { color: #92400e; background: #fff7ed; }
 @keyframes reveal {
   from {
