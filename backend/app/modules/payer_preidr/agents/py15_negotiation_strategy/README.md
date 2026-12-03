@@ -57,3 +57,23 @@ PY-15 preserves upstream human-review and escalation findings and adds reasons f
 - **PIDR-P-FR-031:** response fields explicitly deny automatic approval, offer submission, IDR submission, and payment authorization.
 
 No PRD document was found separately in the checkout; the mapping follows requirements stated in the implementation task. See [DESIGN.md](DESIGN.md) and [REGULATORY_SOURCES.md](REGULATORY_SOURCES.md).
+
+## Trusted and operational development paths
+
+`run_scoped_py15` is an opt-in read-only integration path. Server providers authenticate canonical
+payer/provider ownership, exact claim/line/cycle scope, evidence visibility and six protected upstream
+assessments, including the governed PY-13 handling tier and its matching upstream dependencies.
+`run_governed_py15` adds independently approved/released negotiation policy bundles, applicability,
+source integrity, supersession and replayable immutable evaluations. Provider labels and client
+approval flags never establish trust. The production registry remains empty.
+
+The protected `/api/v1/py15` application records assessments, sessions, rounds, offers, counteroffers,
+concession evaluations, independent human decisions, communication references and human-reported
+outcomes. Current database grants, trusted providers, CAS tokens, idempotency keys and current evidence
+are required. It has no external sending, settlement, payment or IDR submission integration.
+Money is retained as exact Decimal values in immutable tagged snapshots and emitted as JSON strings.
+
+See [STAGE5A_PERSISTENCE_DESIGN.md](STAGE5A_PERSISTENCE_DESIGN.md) and
+[the development handoff](../../../../../../docs/PY15_DEVELOPMENT_HANDOFF.md) for API contracts,
+verification results and production prerequisites. Migrations support disposable SQLite and
+offline PostgreSQL DDL only; live PostgreSQL Stage 5C remains deferred.

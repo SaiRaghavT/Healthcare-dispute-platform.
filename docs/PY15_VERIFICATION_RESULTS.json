@@ -1,0 +1,528 @@
+{
+  "verified_on": "2026-12-02",
+  "timezone": "Asia/Calcutta",
+  "branch": "feature/pre-idr-payer-engine",
+  "git_head": "9a8e519f4172169cfde072f4d7058264bf6867ca",
+  "collected": 2497,
+  "files": 77,
+  "counts": {
+    "passed": 2364,
+    "skipped": 133,
+    "failed": 0,
+    "errors": 0
+  },
+  "coverage_complete": true,
+  "repeated_xml_cases_not_counted": 2,
+  "node_identity_rule": "Generated UUID literals in parameter IDs normalized; case multiplicity preserved.",
+  "manifest_sha256": "f0069d43f0c628d5d483531c5a7e5255b1744fc49e597788f977e9dadc87e19d",
+  "partitions": {
+    "legacy_py15_py16_orchestrator": {
+      "passed": 148
+    },
+    "scoped_and_governance": {
+      "passed": 63
+    },
+    "stage5a_contracts": {
+      "passed": 15
+    },
+    "stage5b_api_storage": {
+      "passed": 53
+    },
+    "stage6_e2e": {
+      "passed": 12
+    },
+    "remaining_backend": {
+      "passed": 2073,
+      "skipped": 133
+    }
+  },
+  "sources": [
+    {
+      "kind": "pytest_junit_xml",
+      "report": "py15_stage5b_compatibility.xml",
+      "sha256": "d88b7724acc2ee5e7dee24c3e57076ce1954333be8d40ffd0e7fe0ab2572ee3c",
+      "counts": {
+        "passed": 148
+      }
+    },
+    {
+      "kind": "pytest_junit_xml",
+      "report": "py15_stage5b_policy_storage.xml",
+      "sha256": "2f88d63feb9fb3722a75ae0d64bfba9c40d283e96a7d54c0c65349c42711a348",
+      "counts": {
+        "passed": 12
+      }
+    },
+    {
+      "kind": "pytest_junit_xml",
+      "report": "py15_stage5b_api_final.xml",
+      "sha256": "a5832cd1b8de310e911fed28ef0d5061ede5896eea38e91caa227ca564fd465b",
+      "counts": {
+        "passed": 40
+      }
+    },
+    {
+      "kind": "pytest_junit_xml",
+      "report": "py15_stage5b_read_clock.xml",
+      "sha256": "9e72cdefb860fbcf8d5e8799bbdb6a73ca4ca6cbbb997590cacf532947a7674a",
+      "counts": {
+        "passed": 1
+      }
+    },
+    {
+      "kind": "pytest_junit_xml",
+      "report": "py15_stage5b_replay_clock.xml",
+      "sha256": "d3abec1e2796e44e715c1b0084f2e108f536ea5a960b2edfe316db89f49cb447",
+      "counts": {
+        "passed": 2
+      }
+    },
+    {
+      "kind": "pytest_junit_xml",
+      "report": "py15_stage6_backend.xml",
+      "sha256": "a2e819079562388f1b2da09aef35e74bf00c0cf997e07bd6a7582e4ae07c6050",
+      "counts": {
+        "passed": 2073,
+        "skipped": 133
+      }
+    },
+    {
+      "kind": "pytest_junit_xml",
+      "report": "py15_stage6_e2e_final.xml",
+      "sha256": "486b30941590484c0cfe6837b90ade6308da513bd90cf2442ae2755db058c179",
+      "counts": {
+        "passed": 12
+      }
+    },
+    {
+      "kind": "observed_focused_pytest_output",
+      "files": [
+        "backend/tests/test_py15_scoped_integration.py",
+        "backend/tests/test_py15_rule_governance.py"
+      ],
+      "summary": "63 passed, 3 warnings in 41.75s",
+      "counts": {
+        "passed": 63
+      }
+    },
+    {
+      "kind": "observed_focused_pytest_output",
+      "files": [
+        "backend/tests/test_py15_stage5a_contracts.py"
+      ],
+      "summary": "15 passed in 2.08s",
+      "counts": {
+        "passed": 15
+      }
+    }
+  ],
+  "counts_by_file": {
+    "backend/tests/test_payer_preidr_api.py": {
+      "passed": 3
+    },
+    "backend/tests/test_payer_preidr_orchestrator.py": {
+      "passed": 16
+    },
+    "backend/tests/test_py05_document_ingestion_schemas.py": {
+      "passed": 13
+    },
+    "backend/tests/test_py05_end_to_end.py": {
+      "passed": 21
+    },
+    "backend/tests/test_py05_langgraph_integration.py": {
+      "passed": 42
+    },
+    "backend/tests/test_py05_metadata_reconciliation.py": {
+      "passed": 48
+    },
+    "backend/tests/test_py05_pdf_extraction.py": {
+      "passed": 8
+    },
+    "backend/tests/test_py05_qpa_evidence_assessment.py": {
+      "passed": 32
+    },
+    "backend/tests/test_py05_qpa_field_identifier.py": {
+      "passed": 11
+    },
+    "backend/tests/test_py05_qpa_field_normalizer.py": {
+      "passed": 20
+    },
+    "backend/tests/test_py05_qpa_field_validator.py": {
+      "passed": 41
+    },
+    "backend/tests/test_py05_qpa_human_review.py": {
+      "passed": 66
+    },
+    "backend/tests/test_py05_qpa_result_assembly.py": {
+      "passed": 66
+    },
+    "backend/tests/test_py05_qpa_validation.py": {
+      "passed": 22
+    },
+    "backend/tests/test_py07_candidate_pathways.py": {
+      "passed": 40
+    },
+    "backend/tests/test_py07_canonical_alignment.py": {
+      "passed": 19
+    },
+    "backend/tests/test_py07_canonical_migrations.py": {
+      "passed": 4,
+      "skipped": 1
+    },
+    "backend/tests/test_py07_controlled_execution.py": {
+      "passed": 30
+    },
+    "backend/tests/test_py07_data_preparation.py": {
+      "passed": 71
+    },
+    "backend/tests/test_py07_database_routing.py": {
+      "passed": 26
+    },
+    "backend/tests/test_py07_eligibility_pathway.py": {
+      "passed": 18
+    },
+    "backend/tests/test_py07_end_to_end.py": {
+      "passed": 18
+    },
+    "backend/tests/test_py07_grant_administration.py": {
+      "passed": 19
+    },
+    "backend/tests/test_py07_grant_migration.py": {
+      "passed": 3
+    },
+    "backend/tests/test_py07_human_review.py": {
+      "passed": 73
+    },
+    "backend/tests/test_py07_isolated_routing.py": {
+      "passed": 35
+    },
+    "backend/tests/test_py07_migrations.py": {
+      "passed": 2
+    },
+    "backend/tests/test_py07_postgres_authorization.py": {
+      "skipped": 15
+    },
+    "backend/tests/test_py07_restored_clone.py": {
+      "skipped": 12
+    },
+    "backend/tests/test_py07_rule_governance.py": {
+      "passed": 71
+    },
+    "backend/tests/test_py07_safe_locking.py": {
+      "passed": 7,
+      "skipped": 24
+    },
+    "backend/tests/test_py07_safety_remediation.py": {
+      "passed": 130
+    },
+    "backend/tests/test_py07_secure_api.py": {
+      "passed": 61
+    },
+    "backend/tests/test_py07_source_adapters.py": {
+      "passed": 39
+    },
+    "backend/tests/test_py07_trusted_authentication.py": {
+      "passed": 35
+    },
+    "backend/tests/test_py08_deadline_compliance.py": {
+      "passed": 29
+    },
+    "backend/tests/test_py08_end_to_end.py": {
+      "passed": 20
+    },
+    "backend/tests/test_py08_event_lifecycle.py": {
+      "passed": 20
+    },
+    "backend/tests/test_py08_postgres_runtime.py": {
+      "skipped": 46
+    },
+    "backend/tests/test_py08_protected_api.py": {
+      "passed": 59
+    },
+    "backend/tests/test_py08_rule_governance.py": {
+      "passed": 93
+    },
+    "backend/tests/test_py08_safety_remediation.py": {
+      "passed": 98
+    },
+    "backend/tests/test_py08_storage_migrations.py": {
+      "passed": 16
+    },
+    "backend/tests/test_py11_batching.py": {
+      "passed": 34
+    },
+    "backend/tests/test_py11_isolation_tooling.py": {
+      "passed": 53
+    },
+    "backend/tests/test_py11_postgres_runtime.py": {
+      "skipped": 35
+    },
+    "backend/tests/test_py11_protected_api.py": {
+      "passed": 68
+    },
+    "backend/tests/test_py11_rule_governance.py": {
+      "passed": 73
+    },
+    "backend/tests/test_py11_safety_remediation.py": {
+      "passed": 79
+    },
+    "backend/tests/test_py11_scoped_integration.py": {
+      "passed": 67
+    },
+    "backend/tests/test_py11_storage_migrations.py": {
+      "passed": 15
+    },
+    "backend/tests/test_py12_end_to_end.py": {
+      "passed": 12
+    },
+    "backend/tests/test_py12_financial_exposure.py": {
+      "passed": 16
+    },
+    "backend/tests/test_py12_persistence_and_review_contracts.py": {
+      "passed": 3
+    },
+    "backend/tests/test_py12_protected_api.py": {
+      "passed": 2
+    },
+    "backend/tests/test_py12_rule_governance.py": {
+      "passed": 9
+    },
+    "backend/tests/test_py12_safety_remediation.py": {
+      "passed": 13
+    },
+    "backend/tests/test_py12_scoped_integration.py": {
+      "passed": 9
+    },
+    "backend/tests/test_py12_stage5b_remediation.py": {
+      "passed": 40
+    },
+    "backend/tests/test_py12_storage_migrations.py": {
+      "passed": 4
+    },
+    "backend/tests/test_py13_dispute_triage.py": {
+      "passed": 15
+    },
+    "backend/tests/test_py13_end_to_end.py": {
+      "passed": 9
+    },
+    "backend/tests/test_py13_protected_api.py": {
+      "passed": 5
+    },
+    "backend/tests/test_py13_rule_governance.py": {
+      "passed": 12
+    },
+    "backend/tests/test_py13_safety_remediation.py": {
+      "passed": 47
+    },
+    "backend/tests/test_py13_scoped_integration.py": {
+      "passed": 51
+    },
+    "backend/tests/test_py13_stage5a_contracts.py": {
+      "passed": 4
+    },
+    "backend/tests/test_py13_storage_migrations.py": {
+      "passed": 4
+    },
+    "backend/tests/test_py15_end_to_end.py": {
+      "passed": 12
+    },
+    "backend/tests/test_py15_negotiation_strategy.py": {
+      "passed": 43
+    },
+    "backend/tests/test_py15_protected_api.py": {
+      "passed": 42
+    },
+    "backend/tests/test_py15_rule_governance.py": {
+      "passed": 18
+    },
+    "backend/tests/test_py15_safety_remediation.py": {
+      "passed": 62
+    },
+    "backend/tests/test_py15_scoped_integration.py": {
+      "passed": 45
+    },
+    "backend/tests/test_py15_stage5a_contracts.py": {
+      "passed": 15
+    },
+    "backend/tests/test_py15_storage_migrations.py": {
+      "passed": 11
+    },
+    "backend/tests/test_py16_idr_readiness.py": {
+      "passed": 27
+    }
+  },
+  "skipped_tests": [
+    "backend/tests/test_py07_canonical_migrations.py::test_live_isolated_postgres_migrations_runtime_and_immutability",
+    "backend/tests/test_py07_postgres_authorization.py::test_pg_admin_provisions_workflow_and_pending_review",
+    "backend/tests/test_py07_postgres_authorization.py::test_pg_audit_failure_rolls_back_grant_change",
+    "backend/tests/test_py07_postgres_authorization.py::test_pg_authorization_table_constraints_indexes_and_trigger",
+    "backend/tests/test_py07_postgres_authorization.py::test_pg_competing_grant_revisions_have_one_winner",
+    "backend/tests/test_py07_postgres_authorization.py::test_pg_concurrent_identical_grant_requests_are_idempotent",
+    "backend/tests/test_py07_postgres_authorization.py::test_pg_existing_read_only_identity_denies_updates[pre_idr_payer.py07_access_grants-active]",
+    "backend/tests/test_py07_postgres_authorization.py::test_pg_existing_read_only_identity_denies_updates[public.dispute_case-dispute_id]",
+    "backend/tests/test_py07_postgres_authorization.py::test_pg_existing_read_only_identity_denies_updates[public.dispute_claim-dispute_id]",
+    "backend/tests/test_py07_postgres_authorization.py::test_pg_existing_read_only_identity_denies_updates[public.dispute_line_item-dispute_id]",
+    "backend/tests/test_py07_postgres_authorization.py::test_pg_grant_audit_is_immutable[delete]",
+    "backend/tests/test_py07_postgres_authorization.py::test_pg_grant_audit_is_immutable[update]",
+    "backend/tests/test_py07_postgres_authorization.py::test_pg_invalid_dispute_fk_is_rejected",
+    "backend/tests/test_py07_postgres_authorization.py::test_pg_nonadmin_and_wrong_dispute_denied",
+    "backend/tests/test_py07_postgres_authorization.py::test_pg_read_only_identity_can_use_lock_without_update_grants",
+    "backend/tests/test_py07_postgres_authorization.py::test_pg_retry_revocation_and_audit_integrity",
+    "backend/tests/test_py07_restored_clone.py::test_01_canonical_assessment_candidate_and_pending_review_persist",
+    "backend/tests/test_py07_restored_clone.py::test_02_provenance_versions_and_snapshot_readback",
+    "backend/tests/test_py07_restored_clone.py::test_03_missing_and_invalid_tokens_are_denied",
+    "backend/tests/test_py07_restored_clone.py::test_04_dispute_grants_and_body_identity_cannot_be_bypassed",
+    "backend/tests/test_py07_restored_clone.py::test_05_workflow_retries_are_idempotent",
+    "backend/tests/test_py07_restored_clone.py::test_06_claim_and_line_heads_are_independent",
+    "backend/tests/test_py07_restored_clone.py::test_07_transitions_never_fabricate_completion",
+    "backend/tests/test_py07_restored_clone.py::test_08_concurrent_review_updates_have_one_winner",
+    "backend/tests/test_py07_restored_clone.py::test_09_concurrent_identical_retry_has_one_revision",
+    "backend/tests/test_py07_restored_clone.py::test_10_audit_failure_rolls_back_entire_workflow",
+    "backend/tests/test_py07_restored_clone.py::test_11_immutable_tables_reject_update_and_delete",
+    "backend/tests/test_py07_restored_clone.py::test_12_canonical_parent_foreign_key_is_enforced",
+    "backend/tests/test_py07_safe_locking.py::test_pg_assessment_and_pending_review_preserve_scope",
+    "backend/tests/test_py07_safe_locking.py::test_pg_concurrent_retries_produce_one_assessment",
+    "backend/tests/test_py07_safe_locking.py::test_pg_concurrent_review_cas_has_one_winner",
+    "backend/tests/test_py07_safe_locking.py::test_pg_different_dispute_lock_is_independent",
+    "backend/tests/test_py07_safe_locking.py::test_pg_existing_read_only_role_can_authorize_without_update_rights",
+    "backend/tests/test_py07_safe_locking.py::test_pg_grant_revocation_is_serialized[False]",
+    "backend/tests/test_py07_safe_locking.py::test_pg_grant_revocation_is_serialized[True]",
+    "backend/tests/test_py07_safe_locking.py::test_pg_immutable_records_reject_owner_updates[PY07Assessment-id]",
+    "backend/tests/test_py07_safe_locking.py::test_pg_immutable_records_reject_owner_updates[PY07AuditEvent-id]",
+    "backend/tests/test_py07_safe_locking.py::test_pg_immutable_records_reject_owner_updates[PY07CandidateResult-assessment_id]",
+    "backend/tests/test_py07_safe_locking.py::test_pg_immutable_records_reject_owner_updates[PY07ReviewRevision-review_id]",
+    "backend/tests/test_py07_safe_locking.py::test_pg_missing_hook_fails_closed_and_ddl_rolls_back",
+    "backend/tests/test_py07_safe_locking.py::test_pg_processing_failure_rolls_back_snapshots_and_audits",
+    "backend/tests/test_py07_safe_locking.py::test_pg_transaction_locks_release_on_completion[commit]",
+    "backend/tests/test_py07_safe_locking.py::test_pg_transaction_locks_release_on_completion[rollback]",
+    "backend/tests/test_py07_safe_locking.py::test_pg_trigger_installation_is_idempotent",
+    "backend/tests/test_py07_safe_locking.py::test_pg_unauthorized_updates_are_denied_even_without_matching_rows[DELETE-pre_idr_payer.py07_access_grants-active]",
+    "backend/tests/test_py07_safe_locking.py::test_pg_unauthorized_updates_are_denied_even_without_matching_rows[DELETE-public.dispute_case-dispute_id]",
+    "backend/tests/test_py07_safe_locking.py::test_pg_unauthorized_updates_are_denied_even_without_matching_rows[DELETE-public.dispute_claim-dispute_id]",
+    "backend/tests/test_py07_safe_locking.py::test_pg_unauthorized_updates_are_denied_even_without_matching_rows[DELETE-public.dispute_line_item-dispute_id]",
+    "backend/tests/test_py07_safe_locking.py::test_pg_unauthorized_updates_are_denied_even_without_matching_rows[UPDATE-pre_idr_payer.py07_access_grants-active]",
+    "backend/tests/test_py07_safe_locking.py::test_pg_unauthorized_updates_are_denied_even_without_matching_rows[UPDATE-public.dispute_case-dispute_id]",
+    "backend/tests/test_py07_safe_locking.py::test_pg_unauthorized_updates_are_denied_even_without_matching_rows[UPDATE-public.dispute_claim-dispute_id]",
+    "backend/tests/test_py07_safe_locking.py::test_pg_unauthorized_updates_are_denied_even_without_matching_rows[UPDATE-public.dispute_line_item-dispute_id]",
+    "backend/tests/test_py08_postgres_runtime.py::test_advisory_lock_and_grant_revocation_serialization",
+    "backend/tests/test_py08_postgres_runtime.py::test_audit_insert_failure_rolls_back_every_record_and_head[False]",
+    "backend/tests/test_py08_postgres_runtime.py::test_audit_insert_failure_rolls_back_every_record_and_head[True]",
+    "backend/tests/test_py08_postgres_runtime.py::test_authentication_revocation_and_py07_grants_do_not_confer_py08_access",
+    "backend/tests/test_py08_postgres_runtime.py::test_canonical_preservation_and_inconsistent_line_ownership",
+    "backend/tests/test_py08_postgres_runtime.py::test_concurrent_requests_and_cas[different-keys]",
+    "backend/tests/test_py08_postgres_runtime.py::test_concurrent_requests_and_cas[revisions]",
+    "backend/tests/test_py08_postgres_runtime.py::test_concurrent_requests_and_cas[same-key]",
+    "backend/tests/test_py08_postgres_runtime.py::test_database_immutability_even_with_owner_credentials[DELETE-PY08Assessment]",
+    "backend/tests/test_py08_postgres_runtime.py::test_database_immutability_even_with_owner_credentials[DELETE-PY08AuditEvent]",
+    "backend/tests/test_py08_postgres_runtime.py::test_database_immutability_even_with_owner_credentials[DELETE-PY08DeadlineResult]",
+    "backend/tests/test_py08_postgres_runtime.py::test_database_immutability_even_with_owner_credentials[DELETE-PY08EventSnapshot]",
+    "backend/tests/test_py08_postgres_runtime.py::test_database_immutability_even_with_owner_credentials[TRUNCATE-PY08Assessment]",
+    "backend/tests/test_py08_postgres_runtime.py::test_database_immutability_even_with_owner_credentials[TRUNCATE-PY08AuditEvent]",
+    "backend/tests/test_py08_postgres_runtime.py::test_database_immutability_even_with_owner_credentials[TRUNCATE-PY08DeadlineResult]",
+    "backend/tests/test_py08_postgres_runtime.py::test_database_immutability_even_with_owner_credentials[TRUNCATE-PY08EventSnapshot]",
+    "backend/tests/test_py08_postgres_runtime.py::test_database_immutability_even_with_owner_credentials[UPDATE-PY08Assessment]",
+    "backend/tests/test_py08_postgres_runtime.py::test_database_immutability_even_with_owner_credentials[UPDATE-PY08AuditEvent]",
+    "backend/tests/test_py08_postgres_runtime.py::test_database_immutability_even_with_owner_credentials[UPDATE-PY08DeadlineResult]",
+    "backend/tests/test_py08_postgres_runtime.py::test_database_immutability_even_with_owner_credentials[UPDATE-PY08EventSnapshot]",
+    "backend/tests/test_py08_postgres_runtime.py::test_evidence_visibility_and_historical_recheck[PRIVATE-False-403]",
+    "backend/tests/test_py08_postgres_runtime.py::test_evidence_visibility_and_historical_recheck[SHARED-False-201]",
+    "backend/tests/test_py08_postgres_runtime.py::test_evidence_visibility_and_historical_recheck[SHARED-True-403]",
+    "backend/tests/test_py08_postgres_runtime.py::test_exact_scope_authorization[claim_id]",
+    "backend/tests/test_py08_postgres_runtime.py::test_exact_scope_authorization[dispute_id]",
+    "backend/tests/test_py08_postgres_runtime.py::test_exact_scope_authorization[line_id]",
+    "backend/tests/test_py08_postgres_runtime.py::test_exact_scope_authorization[negotiation_cycle_id]",
+    "backend/tests/test_py08_postgres_runtime.py::test_grant_escalation_warning_confers_no_privileges",
+    "backend/tests/test_py08_postgres_runtime.py::test_lifecycle_unknown_conflict_and_completion[completed]",
+    "backend/tests/test_py08_postgres_runtime.py::test_lifecycle_unknown_conflict_and_completion[conflict]",
+    "backend/tests/test_py08_postgres_runtime.py::test_lifecycle_unknown_conflict_and_completion[inactive]",
+    "backend/tests/test_py08_postgres_runtime.py::test_lifecycle_unknown_conflict_and_completion[incomplete]",
+    "backend/tests/test_py08_postgres_runtime.py::test_lifecycle_unknown_conflict_and_completion[late]",
+    "backend/tests/test_py08_postgres_runtime.py::test_monitoring_timezone_lineage_and_read_only[2026-11-12T12:00:00+00:00-UPCOMING]",
+    "backend/tests/test_py08_postgres_runtime.py::test_monitoring_timezone_lineage_and_read_only[2026-11-13T12:00:00+00:00-DUE]",
+    "backend/tests/test_py08_postgres_runtime.py::test_monitoring_timezone_lineage_and_read_only[2026-11-14T07:30:00+00:00-DUE]",
+    "backend/tests/test_py08_postgres_runtime.py::test_monitoring_timezone_lineage_and_read_only[2026-11-14T08:30:00+00:00-OVERDUE]",
+    "backend/tests/test_py08_postgres_runtime.py::test_monitoring_timezone_lineage_and_read_only[2026-11-14T12:00:00+00:00-OVERDUE]",
+    "backend/tests/test_py08_postgres_runtime.py::test_persistence_idempotency_cas_and_history",
+    "backend/tests/test_py08_postgres_runtime.py::test_restricted_database_credentials_reject_writes_ddl_and_escalation[ALTER ROLE py08_stage5c_runtime SUPERUSER]",
+    "backend/tests/test_py08_postgres_runtime.py::test_restricted_database_credentials_reject_writes_ddl_and_escalation[ALTER TABLE pre_idr_payer.py08_audit_events DISABLE TRIGGER ALL]",
+    "backend/tests/test_py08_postgres_runtime.py::test_restricted_database_credentials_reject_writes_ddl_and_escalation[CREATE TABLE pre_idr_payer.py08_forbidden (id integer)]",
+    "backend/tests/test_py08_postgres_runtime.py::test_restricted_database_credentials_reject_writes_ddl_and_escalation[CREATE TABLE public.py08_forbidden (id integer)]",
+    "backend/tests/test_py08_postgres_runtime.py::test_restricted_database_credentials_reject_writes_ddl_and_escalation[DELETE FROM public.dispute_claim]",
+    "backend/tests/test_py08_postgres_runtime.py::test_restricted_database_credentials_reject_writes_ddl_and_escalation[UPDATE pre_idr_payer.py08_access_grants SET active=true]",
+    "backend/tests/test_py08_postgres_runtime.py::test_restricted_database_credentials_reject_writes_ddl_and_escalation[UPDATE public.dispute_case SET workflow_side=workflow_side]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_assessment_idempotency_cas_and_evidence_revocation",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_audit_failure_rolls_back_all_records",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_canonical_and_upstream_preservation",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_concurrent_assessment_cas[False]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_concurrent_assessment_cas[True]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_concurrent_review_cas",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_grant_change_waits_for_advisory_lock",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_member_scope_and_revoked_grants",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_owner_immutability[DELETE-py11_assessments]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_owner_immutability[DELETE-py11_audit_events]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_owner_immutability[DELETE-py11_idempotency]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_owner_immutability[DELETE-py11_review_revisions]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_owner_immutability[DELETE-py11_scope_members]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_owner_immutability[TRUNCATE-py11_assessments]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_owner_immutability[TRUNCATE-py11_audit_events]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_owner_immutability[TRUNCATE-py11_idempotency]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_owner_immutability[TRUNCATE-py11_review_revisions]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_owner_immutability[TRUNCATE-py11_scope_members]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_owner_immutability[UPDATE-py11_assessments]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_owner_immutability[UPDATE-py11_audit_events]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_owner_immutability[UPDATE-py11_idempotency]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_owner_immutability[UPDATE-py11_review_revisions]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_owner_immutability[UPDATE-py11_scope_members]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_restricted_sql_denials[ALTER TABLE pre_idr_payer.py11_assessments DISABLE TRIGGER ALL]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_restricted_sql_denials[CREATE TABLE pre_idr_payer.py11_forbidden_test(id integer)]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_restricted_sql_denials[CREATE TABLE public.py11_forbidden_test(id integer)]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_restricted_sql_denials[GRANT py11_stage5c_owner TO py11_stage5c_runtime]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_restricted_sql_denials[SET session_replication_role='replica']",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_restricted_sql_denials[TRUNCATE pre_idr_payer.py11_access_grants]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_restricted_sql_denials[UPDATE pre_idr_payer.py07_access_grants SET active=true]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_restricted_sql_denials[UPDATE pre_idr_payer.py08_access_grants SET active=true]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_restricted_sql_denials[UPDATE pre_idr_payer.py11_access_grants SET active=true]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_restricted_sql_denials[UPDATE public.dispute_line_item SET service_code=service_code]",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_review_lifecycle_and_assessment_binding",
+    "backend/tests/test_py11_postgres_runtime.py::test_live_unknown_policy_does_not_gain_approval_from_human_review"
+  ],
+  "failures": [],
+  "source_file_sha256": {
+    "backend/alembic_py15.ini": "f5aef4ff9352db7eef3c9f394009a29712c9bb3a5050aaada84a002c2b6aaf21",
+    "backend/app/modules/payer_preidr/agents/py15_negotiation_strategy/__init__.py": "22284a793072c15ae237611388d0d1876a13e46737aebc66cbf355b88b61cb12",
+    "backend/app/modules/payer_preidr/agents/py15_negotiation_strategy/canonical_adapter.py": "a8afd7d9ce4fb29a4bbae5cc4a00184590b79ef69792abdb0b0f0532399593bd",
+    "backend/app/modules/payer_preidr/agents/py15_negotiation_strategy/governance_schemas.py": "b2ac8820d3bc18ad63f9bc0bd5ff6e263575af95d0e075df01eca9544886c2b4",
+    "backend/app/modules/payer_preidr/agents/py15_negotiation_strategy/governance_service.py": "8e4ed4bf1f16380b522c2bbf7144036a9825596a1ab08e175fa9b9f6334d1c95",
+    "backend/app/modules/payer_preidr/agents/py15_negotiation_strategy/graph.py": "cc5eb005c4e6293e278c1bc42bcc4ac91295a211f50ae7c04eab56844daecb99",
+    "backend/app/modules/payer_preidr/agents/py15_negotiation_strategy/integration_schemas.py": "d241a2084aa8d0f415b5a17236722adbbd4f9b9929d4fc80c88c16d7fec11584",
+    "backend/app/modules/payer_preidr/agents/py15_negotiation_strategy/rules.py": "62c055edccdf8e0119d8c2d551914d81b853b49b06c3bddf7947fd499ea883f9",
+    "backend/app/modules/payer_preidr/agents/py15_negotiation_strategy/schemas.py": "f24f16f2864cd483d473093607b021ca90a7cc0f91a79842b3f4dad7996895f8",
+    "backend/app/modules/payer_preidr/agents/py15_negotiation_strategy/scoped_integration.py": "99ca2a2e7281817055231e497a898f56cbf0086efbde9d81a327cd3ebddd2a20",
+    "backend/app/modules/payer_preidr/agents/py15_negotiation_strategy/service.py": "e9d3560d214a432ff787d05d6074015dbfdfa16edcc1503dc9b77d87fb90887d",
+    "backend/app/modules/payer_preidr/config.py": "b916702445d59a4b785a758eb2a7e5af004c62aa39885ea395165a95f98a022d",
+    "backend/app/modules/payer_preidr/main.py": "82790741815a405c27d564133bc9c35cac1266e0d3da8b2c7fdc161be4788d06",
+    "backend/app/modules/payer_preidr/py15_api.py": "589e14fb94cbe21b5a52986ad9a21c31fef5251d0df79369a4109d0c10624055",
+    "backend/app/modules/payer_preidr/py15_api_schemas.py": "3667cae493a6ff2c8b8710e801771507fd215c9ce7ddbf7443ded717a86fec6a",
+    "backend/app/modules/payer_preidr/py15_db.py": "78ad046e15b38785f44108cf700f645eea601523aa840975904141885a33b9b9",
+    "backend/app/modules/payer_preidr/py15_persistence_models.py": "a0be1eb66c577d6911781fea410c4b28cadc3e997c80df2ad942f36ffce4c23a",
+    "backend/app/modules/payer_preidr/py15_persistence_service.py": "637f8bad4515211dc3d35d17ac9a2d349a3a62afdc2c14bdec4f33b97cd4b2ed",
+    "backend/app/modules/payer_preidr/py15_providers.py": "7169619b8957088ada3db209f7db5040b8a71f02091b2c329d0bf6df4e245a73",
+    "backend/app/modules/payer_preidr/py15_security.py": "afaf70032e388b459c1ce903bd93ed8f170ba7d3c97aa498471ceecaf12fd1ed",
+    "backend/migrations_py15/env.py": "8bb8608f1f6d789862dece95bc5c229b45763fc24cab1be6adff51c68c5f2fd9",
+    "backend/migrations_py15/versions/20261202_01_py15_storage.py": "694eba7828edc66f26e79ec8ae32e8035c37fd216607cf8087f01114e3dcaf5f",
+    "backend/tests/test_py15_end_to_end.py": "f4c29ef726bf9cfa654deb1b85dec4a4fc6455928f10fffef00c47379767383e",
+    "backend/tests/test_py15_protected_api.py": "0e9a537e949d148e96bd0cc1f5249121e75da88b021f38579ebfac7f81cfc766",
+    "backend/tests/test_py15_rule_governance.py": "a8207aae6aac3e937d69246412b8dfe0dd97231c1307a9f2801255a0d727c748",
+    "backend/tests/test_py15_safety_remediation.py": "89c02704651d5c4a2611d379bcb8c9f40e6b6d1e4a6e9ae4723ba9941ded3687",
+    "backend/tests/test_py15_scoped_integration.py": "472dc6d17b0c3c6b530def4479e7d02c1608c71975bca1b668a6b147f86755e2",
+    "backend/tests/test_py15_stage5a_contracts.py": "d692f37a9b8e8369b2c146092a498d3e3d2ce826757f21549ba44ed0b41cd8be",
+    "backend/tests/test_py15_storage_migrations.py": "fcbbee03b57bb485336c52f4b150bb0e062072206a9f6fc57e4cdcae9790addd"
+  },
+  "live_postgresql": "DEFERRED; guarded against connection and skipped before fixture startup",
+  "prd_unverified": [
+    "FR-023",
+    "FR-024"
+  ],
+  "production_decision": "NO-GO",
+  "development_decision": "GO for verified PY-15 scope; full PRD acceptance remains conditional on documented gaps"
+}

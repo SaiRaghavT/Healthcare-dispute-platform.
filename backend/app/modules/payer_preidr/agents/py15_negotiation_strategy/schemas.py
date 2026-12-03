@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
+import math
 from typing import Any, Literal
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -17,6 +19,112 @@ from ...schemas.upstream_contracts import (
 from ..py11_batching.schemas import BatchAssessmentResponse
 from ..py12_financial_exposure.schemas import FinancialAssessmentResponse, PredictionInput, ScenarioResult, ScenarioType
 from ..py13_dispute_triage.schemas import TriageAssessmentResponse
+
+
+# Computational processing safeguards only; never regulatory or settlement thresholds.
+MAX_REQUEST_BYTES = 1_000_000
+MAX_REQUEST_NODES = 100_000
+MAX_REQUEST_DEPTH = 50
+MAX_RULES = 100
+MAX_IDENTIFIER_LENGTH = 256
+MAX_DECIMAL_DIGITS = 40
+
+
+def bounded_request(data: Any) -> Any:
+    """Enforce bounded traversal depth, node count, byte size, and finite leaf types."""
+    pending: list[tuple[Any, int]] = [(data, 0)]
+    nodes, size = 0, 0
+    while pending:
+        value, depth = pending.pop()
+        nodes += 1
+        if nodes > MAX_REQUEST_NODES or depth > MAX_REQUEST_DEPTH:
+            raise ValueError("request_structure_limit_exceeded")
+        if isinstance(value, BaseModel):
+            pending.append((dict(value), depth + 1))
+        elif isinstance(value, dict):
+            if len(value) * 2 + len(pending) > MAX_REQUEST_NODES:
+                raise ValueError("request_structure_limit_exceeded")
+            if any(not isinstance(key, str) for key in value):
+                raise ValueError("request_keys_must_be_strings")
+            pending.extend((item, depth + 1) for pair in value.items() for item in pair)
+            size += len(value) * 4
+        elif isinstance(value, (list, tuple)):
+            if len(value) + len(pending) > MAX_REQUEST_NODES:
+                raise ValueError("request_structure_limit_exceeded")
+            pending.extend((item, depth + 1) for item in value)
+            size += len(value) * 2
+        elif isinstance(value, str):
+            if len(value) > MAX_REQUEST_BYTES:
+                raise ValueError("request_size_limit_exceeded")
+            size += len(value.encode("utf-8")) + 2
+        elif value is None or isinstance(value, (bool, int, float, Decimal, date, datetime, UUID)):
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError("request_value_must_be_finite")
+            size += len(str(value)) + 2
+        else:
+            raise ValueError("unsupported_request_value_type")
+        if size > MAX_REQUEST_BYTES:
+            raise ValueError("request_size_limit_exceeded")
+    return data
+
+
+def revalidate(model: type[BaseModel], value: Any):
+    """Reconstruct every nested model, including mutated models embedded in containers."""
+    bounded_request(value)
+
+    def _plain(item: Any) -> Any:
+        if isinstance(item, BaseModel):
+            item = dict(item)
+        if isinstance(item, dict):
+            return {key: _plain(val) for key, val in item.items()}
+        if isinstance(item, (list, tuple)):
+            return [_plain(val) for val in item]
+        return item
+
+    return model.model_validate(_plain(value))
+
+
+def _validate_nonnegative_decimal(value: Any, *, field_label: str = "amount", allow_none: bool = False) -> Decimal | None:
+    if value is None and allow_none:
+        return None
+    if isinstance(value, (bool, float)):
+        raise ValueError(f"{field_label} must be a Decimal, integer, or decimal string, never float or bool")
+    if isinstance(value, Decimal):
+        dec = value
+    elif isinstance(value, (int, str)):
+        if isinstance(value, str) and not value.strip():
+            raise ValueError(f"{field_label} must not be blank")
+        try:
+            dec = Decimal(value.strip() if isinstance(value, str) else value)
+        except InvalidOperation as exc:
+            raise ValueError(f"{field_label} must be a valid finite Decimal") from exc
+    else:
+        raise ValueError(f"{field_label} must be a finite nonnegative Decimal")
+    if not dec.is_finite() or dec < 0:
+        raise ValueError(f"{field_label} must be finite and nonnegative")
+    if len(dec.as_tuple().digits) > MAX_DECIMAL_DIGITS or abs(dec.adjusted()) > MAX_DECIMAL_DIGITS:
+        raise ValueError(f"{field_label} exceeds maximum supported decimal precision")
+    return dec
+
+
+def _validate_aware_datetime(value: datetime | None, *, field_label: str = "timestamp") -> datetime | None:
+    if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+        raise ValueError(f"{field_label} must include a timezone offset")
+    return value
+
+
+def _validate_nonblank_optional(value: str | None, *, label: str) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError(f"{label} must not be blank")
+    return stripped
+
+
+def _validate_distinct_approver(owner: str | None, approver: str | None, *, approver_label: str = "approver") -> None:
+    if owner and approver and owner.strip().casefold() == approver.strip().casefold():
+        raise ValueError(f"owner and {approver_label} must be distinct for independent approval")
 
 
 class StrictModel(BaseModel):
@@ -98,25 +206,29 @@ class ConditionField(StrEnum):
 
 
 class FinancialAuthority(StrictModel):
-    authority_id: str = Field(min_length=1)
-    authority_reference: str = Field(min_length=1)
+    authority_id: str = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
+    authority_reference: str = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
     approval_status: Literal["draft", "pending_approval", "approved", "revoked"] = "draft"
+    owner: str | None = None
     approved_by: str | None = None
     approved_at: datetime | None = None
     effective_from: date | None = None
     effective_to: date | None = None
+    source_reference: str | None = None
+    fixture_only: bool = False
     maximum_offer_amount: Decimal
     maximum_concession_amount: Decimal | None = None
     currency: str = Field(min_length=3, max_length=3)
 
-    @field_validator("maximum_offer_amount", "maximum_concession_amount")
+    @field_validator("maximum_offer_amount", mode="before")
     @classmethod
-    def authority_amount_valid(cls, value):
-        if value is None:
-            return value
-        if not value.is_finite() or value < 0:
-            raise ValueError("authority maximum must be finite and nonnegative")
-        return value
+    def authority_offer_valid(cls, value):
+        return _validate_nonnegative_decimal(value, field_label="authority maximum offer")
+
+    @field_validator("maximum_concession_amount", mode="before")
+    @classmethod
+    def authority_concession_valid(cls, value):
+        return _validate_nonnegative_decimal(value, field_label="authority maximum concession", allow_none=True)
 
     @field_validator("currency")
     @classmethod
@@ -126,17 +238,21 @@ class FinancialAuthority(StrictModel):
             raise ValueError("currency must be a three-letter code")
         return value
 
+    @field_validator("owner", "approved_by", "source_reference")
+    @classmethod
+    def authority_metadata_nonblank(cls, value, info):
+        return _validate_nonblank_optional(value, label=info.field_name)
+
     @field_validator("approved_at")
     @classmethod
     def approved_at_aware(cls, value):
-        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
-            raise ValueError("approved_at must include a timezone offset")
-        return value
+        return _validate_aware_datetime(value, field_label="approved_at")
 
     @model_validator(mode="after")
     def authority_governance(self):
         if self.effective_from and self.effective_to and self.effective_to < self.effective_from:
             raise ValueError("authority effective_to must be on or after effective_from")
+        _validate_distinct_approver(self.owner, self.approved_by, approver_label="approved_by")
         if self.approval_status == "approved" and (not self.approved_by or not self.approved_at or not self.effective_from):
             raise ValueError("approved financial authority requires approver, approved_at and effective_from")
         return self
@@ -148,29 +264,35 @@ class CounterofferPolicy(StrictModel):
 
 
 class ConcessionRule(StrictModel):
-    rule_id: str = Field(min_length=1)
+    rule_id: str = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
     name: str = Field(min_length=1)
-    rule_version: str = Field(min_length=1)
+    rule_version: str = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
     enabled: bool = False
     approval_status: Literal["draft", "pending_approval", "approved", "revoked"] = "draft"
     fixture_only: bool = False
     effective_from: date | None = None
     effective_to: date | None = None
     source_reference: str = Field(min_length=1)
+    source_pinpoint: str | None = None
     owner: str | None = None
     approver: str | None = None
+    approval_reference: str | None = None
+    approved_at: datetime | None = None
     maximum_concession_amount: Decimal
     recommended_concession_amount: Decimal | None = None
     currency: str = Field(min_length=3, max_length=3)
     exposure_basis: Literal["remaining_disputed_amount", "baseline_exposure"]
     financial_authority: FinancialAuthority | None = None
 
-    @field_validator("maximum_concession_amount", "recommended_concession_amount")
+    @field_validator("maximum_concession_amount", mode="before")
     @classmethod
-    def concession_amount_valid(cls, value):
-        if value is not None and (not value.is_finite() or value < 0):
-            raise ValueError("concession amounts must be finite and nonnegative")
-        return value
+    def concession_max_valid(cls, value):
+        return _validate_nonnegative_decimal(value, field_label="concession maximum")
+
+    @field_validator("recommended_concession_amount", mode="before")
+    @classmethod
+    def concession_rec_valid(cls, value):
+        return _validate_nonnegative_decimal(value, field_label="recommended concession", allow_none=True)
 
     @field_validator("currency")
     @classmethod
@@ -180,22 +302,43 @@ class ConcessionRule(StrictModel):
             raise ValueError("currency must be a three-letter code")
         return value
 
+    @field_validator("owner", "approver", "approval_reference", "source_pinpoint")
+    @classmethod
+    def concession_metadata_nonblank(cls, value, info):
+        return _validate_nonblank_optional(value, label=info.field_name)
+
+    @field_validator("approved_at")
+    @classmethod
+    def concession_approved_at_aware(cls, value):
+        return _validate_aware_datetime(value, field_label="approved_at")
+
     @model_validator(mode="after")
     def concession_governance(self):
         if self.recommended_concession_amount is not None and self.recommended_concession_amount > self.maximum_concession_amount:
             raise ValueError("recommended concession cannot exceed configured maximum")
         if self.effective_from and self.effective_to and self.effective_to < self.effective_from:
             raise ValueError("concession rule effective_to must be on or after effective_from")
-        if self.approval_status == "approved" and not self.fixture_only and (
-            not self.owner or not self.approver or not self.effective_from
-        ):
-            raise ValueError("approved production concession rules require owner, approver and effective_from")
+        _validate_distinct_approver(self.owner, self.approver)
+        if self.approval_status == "approved" and not self.fixture_only:
+            missing = []
+            if not self.owner or not self.approver:
+                missing.append("owner and approver")
+            if self.effective_from is None:
+                missing.append("effective_from")
+            if self.approved_at is None or not self.approval_reference:
+                missing.append("approval_reference and approved_at")
+            if not self.source_pinpoint:
+                missing.append("source_pinpoint")
+            if missing:
+                raise ValueError("approved production concession rules require " + ", ".join(missing))
+        if self.enabled and self.approval_status != "approved":
+            self.enabled = False
         return self
 
 
 class NegotiationEvent(StrictModel):
-    event_id: str = Field(min_length=1)
-    round_id: str = Field(min_length=1)
+    event_id: str = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
+    round_id: str = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
     round_number: int = Field(ge=1)
     event_type: NegotiationEventType
     amount: Decimal
@@ -209,12 +352,10 @@ class NegotiationEvent(StrictModel):
     rationale: str = ""
     supporting_references: list[str] = Field(default_factory=list)
 
-    @field_validator("amount")
+    @field_validator("amount", mode="before")
     @classmethod
     def event_amount_valid(cls, value):
-        if not value.is_finite() or value < 0:
-            raise ValueError("event amount must be finite and nonnegative")
-        return value
+        return _validate_nonnegative_decimal(value, field_label="event amount")
 
     @field_validator("currency")
     @classmethod
@@ -244,19 +385,22 @@ class CounterofferRequest(StrictModel):
     provider_counteroffer: Decimal
     previous_payer_offer: Decimal | None = None
     currency: str = Field(min_length=3, max_length=3)
-    round_id: str = Field(min_length=1)
+    round_id: str = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
     round_number: int = Field(ge=1)
     timestamp: datetime
     source_actor: str | None = None
     supporting_references: list[str] = Field(default_factory=list)
     financial_authority_reference: str | None = None
 
-    @field_validator("provider_counteroffer", "previous_payer_offer")
+    @field_validator("provider_counteroffer", mode="before")
     @classmethod
-    def offer_values_valid(cls, value):
-        if value is not None and (not value.is_finite() or value < 0):
-            raise ValueError("offer amounts must be finite and nonnegative")
-        return value
+    def counteroffer_valid(cls, value):
+        return _validate_nonnegative_decimal(value, field_label="provider counteroffer")
+
+    @field_validator("previous_payer_offer", mode="before")
+    @classmethod
+    def previous_offer_valid(cls, value):
+        return _validate_nonnegative_decimal(value, field_label="previous payer offer", allow_none=True)
 
     @field_validator("currency")
     @classmethod
@@ -269,9 +413,7 @@ class CounterofferRequest(StrictModel):
     @field_validator("timestamp")
     @classmethod
     def counter_time_aware(cls, value):
-        if value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("counteroffer timestamp must include a timezone offset")
-        return value
+        return _validate_aware_datetime(value, field_label="counteroffer timestamp")
 
 
 class ConcessionRequest(StrictModel):
@@ -279,12 +421,10 @@ class ConcessionRequest(StrictModel):
     currency: str = Field(min_length=3, max_length=3)
     source_reference: str | None = None
 
-    @field_validator("proposed_amount")
+    @field_validator("proposed_amount", mode="before")
     @classmethod
     def proposed_concession_valid(cls, value):
-        if not value.is_finite() or value < 0:
-            raise ValueError("proposed concession must be finite and nonnegative")
-        return value
+        return _validate_nonnegative_decimal(value, field_label="proposed concession")
 
     @field_validator("currency")
     @classmethod
@@ -306,12 +446,10 @@ class FinancialCondition(StrictModel):
     minimum_amount: Decimal | None = None
     maximum_amount: Decimal | None = None
 
-    @field_validator("minimum_amount", "maximum_amount")
+    @field_validator("minimum_amount", "maximum_amount", mode="before")
     @classmethod
     def valid_bound(cls, value):
-        if value is not None and (not value.is_finite() or value < 0):
-            raise ValueError("financial condition bounds must be finite and nonnegative")
-        return value
+        return _validate_nonnegative_decimal(value, field_label="financial condition bound", allow_none=True)
 
     @field_validator("currency")
     @classmethod
@@ -331,9 +469,9 @@ class FinancialCondition(StrictModel):
 
 
 class NegotiationRule(StrictModel):
-    rule_id: str = Field(min_length=1)
+    rule_id: str = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
     name: str = Field(min_length=1)
-    rule_version: str = Field(min_length=1)
+    rule_version: str = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
     strategy: StrategyClass
     conditions: list[NegotiationCondition] = Field(default_factory=list)
     financial_conditions: list[FinancialCondition] = Field(default_factory=list)
@@ -345,12 +483,25 @@ class NegotiationRule(StrictModel):
     effective_from: date | None = None
     effective_to: date | None = None
     source_reference: str = Field(min_length=1)
+    source_pinpoint: str | None = None
     financial_authority_reference: str | None = None
     rationale: str = Field(min_length=1)
     next_action: str = Field(min_length=1)
     human_review_required: bool = True
     owner: str | None = None
     approver: str | None = None
+    approval_reference: str | None = None
+    approved_at: datetime | None = None
+
+    @field_validator("owner", "approver", "approval_reference", "source_pinpoint")
+    @classmethod
+    def rule_metadata_nonblank(cls, value, info):
+        return _validate_nonblank_optional(value, label=info.field_name)
+
+    @field_validator("approved_at")
+    @classmethod
+    def rule_approved_at_aware(cls, value):
+        return _validate_aware_datetime(value, field_label="approved_at")
 
     @model_validator(mode="after")
     def validate_rule(self):
@@ -358,27 +509,41 @@ class NegotiationRule(StrictModel):
             raise ValueError("NO_RECOMMENDATION is reserved for the no-match result")
         if self.effective_from and self.effective_to and self.effective_to < self.effective_from:
             raise ValueError("rule effective_to must be on or after effective_from")
-        if self.approval_status == "approved" and not self.fixture_only and (
-            not self.owner or not self.approver or not self.effective_from
-        ):
-            raise ValueError("approved production rules require owner, approver and effective_from")
+        _validate_distinct_approver(self.owner, self.approver)
+        if self.approval_status == "approved" and not self.fixture_only:
+            missing = []
+            if not self.owner or not self.approver:
+                missing.append("owner and approver")
+            if self.effective_from is None:
+                missing.append("effective_from")
+            if self.approved_at is None or not self.approval_reference:
+                missing.append("approval_reference and approved_at")
+            if not self.source_pinpoint:
+                missing.append("source_pinpoint")
+            if missing:
+                raise ValueError("approved production rules require " + ", ".join(missing))
         if len({(condition.field, tuple(condition.any_of)) for condition in self.conditions}) != len(self.conditions):
             raise ValueError("duplicate conditions are not allowed")
+        if self.enabled and self.approval_status != "approved":
+            self.enabled = False
         return self
 
 
 class OfferRangeRule(StrictModel):
-    rule_id: str = Field(min_length=1)
+    rule_id: str = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
     name: str = Field(min_length=1)
-    rule_version: str = Field(min_length=1)
+    rule_version: str = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
     enabled: bool = False
     approval_status: Literal["draft", "pending_approval", "approved", "revoked"] = "draft"
     fixture_only: bool = False
     effective_from: date | None = None
     effective_to: date | None = None
     source_reference: str = Field(min_length=1)
+    source_pinpoint: str | None = None
     owner: str | None = None
     approver: str | None = None
+    approval_reference: str | None = None
+    approved_at: datetime | None = None
     minimum_offer: Decimal
     maximum_offer: Decimal
     recommended_initial_offer: Decimal | None = None
@@ -390,12 +555,15 @@ class OfferRangeRule(StrictModel):
     rounding_places: int = Field(default=2, ge=0, le=8)
     financial_authority: FinancialAuthority | None = None
 
-    @field_validator("minimum_offer", "maximum_offer", "recommended_initial_offer")
+    @field_validator("minimum_offer", "maximum_offer", mode="before")
+    @classmethod
+    def offer_bound_valid(cls, value):
+        return _validate_nonnegative_decimal(value, field_label="offer range bound")
+
+    @field_validator("recommended_initial_offer", mode="before")
     @classmethod
     def offer_amount_valid(cls, value):
-        if not value.is_finite() or value < 0:
-            raise ValueError("offer range values must be finite and nonnegative")
-        return value
+        return _validate_nonnegative_decimal(value, field_label="recommended initial offer", allow_none=True)
 
     @field_validator("currency")
     @classmethod
@@ -405,6 +573,16 @@ class OfferRangeRule(StrictModel):
             raise ValueError("currency must be a three-letter code")
         return value
 
+    @field_validator("owner", "approver", "approval_reference", "source_pinpoint")
+    @classmethod
+    def offer_metadata_nonblank(cls, value, info):
+        return _validate_nonblank_optional(value, label=info.field_name)
+
+    @field_validator("approved_at")
+    @classmethod
+    def offer_approved_at_aware(cls, value):
+        return _validate_aware_datetime(value, field_label="approved_at")
+
     @model_validator(mode="after")
     def validate_range_governance(self):
         if self.minimum_offer > self.maximum_offer:
@@ -413,19 +591,31 @@ class OfferRangeRule(StrictModel):
             raise ValueError("recommended_initial_offer must be within the configured permitted range")
         if self.effective_from and self.effective_to and self.effective_to < self.effective_from:
             raise ValueError("offer rule effective_to must be on or after effective_from")
-        if self.approval_status == "approved" and not self.fixture_only and (
-            not self.owner or not self.approver or not self.effective_from
-        ):
-            raise ValueError("approved production offer rules require owner, approver and effective_from")
+        _validate_distinct_approver(self.owner, self.approver)
+        if self.approval_status == "approved" and not self.fixture_only:
+            missing = []
+            if not self.owner or not self.approver:
+                missing.append("owner and approver")
+            if self.effective_from is None:
+                missing.append("effective_from")
+            if self.approved_at is None or not self.approval_reference:
+                missing.append("approval_reference and approved_at")
+            if not self.source_pinpoint:
+                missing.append("source_pinpoint")
+            if missing:
+                raise ValueError("approved production offer rules require " + ", ".join(missing))
+        if self.enabled and self.approval_status != "approved":
+            self.enabled = False
         return self
 
 
 class PY15Config(StrictModel):
     ruleset_version: str = "py15-empty-production-v1"
-    negotiation_rules: list[NegotiationRule] = Field(default_factory=list)
-    offer_range_rules: list[OfferRangeRule] = Field(default_factory=list)
-    concession_rules: list["ConcessionRule"] = Field(default_factory=list)
+    negotiation_rules: list[NegotiationRule] = Field(default_factory=list, max_length=MAX_RULES)
+    offer_range_rules: list[OfferRangeRule] = Field(default_factory=list, max_length=MAX_RULES)
+    concession_rules: list["ConcessionRule"] = Field(default_factory=list, max_length=MAX_RULES)
     allow_test_fixtures: bool = False
+    governing_timezone: str | None = None
     software_version: str = "py15-phase1"
     configuration_name: str | None = None
     effective_date: str | None = None
@@ -434,6 +624,25 @@ class PY15Config(StrictModel):
     approving_authority: str | None = None
     tenant_id: str | None = None
     environment_scope: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def enforce_config_bounds(cls, data: Any) -> Any:
+        return bounded_request(data)
+
+    @field_validator("governing_timezone")
+    @classmethod
+    def valid_governing_timezone(cls, value):
+        if value is not None:
+            stripped = value.strip()
+            if not stripped:
+                raise ValueError("invalid_governing_timezone")
+            try:
+                ZoneInfo(stripped)
+            except (ZoneInfoNotFoundError, ValueError) as exc:
+                raise ValueError("invalid_governing_timezone") from exc
+            return stripped
+        return value
 
     @model_validator(mode="after")
     def unique_rule_ids(self):
@@ -444,9 +653,9 @@ class PY15Config(StrictModel):
 
 
 class NegotiationAssessmentRequest(StrictModel):
-    dispute_id: str = Field(min_length=1)
+    dispute_id: str = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
     assessment_id: UUID = Field(default_factory=uuid4)
-    correlation_id: str = Field(default_factory=lambda: str(uuid4()), min_length=1)
+    correlation_id: str = Field(default_factory=lambda: str(uuid4()), min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
     assessment_timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     claim_id: str | None = None
     claim_number: str | None = None
@@ -465,12 +674,15 @@ class NegotiationAssessmentRequest(StrictModel):
     py13_triage_context: TriageAssessmentResponse | None = None
     py14_similar_dispute_context: SimilarDisputeContext | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def enforce_request_bounds(cls, data: Any) -> Any:
+        return bounded_request(data)
+
     @field_validator("assessment_timestamp")
     @classmethod
     def timestamp_aware(cls, value):
-        if value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("assessment_timestamp must include a timezone offset")
-        return value
+        return _validate_aware_datetime(value, field_label="assessment_timestamp")
 
     @model_validator(mode="after")
     def validate_upstream_identity(self):
@@ -591,12 +803,10 @@ class HumanApprovedOffer(StrictModel):
     approved_at: datetime
     approval_reference: str = Field(min_length=1)
 
-    @field_validator("amount")
+    @field_validator("amount", mode="before")
     @classmethod
     def approved_amount_valid(cls, value):
-        if not value.is_finite() or value < 0:
-            raise ValueError("approved amount must be finite and nonnegative")
-        return value
+        return _validate_nonnegative_decimal(value, field_label="approved amount")
 
     @field_validator("currency")
     @classmethod

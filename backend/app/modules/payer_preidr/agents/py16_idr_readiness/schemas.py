@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -101,6 +101,8 @@ class ApprovalRequirement(StrictModel):
     def approval_metadata_consistent(self):
         if self.status == ApprovalStatus.APPROVED and (not self.approved_by or not self.approved_at):
             raise ValueError("approved requirement needs approver and timestamp")
+        if self.status != ApprovalStatus.APPROVED and (self.approved_by is not None or self.approved_at is not None):
+            raise ValueError("non-approved requirement cannot carry approval metadata")
         return self
 
 
@@ -109,7 +111,7 @@ class ReadinessRule(StrictModel):
     rule_version: str = Field(min_length=1)
     source_reference: str = Field(min_length=1)
     enabled: bool = False
-    approval_status: str = "draft"
+    approval_status: Literal["draft", "pending_approval", "approved", "revoked"] = "draft"
     approved_by: str | None = None
     approved_at: datetime | None = None
     effective_from: date | None = None
@@ -131,6 +133,14 @@ class ReadinessRule(StrictModel):
     def governance_consistent(self):
         if self.effective_from and self.effective_to and self.effective_to < self.effective_from:
             raise ValueError("effective_to must be on or after effective_from")
+        # Stage 2 has no trusted applicability resolver. All existing checklist
+        # dimensions remain mandatory; caller configuration cannot waive them.
+        if set(self.required_dimensions) != set(Dimension):
+            raise ValueError("all nine readiness dimensions are mandatory until trusted applicability is available")
+        for name in ("required_dimensions", "critical_blocker_dimensions", "required_evidence_types", "required_approval_ids"):
+            values = getattr(self, name)
+            if len(set(values)) != len(values) or any(isinstance(v, str) and (not v.strip() or v != v.strip()) for v in values):
+                raise ValueError(f"{name} must contain unique nonblank exact values")
         if self.approval_status == "approved" and not self.fixture_only and (not self.approved_by or not self.approved_at):
             raise ValueError("approved production readiness rule needs approver and timestamp")
         return self
@@ -179,6 +189,15 @@ class PY16Request(StrictModel):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("assessment_timestamp must include a timezone offset")
         return value
+
+    @model_validator(mode="after")
+    def approval_lifecycle(self):
+        ids = [a.approval_id for a in self.approvals]
+        if len(set(ids)) != len(ids):
+            raise ValueError("approval IDs must be unique")
+        if any(a.approved_at is not None and a.approved_at > self.assessment_timestamp for a in self.approvals):
+            raise ValueError("approval cannot be issued after assessment_timestamp")
+        return self
 
 
 class ReadinessFinding(StrictModel):

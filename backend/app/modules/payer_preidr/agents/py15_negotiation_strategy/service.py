@@ -1,17 +1,34 @@
 """Deterministic strategy evaluation and guarded offer-range calculation."""
+from datetime import timezone
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, localcontext
 
 from backend.app.modules.payer_preidr.services.rule_configuration_service import (
     build_agent_configuration_governance,
 )
-from .rules import (select_concession_rules, select_negotiation_rules,
-                    select_offer_range_rules)
-from .schemas import (AgentName, ConditionField, ConcessionAssessment,
-                      CounterofferEvaluation, InitialOfferRecommendation,
-                      NegotiationAssessmentRequest, NegotiationAssessmentResponse,
-                      OfferRange, PY15Config, ScenarioComparison, ScenarioOption,
-                      StrategyClass, StrategyFactor, NegotiationCommunicationDraft,
-                      CommunicationFact)
+from .rules import (
+    evaluate_effective_window,
+    select_concession_rules_checked,
+    select_negotiation_rules_checked,
+    select_offer_range_rules_checked,
+)
+from .schemas import (
+    AgentName,
+    CommunicationFact,
+    ConcessionAssessment,
+    ConditionField,
+    CounterofferEvaluation,
+    InitialOfferRecommendation,
+    NegotiationAssessmentRequest,
+    NegotiationAssessmentResponse,
+    NegotiationCommunicationDraft,
+    OfferRange,
+    PY15Config,
+    ScenarioComparison,
+    ScenarioOption,
+    StrategyClass,
+    StrategyFactor,
+    revalidate,
+)
 
 
 _CONTEXT_FIELD = {
@@ -112,40 +129,131 @@ def _round_upper(value: Decimal, places: int) -> Decimal:
         return value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_FLOOR)
 
 
-def _offer_range(request, config, strategy, as_of, required_authority_reference=None, allow_counteroffer=False):
-    if strategy not in {StrategyClass.NEGOTIATE, StrategyClass.EARLY_SETTLEMENT} and not allow_counteroffer:
-        return OfferRange(status="NOT_CONFIGURED", missing_information=["negotiation_strategy_not_selected"],
-                          explanation="Offer range is evaluated only for a configured negotiate or early-settlement strategy.")
-    active_rules, ignored = select_offer_range_rules(config, as_of)
+def _authority_issues(authority, evaluation_ts, governing_timezone: str | None, *, expected_currency: str) -> list[str]:
+    issues: list[str] = []
+    if authority.approval_status != "approved":
+        issues.append("approved_financial_authority")
+    if authority.owner and authority.approved_by and authority.owner.strip().casefold() == authority.approved_by.strip().casefold():
+        issues.append("financial_authority_self_approval_disallowed")
+    if authority.currency != expected_currency:
+        issues.append("financial_authority_currency_match")
+    window = evaluate_effective_window(authority.effective_from, authority.effective_to, evaluation_ts, governing_timezone)
+    if window == "TIMEZONE_UNAVAILABLE":
+        issues.append("governing_timezone_required_for_date_applicability")
+    elif window != "ACTIVE":
+        issues.append("active_financial_authority")
+    if authority.approved_at and authority.approved_at.astimezone(timezone.utc) > evaluation_ts.astimezone(timezone.utc):
+        issues.append("financial_authority_approval_date")
+    return issues
+
+
+def _upstream_blocking_reasons(request: NegotiationAssessmentRequest) -> list[str]:
+    blockers: list[str] = []
+    if request.py05_qpa_context and request.py05_qpa_context.status in {"fail", "conflict"}:
+        blockers.append(f"blocked_by_py05_status:{request.py05_qpa_context.status}")
+    if request.py07_eligibility_context and request.py07_eligibility_context.assessment_status.value in {
+        "FAIL",
+        "UNKNOWN",
+        "CONFLICT",
+    }:
+        blockers.append(f"blocked_by_py07_status:{request.py07_eligibility_context.assessment_status.value}")
+    if request.py08_deadline_context:
+        overall = request.py08_deadline_context.overall_assessment_status.value
+        if overall in {"UNKNOWN", "CONFLICT"}:
+            blockers.append(f"blocked_by_py08_overall_status:{overall}")
+        deadline_statuses = {item.status.value for item in request.py08_deadline_context.deadline_results}
+        if deadline_statuses.intersection({"OVERDUE", "UNKNOWN", "CONFLICT"}):
+            blockers.append("blocked_by_py08_deadline_status")
+    if request.py11_batching_context:
+        batch = request.py11_batching_context
+        if batch.overall_status.value in {"FAIL", "CONFLICT", "UNKNOWN"}:
+            blockers.append(f"blocked_by_py11_status:{batch.overall_status.value}")
+        if batch.conflict_findings:
+            blockers.append("blocked_by_py11_conflict_findings")
+        if batch.duplicate_findings:
+            blockers.append("blocked_by_py11_duplicate_findings")
+        if batch.incompatibility_findings or any(item.status.value == "FAIL" for item in batch.unassigned_line_items):
+            blockers.append("blocked_by_py11_incompatibility_findings")
+    if request.py12_financial_context:
+        fin = request.py12_financial_context
+        if fin.status.value in {"FAIL", "UNKNOWN", "CONFLICT"}:
+            blockers.append(f"blocked_by_py12_status:{fin.status.value}")
+        if fin.missing_information or fin.conflict_codes:
+            blockers.append("blocked_by_py12_incomplete_or_conflicting")
+    if request.py13_triage_context:
+        triage = request.py13_triage_context
+        if triage.escalation_required:
+            blockers.append("blocked_by_py13_escalation_required")
+        if triage.priority_status in {"UNKNOWN", "CONFLICT", "UNCONFIGURED", "VALIDATION_ERROR"}:
+            blockers.append(f"blocked_by_py13_priority_status:{triage.priority_status}")
+        if triage.priority is not None and _upstream_value(triage.priority) == "CRITICAL" and triage.human_review_required:
+            blockers.append("blocked_by_py13_unresolved_critical_review")
+    return list(dict.fromkeys(blockers))
+
+
+def _offer_range(request, config, strategy, required_authority_reference=None):
+    if strategy not in {StrategyClass.NEGOTIATE, StrategyClass.EARLY_SETTLEMENT}:
+        if strategy == StrategyClass.NO_RECOMMENDATION:
+            return OfferRange(
+                status="NOT_CONFIGURED",
+                missing_information=["negotiation_strategy_not_selected"],
+                explanation="Offer range is evaluated only for a configured negotiate or early-settlement strategy.",
+            )
+        return OfferRange(
+            status="UNAVAILABLE",
+            missing_information=["strategy_disallows_offer_range"],
+            explanation="Offer range is blocked because the selected strategy disallows negotiation or early settlement offers.",
+        )
+    active_rules, ignored, tz_unavailable = select_offer_range_rules_checked(config, request.assessment_timestamp)
     if not active_rules:
+        if tz_unavailable:
+            return OfferRange(
+                status="UNAVAILABLE",
+                missing_information=["governing_timezone_required_for_date_applicability", "approved_offer_range_rule"],
+                explanation="Offer-range rule date applicability cannot be determined without an explicit governing timezone.",
+            )
         missing = ["approved_offer_range_rule"]
-        if ignored: missing.append("active_approved_offer_range_rule")
-        return OfferRange(status="NOT_CONFIGURED", missing_information=missing,
-                          explanation="No active approved offer-range rule is configured.")
+        if ignored:
+            missing.append("active_approved_offer_range_rule")
+        return OfferRange(
+            status="NOT_CONFIGURED",
+            missing_information=missing,
+            explanation="No active approved offer-range rule is configured.",
+        )
     if len(active_rules) != 1:
-        return OfferRange(status="UNAVAILABLE", missing_information=["unique_offer_range_rule"],
-                          explanation="Multiple offer-range rules are active; no range is selected because policy applicability is ambiguous.")
+        return OfferRange(
+            status="UNAVAILABLE",
+            missing_information=["unique_offer_range_rule"],
+            explanation="Multiple offer-range rules are active; no range is selected because policy applicability is ambiguous.",
+        )
     rule = active_rules[0]
     authority = rule.financial_authority
-    missing = []
+    missing = _upstream_blocking_reasons(request)
     if authority is None:
-        return OfferRange(status="UNAVAILABLE", range_rule_id=rule.rule_id, range_rule_version=rule.rule_version,
-                          currency=rule.currency, source_reference=rule.source_reference,
-                          missing_information=["approved_financial_authority"],
-                          explanation="The configured offer-range rule has no financial authority reference; no range is calculated.")
+        return OfferRange(
+            status="UNAVAILABLE",
+            range_rule_id=rule.rule_id,
+            range_rule_version=rule.rule_version,
+            currency=rule.currency,
+            source_reference=rule.source_reference,
+            missing_information=list(dict.fromkeys(["approved_financial_authority", *missing])),
+            explanation="The configured offer-range rule has no financial authority reference; no range is calculated.",
+        )
     if required_authority_reference and authority.authority_reference != required_authority_reference:
-        return OfferRange(status="UNAVAILABLE", range_rule_id=rule.rule_id, range_rule_version=rule.rule_version,
-                          source_reference=rule.source_reference, authority_reference=authority.authority_reference,
-                          currency=rule.currency, missing_information=["strategy_rule_financial_authority_reference_match"],
-                          explanation="The offer-range authority does not match the authority reference required by the selected strategy rule.")
-    if authority.approval_status != "approved":
-        missing.append("approved_financial_authority")
-    if authority.currency != rule.currency:
-        missing.append("financial_authority_currency_match")
-    if authority.effective_from and authority.effective_from > as_of or authority.effective_to and authority.effective_to < as_of:
-        missing.append("active_financial_authority")
-    if authority.approved_at and authority.approved_at.date() > as_of:
-        missing.append("financial_authority_approval_date")
+        return OfferRange(
+            status="UNAVAILABLE",
+            range_rule_id=rule.rule_id,
+            range_rule_version=rule.rule_version,
+            source_reference=rule.source_reference,
+            authority_reference=authority.authority_reference,
+            currency=rule.currency,
+            missing_information=list(dict.fromkeys(["strategy_rule_financial_authority_reference_match", *missing])),
+            explanation="The offer-range authority does not match the authority reference required by the selected strategy rule.",
+        )
+    authority_issues = _authority_issues(
+        authority, request.assessment_timestamp, config.governing_timezone, expected_currency=rule.currency
+    )
+    missing.extend(authority_issues)
     eligibility = request.py07_eligibility_context
     if eligibility is None:
         missing.append("py07_eligibility_context")
@@ -175,57 +283,91 @@ def _offer_range(request, config, strategy, as_of, required_authority_reference=
         if financial.missing_information:
             missing.extend(f"py12_missing:{item}" for item in financial.missing_information)
     if missing:
-        authority_is_active = not any(item in missing for item in (
-            "approved_financial_authority", "financial_authority_currency_match",
-            "active_financial_authority", "financial_authority_approval_date"))
-        return OfferRange(status="UNAVAILABLE", range_rule_id=rule.rule_id, range_rule_version=rule.rule_version,
-                          authority_reference=authority.authority_reference, source_reference=rule.source_reference,
-                          currency=rule.currency,
-                          authorized_maximum_amount=authority.maximum_offer_amount if authority_is_active else None,
-                          missing_information=list(dict.fromkeys(missing)),
-                          explanation="An offer range cannot be calculated until approved authority and consistent, complete PY-12 exposure inputs are available.")
+        authority_is_active = not authority_issues
+        return OfferRange(
+            status="UNAVAILABLE",
+            range_rule_id=rule.rule_id,
+            range_rule_version=rule.rule_version,
+            authority_reference=authority.authority_reference,
+            source_reference=rule.source_reference,
+            currency=rule.currency,
+            authorized_maximum_amount=authority.maximum_offer_amount if authority_is_active else None,
+            missing_information=list(dict.fromkeys(missing)),
+            explanation="An offer range cannot be calculated until approved authority, safety gates, and consistent, complete PY-12 exposure inputs are available.",
+        )
     cap = min(rule.maximum_offer, authority.maximum_offer_amount, exposure)
     lower = _round_lower(rule.minimum_offer, rule.rounding_places)
     upper = _round_upper(cap, rule.rounding_places)
     if lower > upper:
-        return OfferRange(status="UNAVAILABLE", range_rule_id=rule.rule_id, range_rule_version=rule.rule_version,
-                          authority_reference=authority.authority_reference, source_reference=rule.source_reference,
-                          currency=rule.currency, authorized_maximum_amount=authority.maximum_offer_amount,
-                          missing_information=["offer_floor_exceeds_exposure_or_authority_cap"],
-                          explanation="The configured minimum exceeds the lowest applicable policy, authority, or PY-12 exposure cap.")
-    return OfferRange(status="AVAILABLE", minimum=lower, maximum=upper, currency=rule.currency,
-                      range_rule_id=rule.rule_id, range_rule_version=rule.rule_version,
-                      source_reference=rule.source_reference,
-                      authority_reference=authority.authority_reference,
-                      authorized_maximum_amount=authority.maximum_offer_amount,
-                      exposure_basis=rule.exposure_basis, py12_exposure_amount=exposure,
-                      explanation="Configured range bounded by its approved financial authority and selected PY-12 exposure basis. This is not a final or approved offer.")
+        return OfferRange(
+            status="UNAVAILABLE",
+            range_rule_id=rule.rule_id,
+            range_rule_version=rule.rule_version,
+            authority_reference=authority.authority_reference,
+            source_reference=rule.source_reference,
+            currency=rule.currency,
+            authorized_maximum_amount=authority.maximum_offer_amount,
+            missing_information=["offer_floor_exceeds_exposure_or_authority_cap"],
+            explanation="The configured minimum exceeds the lowest applicable policy, authority, or PY-12 exposure cap.",
+        )
+    return OfferRange(
+        status="AVAILABLE",
+        minimum=lower,
+        maximum=upper,
+        currency=rule.currency,
+        range_rule_id=rule.rule_id,
+        range_rule_version=rule.rule_version,
+        source_reference=rule.source_reference,
+        authority_reference=authority.authority_reference,
+        authorized_maximum_amount=authority.maximum_offer_amount,
+        exposure_basis=rule.exposure_basis,
+        py12_exposure_amount=exposure,
+        explanation="Configured range bounded by its approved financial authority and selected PY-12 exposure basis. This is not a final or approved offer.",
+    )
 
 
-def _initial_offer_recommendation(config, as_of, offer_range, strategy):
+def _initial_offer_recommendation(request, config, offer_range, strategy):
     if strategy not in {StrategyClass.NEGOTIATE, StrategyClass.EARLY_SETTLEMENT}:
-        return InitialOfferRecommendation(status="NOT_CONFIGURED", currency=offer_range.currency,
+        return InitialOfferRecommendation(
+            status="UNAVAILABLE" if offer_range.status == "UNAVAILABLE" else "NOT_CONFIGURED",
+            currency=offer_range.currency,
             source_reference=offer_range.source_reference,
-            explanation="No initial offer recommendation is made unless a negotiate or early-settlement strategy is selected.")
+            explanation="No initial offer recommendation is made unless a negotiate or early-settlement strategy is selected.",
+        )
     if offer_range.status != "AVAILABLE":
-        return InitialOfferRecommendation(status="UNAVAILABLE", currency=offer_range.currency,
+        return InitialOfferRecommendation(
+            status="UNAVAILABLE",
+            currency=offer_range.currency,
             source_reference=offer_range.source_reference,
-            explanation="An initial offer cannot be recommended without an available permitted range.")
-    rules, _ = select_offer_range_rules(config, as_of)
+            explanation="An initial offer cannot be recommended without an available permitted range.",
+        )
+    rules, _, _ = select_offer_range_rules_checked(config, request.assessment_timestamp)
     if len(rules) != 1 or rules[0].recommended_initial_offer is None:
-        return InitialOfferRecommendation(status="NOT_CONFIGURED", currency=offer_range.currency,
+        return InitialOfferRecommendation(
+            status="NOT_CONFIGURED",
+            currency=offer_range.currency,
             source_reference=offer_range.source_reference,
-            explanation="The active range rule does not supply an explicit initial offer recommendation.")
+            explanation="The active range rule does not supply an explicit initial offer recommendation.",
+        )
     rule = rules[0]
     with localcontext() as context:
+        context.prec = max(28, len(rule.recommended_initial_offer.as_tuple().digits)
+                           + max(0, rule.recommended_initial_offer.adjusted()) + rule.rounding_places + 2)
         amount = rule.recommended_initial_offer.quantize(Decimal(1).scaleb(-rule.rounding_places), rounding=ROUND_HALF_UP)
     if amount < offer_range.minimum or amount > offer_range.maximum:
-        return InitialOfferRecommendation(status="UNAVAILABLE", currency=rule.currency,
+        return InitialOfferRecommendation(
+            status="UNAVAILABLE",
+            currency=rule.currency,
             source_reference=rule.source_reference,
-            explanation="Configured initial offer falls outside the effective authority and exposure-capped range after rounding.")
-    return InitialOfferRecommendation(status="AVAILABLE", recommended_amount=amount, currency=rule.currency,
+            explanation="Configured initial offer falls outside the effective authority and exposure-capped range after rounding.",
+        )
+    return InitialOfferRecommendation(
+        status="AVAILABLE",
+        recommended_amount=amount,
+        currency=rule.currency,
         source_reference=rule.source_reference,
-        explanation="Explicit initial amount supplied by the active offer rule. It remains unapproved and requires human authorization.")
+        explanation="Explicit initial amount supplied by the active offer rule. It remains unapproved and requires human authorization.",
+    )
 
 
 def _scenario_comparisons(financial):
@@ -258,160 +400,358 @@ def _scenario_comparisons(financial):
     return comparisons
 
 
-def _counteroffer_evaluation(request, config, strategy, offer_range, as_of):
+def _counteroffer_evaluation(request, config, strategy, offer_range):
     counter = request.counteroffer
     if counter is None:
         return None
-    difference = counter.provider_counteroffer - counter.previous_payer_offer if counter.previous_payer_offer is not None else None
+    difference = None
+    if counter.previous_payer_offer is not None:
+        amounts = (counter.provider_counteroffer, counter.previous_payer_offer)
+        # Align both coefficients to the smallest exponent before subtracting.
+        # Input digit limits alone do not bound the aligned result's precision.
+        with localcontext() as context:
+            context.prec = max(28, max(amount.adjusted() for amount in amounts)
+                               - min(amount.as_tuple().exponent for amount in amounts) + 2)
+            difference = counter.provider_counteroffer - counter.previous_payer_offer
     missing = []
     within = None
     may_consider = None
     escalation = False
     if counter.previous_payer_offer is None:
         missing.append("previous_payer_offer")
-    if offer_range.status != "AVAILABLE":
-        missing.extend(offer_range.missing_information or ["approved_counteroffer_limits"])
-    elif counter.currency != offer_range.currency:
-        missing.append("counteroffer_currency_mismatch")
-    elif counter.financial_authority_reference and counter.financial_authority_reference != offer_range.authority_reference:
-        missing.append("counteroffer_financial_authority_reference_mismatch")
-    else:
-        within = offer_range.minimum <= counter.provider_counteroffer <= offer_range.maximum
-        rules, _ = select_offer_range_rules(config, as_of)
-        policy = rules[0].counteroffer_policy if len(rules) == 1 else None
-        if policy is None:
-            missing.append("configured_counteroffer_policy")
-        elif within:
-            may_consider = policy.allow_another_counteroffer_when_within_limits
-            if may_consider is None:
-                missing.append("allow_another_counteroffer_when_within_limits")
-        elif policy.escalate_when_outside_limits is None:
-            missing.append("escalate_when_outside_limits")
-        else:
-            escalation = policy.escalate_when_outside_limits
+
+    blockers = []
+    if strategy not in {StrategyClass.NEGOTIATE, StrategyClass.EARLY_SETTLEMENT}:
+        blockers.append("strategy_disallows_counteroffer_limits")
+    blockers.extend(_upstream_blocking_reasons(request))
     if request.py12_financial_context and counter.currency != request.py12_financial_context.currency.upper():
-        missing.append("counteroffer_currency_does_not_match_py12")
+        blockers.append("counteroffer_currency_does_not_match_py12")
+    if offer_range.status != "AVAILABLE":
+        blockers.extend(offer_range.missing_information or ["approved_counteroffer_limits"])
+    elif counter.currency != offer_range.currency:
+        blockers.append("counteroffer_currency_mismatch")
+    elif counter.financial_authority_reference and counter.financial_authority_reference != offer_range.authority_reference:
+        blockers.append("counteroffer_financial_authority_reference_mismatch")
+
+    rules, _, tz_unavailable = select_offer_range_rules_checked(config, request.assessment_timestamp)
+    if tz_unavailable and len(rules) != 1:
+        blockers.append("governing_timezone_required_for_date_applicability")
+    policy = rules[0].counteroffer_policy if len(rules) == 1 else None
+    if policy is None:
+        blockers.append("configured_counteroffer_policy")
+    else:
+        if policy.allow_another_counteroffer_when_within_limits is None:
+            blockers.append("allow_another_counteroffer_when_within_limits")
+        if policy.escalate_when_outside_limits is None:
+            blockers.append("escalate_when_outside_limits")
+
+    missing.extend(blockers)
+    if not blockers:
+        within = offer_range.minimum <= counter.provider_counteroffer <= offer_range.maximum
+        if within:
+            may_consider = policy.allow_another_counteroffer_when_within_limits
+        else:
+            escalation = bool(policy.escalate_when_outside_limits)
+        status = "EVALUATED"
+    else:
         within = None
         may_consider = None
-    if missing:
-        status = "UNAVAILABLE" if within is None else "EVALUATED"
+        escalation = False
+        status = "UNAVAILABLE"
+
+    if status == "UNAVAILABLE":
+        explanation = (
+            "Counteroffer limits or policy applicability could not be evaluated; difference analysis remains informational and no response or escalation inference is authorized."
+        )
+    elif difference is not None:
+        explanation = (
+            "Difference is provider counteroffer minus previous payer offer. In-range status uses only the active approved range, complete policy, and authority; no response is accepted or submitted."
+        )
     else:
-        status = "EVALUATED"
-    explanation = ("Difference is provider counteroffer minus previous payer offer. In-range status uses only the active approved range and authority; no response is accepted or submitted."
-                   if difference is not None else
-                   "Previous payer offer is missing, so the difference cannot be calculated. Any range check remains non-binding and requires human review.")
-    return CounterofferEvaluation(status=status, round_id=counter.round_id, round_number=counter.round_number,
-        timestamp=counter.timestamp, source_actor=counter.source_actor, supporting_references=counter.supporting_references,
-        provider_counteroffer=counter.provider_counteroffer, previous_payer_offer=counter.previous_payer_offer,
-        currency=counter.currency, difference_provider_minus_payer=difference, within_configured_limits=within,
-        py12_exposure_basis=offer_range.exposure_basis, py12_exposure_amount=offer_range.py12_exposure_amount,
-        may_consider_another_counteroffer=may_consider, escalation_required=escalation,
-        missing_information=list(dict.fromkeys(missing)), explanation=explanation)
+        explanation = (
+            "Previous payer offer is missing, so the difference cannot be calculated. Range evaluation uses active approved policy and requires human review."
+        )
+    return CounterofferEvaluation(
+        status=status,
+        round_id=counter.round_id,
+        round_number=counter.round_number,
+        timestamp=counter.timestamp,
+        source_actor=counter.source_actor,
+        supporting_references=counter.supporting_references,
+        provider_counteroffer=counter.provider_counteroffer,
+        previous_payer_offer=counter.previous_payer_offer,
+        currency=counter.currency,
+        difference_provider_minus_payer=difference,
+        within_configured_limits=within,
+        py12_exposure_basis=offer_range.exposure_basis,
+        py12_exposure_amount=offer_range.py12_exposure_amount,
+        may_consider_another_counteroffer=may_consider,
+        escalation_required=escalation,
+        missing_information=list(dict.fromkeys(missing)),
+        explanation=explanation,
+    )
 
 
-def _concession_assessment(request, config, as_of):
+def _concession_assessment(request, config, strategy):
     proposed = request.proposed_concession
     if proposed is None:
         return None
-    rules, ignored = select_concession_rules(config, as_of)
+    blockers = _upstream_blocking_reasons(request)
+    if strategy not in {StrategyClass.NEGOTIATE, StrategyClass.EARLY_SETTLEMENT}:
+        blockers.insert(0, "strategy_disallows_concession")
+    if request.py07_eligibility_context is None:
+        blockers.append("py07_eligibility_context")
+    if request.py08_deadline_context is None:
+        blockers.append("py08_deadline_context")
+    elif not request.py08_deadline_context.deadline_results:
+        blockers.append("py08_deadline_results")
+    if blockers:
+        return ConcessionAssessment(
+            status="UNAVAILABLE",
+            proposed_amount=proposed.proposed_amount,
+            currency=proposed.currency,
+            recommended_amount=None,
+            permitted_limit=None,
+            authorized_limit=None,
+            permitted=None,
+            within_authority=None,
+            escalation_required=True,
+            missing_information=list(dict.fromkeys(blockers)),
+            explanation="Concession evaluation is blocked because the selected strategy or upstream safety gates disallow negotiation concessions.",
+        )
+    rules, ignored, tz_unavailable = select_concession_rules_checked(config, request.assessment_timestamp)
     if len(rules) != 1:
-        missing = ["unique_active_approved_concession_rule"]
-        if ignored: missing.append("active_concession_rule")
-        return ConcessionAssessment(status="UNAVAILABLE", proposed_amount=proposed.proposed_amount,
-            currency=proposed.currency, recommended_amount=None, permitted_limit=None, authorized_limit=None,
-            permitted=None, within_authority=None, escalation_required=False, missing_information=missing,
-            explanation="No unique active approved concession rule is available; concession is not permitted or approved by PY-15.")
+        missing = [*blockers]
+        if tz_unavailable:
+            missing.append("governing_timezone_required_for_date_applicability")
+        missing.append("unique_active_approved_concession_rule")
+        if ignored:
+            missing.append("active_concession_rule")
+        return ConcessionAssessment(
+            status="UNAVAILABLE",
+            proposed_amount=proposed.proposed_amount,
+            currency=proposed.currency,
+            recommended_amount=None,
+            permitted_limit=None,
+            authorized_limit=None,
+            permitted=None,
+            within_authority=None,
+            escalation_required=bool(blockers),
+            missing_information=list(dict.fromkeys(missing)),
+            explanation="No unique active approved concession rule is available; concession is not permitted or approved by PY-15.",
+        )
     rule = rules[0]
     authority = rule.financial_authority
-    missing = []
+    missing = list(blockers)
     if authority is None:
-        return ConcessionAssessment(status="UNAVAILABLE", proposed_amount=proposed.proposed_amount,
-            currency=proposed.currency, recommended_amount=None, permitted_limit=None, authorized_limit=None,
-            permitted=None, within_authority=None, rule_id=rule.rule_id, rule_version=rule.rule_version,
-            source_reference=rule.source_reference, escalation_required=True,
-            missing_information=["approved_financial_authority"],
-            explanation="Authority is missing; human review and escalation are required. No concession is approved.")
+        return ConcessionAssessment(
+            status="UNAVAILABLE",
+            proposed_amount=proposed.proposed_amount,
+            currency=proposed.currency,
+            recommended_amount=None,
+            permitted_limit=None,
+            authorized_limit=None,
+            permitted=None,
+            within_authority=None,
+            rule_id=rule.rule_id,
+            rule_version=rule.rule_version,
+            source_reference=rule.source_reference,
+            escalation_required=True,
+            missing_information=list(dict.fromkeys(["approved_financial_authority", *missing])),
+            explanation="Authority is missing; human review and escalation are required. No concession is approved.",
+        )
     if authority.maximum_concession_amount is None:
         missing.append("approved_concession_authority_limit")
-    if authority.approval_status != "approved": missing.append("approved_financial_authority")
-    if authority.currency != rule.currency or proposed.currency != rule.currency: missing.append("concession_currency_consistency")
-    if authority.effective_from and authority.effective_from > as_of or authority.effective_to and authority.effective_to < as_of:
-        missing.append("active_financial_authority")
-    if authority.approved_at and authority.approved_at.date() > as_of: missing.append("financial_authority_approval_date")
-    authority_limit = (authority.maximum_concession_amount if not any(item in missing for item in (
-        "approved_financial_authority", "concession_currency_consistency", "active_financial_authority",
-        "financial_authority_approval_date", "approved_concession_authority_limit")) else None)
+    authority_issues = _authority_issues(
+        authority, request.assessment_timestamp, config.governing_timezone, expected_currency=rule.currency
+    )
+    missing.extend(authority_issues)
+    if authority.currency != rule.currency or proposed.currency != rule.currency:
+        missing.append("concession_currency_consistency")
+    authority_limit = (
+        authority.maximum_concession_amount
+        if not authority_issues
+        and authority.maximum_concession_amount is not None
+        and proposed.currency == rule.currency
+        else None
+    )
     financial = request.py12_financial_context
     if financial is None:
         missing.append("py12_financial_context")
         exposure = None
     else:
         exposure = getattr(financial, rule.exposure_basis)
-        if exposure is None: missing.append(f"py12_financial_context.{rule.exposure_basis}")
-        if financial.currency.upper() != rule.currency: missing.append("py12_currency_consistency")
-        if financial.status.value in {"UNKNOWN", "CONFLICT", "FAIL"} or financial.missing_information:
+        if exposure is None:
+            missing.append(f"py12_financial_context.{rule.exposure_basis}")
+        if financial.currency.upper() != rule.currency:
+            missing.append("py12_currency_consistency")
+        if financial.status.value in {"UNKNOWN", "CONFLICT", "FAIL"} or financial.missing_information or financial.conflict_codes:
             missing.append("reliable_complete_py12_exposure")
     if missing:
-        return ConcessionAssessment(status="UNAVAILABLE", proposed_amount=proposed.proposed_amount,
-            currency=proposed.currency, recommended_amount=None, permitted_limit=None,
+        return ConcessionAssessment(
+            status="UNAVAILABLE",
+            proposed_amount=proposed.proposed_amount,
+            currency=proposed.currency,
+            recommended_amount=None,
+            permitted_limit=None,
             authorized_limit=authority_limit,
-            permitted=None, within_authority=None, rule_id=rule.rule_id, rule_version=rule.rule_version,
-            source_reference=rule.source_reference, escalation_required=True,
+            permitted=None,
+            within_authority=None,
+            rule_id=rule.rule_id,
+            rule_version=rule.rule_version,
+            source_reference=rule.source_reference,
+            escalation_required=True,
             missing_information=list(dict.fromkeys(missing)),
-            explanation="Concession cannot be evaluated without approved authority and reliable currency-matched PY-12 exposure.")
+            explanation="Concession cannot be evaluated without approved authority, safety gates, and reliable currency-matched PY-12 exposure.",
+        )
     limit = min(rule.maximum_concession_amount, authority.maximum_concession_amount, exposure)
     within_authority = proposed.proposed_amount <= authority.maximum_concession_amount
     permitted = proposed.proposed_amount <= limit
     recommended = rule.recommended_concession_amount
     if recommended is not None and recommended > limit:
         recommended = None
-    return ConcessionAssessment(status="EVALUATED", proposed_amount=proposed.proposed_amount,
-        currency=proposed.currency, recommended_amount=recommended, permitted_limit=limit,
-        authorized_limit=authority.maximum_concession_amount, py12_exposure_basis=rule.exposure_basis,
-        py12_exposure_amount=exposure, permitted=permitted,
-        within_authority=within_authority, rule_id=rule.rule_id, rule_version=rule.rule_version,
-        source_reference=rule.source_reference, escalation_required=not permitted,
-        explanation=("Proposed concession is within configured policy and authority limits; it is not approved."
-                    if permitted else "Proposed concession exceeds configured policy, authority, or exposure limits and requires escalation."))
+    return ConcessionAssessment(
+        status="EVALUATED",
+        proposed_amount=proposed.proposed_amount,
+        currency=proposed.currency,
+        recommended_amount=recommended,
+        permitted_limit=limit,
+        authorized_limit=authority.maximum_concession_amount,
+        py12_exposure_basis=rule.exposure_basis,
+        py12_exposure_amount=exposure,
+        permitted=permitted,
+        within_authority=within_authority,
+        rule_id=rule.rule_id,
+        rule_version=rule.rule_version,
+        source_reference=rule.source_reference,
+        escalation_required=not permitted,
+        explanation=(
+            "Proposed concession is within configured policy and authority limits; it is not approved."
+            if permitted
+            else "Proposed concession exceeds configured policy, authority, or exposure limits and requires escalation."
+        ),
+    )
 
 
 def _communication_draft(request):
     facts = []
+    points = []
     if request.py05_qpa_context:
-        facts.append(CommunicationFact(source_agent=AgentName.PY05, source_reference=f"PY-05:{request.py05_qpa_context.rule_version}",
-            factual_statement=f"PY-05 reported QPA data-quality status {request.py05_qpa_context.status} (scope: {request.py05_qpa_context.validation_scope})."))
+        facts.append(
+            CommunicationFact(
+                source_agent=AgentName.PY05,
+                source_reference=f"PY-05:{request.py05_qpa_context.rule_version}",
+                factual_statement=f"PY-05 reported QPA data-quality status {request.py05_qpa_context.status} (scope: {request.py05_qpa_context.validation_scope}).",
+            )
+        )
     if request.py07_eligibility_context:
-        facts.append(CommunicationFact(source_agent=AgentName.PY07, source_reference=f"PY-07:{request.py07_eligibility_context.ruleset_version}",
-            factual_statement=f"PY-07 reported assessment status {request.py07_eligibility_context.assessment_status.value}; this is not a new PY-15 eligibility determination."))
+        facts.append(
+            CommunicationFact(
+                source_agent=AgentName.PY07,
+                source_reference=f"PY-07:{request.py07_eligibility_context.ruleset_version}",
+                factual_statement=f"PY-07 reported assessment status {request.py07_eligibility_context.assessment_status.value}; this is not a new PY-15 eligibility determination.",
+            )
+        )
     if request.py08_deadline_context:
         statuses = ", ".join(dict.fromkeys(item.status.value for item in request.py08_deadline_context.deadline_results)) or "no deadline result"
-        facts.append(CommunicationFact(source_agent=AgentName.PY08, source_reference=f"PY-08:{request.py08_deadline_context.ruleset_version}",
-            factual_statement=f"PY-08 reported overall status {request.py08_deadline_context.overall_assessment_status.value} and deadline status(es): {statuses}."))
-    if request.py12_financial_context and request.py12_financial_context.status.value not in {"UNKNOWN", "CONFLICT", "FAIL"}:
-        for scenario in request.py12_financial_context.scenarios:
-            if scenario.total_exposure is not None:
-                facts.append(CommunicationFact(source_agent=AgentName.PY12,
-                    source_reference=f"PY-12:{scenario.scenario_id}",
-                    factual_statement=f"PY-12 reported {scenario.scenario_type.value} scenario exposure {scenario.total_exposure} {scenario.currency} (status {scenario.status.value})."))
-    if request.py13_triage_context and request.py13_triage_context.priority_status == "CONFIGURED" and request.py13_triage_context.priority:
-        facts.append(CommunicationFact(source_agent=AgentName.PY13,
-            source_reference=f"PY-13:{request.py13_triage_context.selected_rule_id or 'configured-policy'}",
-            factual_statement=f"PY-13 assigned priority {request.py13_triage_context.priority.value} under configured rules."))
+        facts.append(
+            CommunicationFact(
+                source_agent=AgentName.PY08,
+                source_reference=f"PY-08:{request.py08_deadline_context.ruleset_version}",
+                factual_statement=f"PY-08 reported overall status {request.py08_deadline_context.overall_assessment_status.value} and deadline status(es): {statuses}.",
+            )
+        )
+    if request.py11_batching_context:
+        batch = request.py11_batching_context
+        batch_details = [f"overall status {batch.overall_status.value}"]
+        if batch.conflict_findings:
+            batch_details.append(f"{len(batch.conflict_findings)} conflict finding(s)")
+        if batch.duplicate_findings:
+            batch_details.append(f"{len(batch.duplicate_findings)} duplicate finding(s)")
+        if batch.incompatibility_findings:
+            batch_details.append(f"{len(batch.incompatibility_findings)} incompatibility finding(s)")
+        facts.append(
+            CommunicationFact(
+                source_agent=AgentName.PY11,
+                source_reference=f"PY-11:{batch.ruleset_version}",
+                factual_statement=f"PY-11 batching reported {'; '.join(batch_details)}.",
+            )
+        )
+        if (
+            batch.overall_status.value in {"FAIL", "CONFLICT", "UNKNOWN", "NEEDS_REVIEW"}
+            or batch.conflict_findings
+            or batch.duplicate_findings
+            or batch.incompatibility_findings
+        ):
+            points.append(
+                "Verify PY-11 batching conflicts, duplicate line-item findings, or incompatibility issues before discussing multi-claim scope."
+            )
+    unverified_scenarios = False
+    if request.py12_financial_context:
+        fin = request.py12_financial_context
+        financial_reliable = (
+            fin.status.value == "PASS" and not fin.missing_information and not fin.conflict_codes
+        )
+        if financial_reliable:
+            for scenario in fin.scenarios:
+                if scenario.total_exposure is not None and scenario.status.value == "PASS":
+                    facts.append(
+                        CommunicationFact(
+                            source_agent=AgentName.PY12,
+                            source_reference=f"PY-12:{scenario.scenario_id}",
+                            factual_statement=f"PY-12 reported {scenario.scenario_type.value} scenario exposure {scenario.total_exposure} {scenario.currency} (status {scenario.status.value}).",
+                        )
+                    )
+                elif scenario.status.value in {"FAIL", "UNKNOWN", "CONFLICT", "NEEDS_REVIEW"}:
+                    unverified_scenarios = True
+        else:
+            unverified_scenarios = True
+    if request.py13_triage_context:
+        triage = request.py13_triage_context
+        if triage.priority_status == "CONFIGURED" and triage.priority:
+            facts.append(
+                CommunicationFact(
+                    source_agent=AgentName.PY13,
+                    source_reference=f"PY-13:{triage.selected_rule_id or 'configured-policy'}",
+                    factual_statement=f"PY-13 assigned priority {triage.priority.value} under configured rules.",
+                )
+            )
+        if triage.escalation_required:
+            reasons_text = "; ".join(triage.escalation_reasons) if triage.escalation_reasons else "escalation flagged"
+            facts.append(
+                CommunicationFact(
+                    source_agent=AgentName.PY13,
+                    source_reference=f"PY-13:{triage.assessment_id}",
+                    factual_statement=f"PY-13 escalation required warning: {reasons_text}.",
+                )
+            )
+            points.append("PY-13 flagged an escalation requirement; pause external commitments until escalation review completes.")
+        elif triage.priority is not None and _upstream_value(triage.priority) == "CRITICAL" and triage.human_review_required:
+            facts.append(
+                CommunicationFact(
+                    source_agent=AgentName.PY13,
+                    source_reference=f"PY-13:{triage.assessment_id}",
+                    factual_statement="PY-13 reported CRITICAL priority with unresolved human review.",
+                )
+            )
+            points.append("PY-13 reported CRITICAL priority requiring human review before negotiation outreach.")
+    if request.py12_financial_context and any(item.source_agent == AgentName.PY12 for item in facts):
+        points.append("Discuss the PY-12 scenario figures as estimates and confirm their supplied assumptions.")
+    if unverified_scenarios:
+        points.append("Do not cite PY-12 failed, unknown, conflicting, or unverified financial scenarios until resolved by finance review.")
     if request.py14_similar_dispute_context and request.py14_similar_dispute_context.status == "MATCHES_FOUND" and request.py14_similar_dispute_context.match_count > 0:
         py14 = request.py14_similar_dispute_context
         outcome_summary = ", ".join(py14.historical_outcomes) if py14.historical_outcomes else "none recorded"
-        facts.append(CommunicationFact(
-            source_agent=AgentName.PY14,
-            source_reference="PY-14:similar_dispute_result",
-            factual_statement=(
-                f"PY-14 identified {py14.match_count} historical similar dispute(s) "
-                f"(outcomes: {outcome_summary}); historical context is non-binding decision support."
-            ),
-        ))
-    points = []
-    if request.py12_financial_context and any(item.source_agent == AgentName.PY12 for item in facts):
-        points.append("Discuss the PY-12 scenario figures as estimates and confirm their supplied assumptions.")
-    if request.py14_similar_dispute_context and request.py14_similar_dispute_context.status == "MATCHES_FOUND" and request.py14_similar_dispute_context.match_count > 0:
+        facts.append(
+            CommunicationFact(
+                source_agent=AgentName.PY14,
+                source_reference="PY-14:similar_dispute_result",
+                factual_statement=(
+                    f"PY-14 identified {py14.match_count} historical similar dispute(s) "
+                    f"(outcomes: {outcome_summary}); historical context is non-binding decision support."
+                ),
+            )
+        )
         points.append("Reference PY-14 historical dispute patterns as non-binding context only; offers still require approved policy authority.")
     if request.py05_qpa_context and request.py05_qpa_context.findings:
         points.append("Ask the provider to address the specific QPA data-quality findings shown in the supplied PY-05 output.")
@@ -419,9 +759,15 @@ def _communication_draft(request):
         points.append("Request clarification or supporting information relevant to the unresolved PY-07 findings.")
     if request.py08_deadline_context and request.py08_deadline_context.overall_assessment_status.value in {"UNKNOWN", "CONFLICT"}:
         points.append("Request clarification of the information associated with the PY-08 uncertainty or conflict.")
-    return NegotiationCommunicationDraft(factual_evidence=facts, suggested_talking_points=points,
-        draft_rationale=["Facts quote supplied upstream outputs; suggested talking points are separate and are not legal or binding representations."],
-        approval_status="NOT_APPROVED", send_authorized=False)
+    return NegotiationCommunicationDraft(
+        factual_evidence=facts,
+        suggested_talking_points=list(dict.fromkeys(points)),
+        draft_rationale=[
+            "Facts quote only verified non-failing upstream outputs; batching/escalation warnings are surfaced explicitly, and suggested talking points remain unapproved."
+        ],
+        approval_status="NOT_APPROVED",
+        send_authorized=False,
+    )
 
 
 def _upstream_reviews(request):
@@ -435,25 +781,43 @@ def _upstream_reviews(request):
             reasons.append("PY-07 requires human review")
         if request.py07_eligibility_context.assessment_status.value in {"UNKNOWN", "CONFLICT"}:
             reasons.append(f"PY-07 status is {request.py07_eligibility_context.assessment_status.value}")
+        if request.py07_eligibility_context.missing_information or request.py07_eligibility_context.conflicting_information:
+            reasons.append("PY-07 reports missing or conflicting eligibility information")
     if request.py08_deadline_context:
         if request.py08_deadline_context.human_review_required:
             reasons.append("PY-08 requires human review")
         if request.py08_deadline_context.overall_assessment_status.value in {"UNKNOWN", "CONFLICT"}:
             reasons.append(f"PY-08 status is {request.py08_deadline_context.overall_assessment_status.value}")
+        if (
+            request.py08_deadline_context.missing_event_information
+            or request.py08_deadline_context.conflicting_event_information
+            or request.py08_deadline_context.invalid_event_information
+        ):
+            reasons.append("PY-08 reports missing, conflicting, or invalid deadline events")
         if request.py08_deadline_context.compliance_risk_flags:
             reasons.append("PY-08 reports compliance risk flags")
     if request.py11_batching_context:
         if request.py11_batching_context.human_review_required:
             reasons.append("PY-11 requires human review")
-        if request.py11_batching_context.overall_status.value in {"UNKNOWN", "CONFLICT", "NEEDS_REVIEW"}:
+        if request.py11_batching_context.overall_status.value in {"FAIL", "UNKNOWN", "CONFLICT", "NEEDS_REVIEW"}:
             reasons.append(f"PY-11 status is {request.py11_batching_context.overall_status.value}")
-        if request.py11_batching_context.conflict_findings or request.py11_batching_context.duplicate_findings:
-            reasons.append("PY-11 reports grouping conflicts or duplicate findings")
+        if (
+            request.py11_batching_context.conflict_findings
+            or request.py11_batching_context.duplicate_findings
+            or request.py11_batching_context.incompatibility_findings
+        ):
+            reasons.append("PY-11 reports grouping conflicts, duplicate findings, or incompatibility issues")
     if request.py12_financial_context:
         if request.py12_financial_context.human_review_required:
             reasons.append("PY-12 requires human review")
-        if request.py12_financial_context.status.value != "PASS" or request.py12_financial_context.missing_information:
-            reasons.append(f"PY-12 financial status is {request.py12_financial_context.status.value} or information is incomplete")
+        if (
+            request.py12_financial_context.status.value != "PASS"
+            or request.py12_financial_context.missing_information
+            or request.py12_financial_context.conflict_codes
+        ):
+            reasons.append(
+                f"PY-12 financial status is {request.py12_financial_context.status.value} or information is incomplete/conflicting"
+            )
         if any(event.currency != request.py12_financial_context.currency.upper() for event in request.negotiation_history):
             reasons.append("negotiation history currency differs from PY-12 currency")
     if request.py13_triage_context:
@@ -461,25 +825,52 @@ def _upstream_reviews(request):
             reasons.append("PY-13 requires human review")
         if request.py13_triage_context.escalation_required:
             reasons.append("PY-13 escalation is required")
+        if request.py13_triage_context.priority_status in {"UNKNOWN", "CONFLICT", "UNCONFIGURED", "VALIDATION_ERROR"}:
+            reasons.append(f"PY-13 priority status is {request.py13_triage_context.priority_status}")
     if request.py14_similar_dispute_context and request.py14_similar_dispute_context.review_required:
         reasons.append("PY-14 historical similarity requires human review")
-    return reasons
+    return list(dict.fromkeys(reasons))
+
+
+def _preserved_upstream_missing(request: NegotiationAssessmentRequest) -> list[str]:
+    preserved: list[str] = []
+    if request.py07_eligibility_context:
+        preserved.extend(f"py07_missing:{x}" for x in request.py07_eligibility_context.missing_information)
+        preserved.extend(f"py07_conflict:{x}" for x in request.py07_eligibility_context.conflicting_information)
+    if request.py08_deadline_context:
+        preserved.extend(f"py08_missing_event:{_upstream_value(x)}" for x in request.py08_deadline_context.missing_event_information)
+        preserved.extend(f"py08_conflict_event:{_upstream_value(x)}" for x in request.py08_deadline_context.conflicting_event_information)
+        preserved.extend(f"py08_invalid_event:{_upstream_value(x)}" for x in request.py08_deadline_context.invalid_event_information)
+    if request.py11_batching_context:
+        preserved.extend(f"py11_missing:{x}" for x in request.py11_batching_context.missing_information)
+    if request.py12_financial_context:
+        preserved.extend(f"py12_missing:{x}" for x in request.py12_financial_context.missing_information)
+        preserved.extend(f"py12_conflict:{x}" for x in request.py12_financial_context.conflict_codes)
+    if request.py13_triage_context:
+        preserved.extend(f"py13_missing:{x}" for x in request.py13_triage_context.missing_information)
+    return list(dict.fromkeys(preserved))
 
 
 def assess_negotiation(request: NegotiationAssessmentRequest, config: PY15Config) -> NegotiationAssessmentResponse:
-    as_of = request.assessment_timestamp.date()
-    rules, ignored = select_negotiation_rules(config, as_of)
+    request = revalidate(NegotiationAssessmentRequest, request)
+    config = revalidate(PY15Config, config)
+    rules, ignored, tz_unavailable_strategy = select_negotiation_rules_checked(config, request.assessment_timestamp)
     matched = []
-    missing: list[str] = []
+    missing: list[str] = _preserved_upstream_missing(request)
     for rule in rules:
         is_match, missing_inputs, values, financial_observations = _matches(rule, request)
         missing.extend(missing_inputs)
-        if is_match: matched.append((rule, values, financial_observations))
+        if is_match:
+            matched.append((rule, values, financial_observations))
     selected = None
     selection_conflict = False
     if matched:
         top_precedence = max(rule.precedence for rule, _, _ in matched)
-        top = [(rule, values, financial_observations) for rule, values, financial_observations in matched if rule.precedence == top_precedence]
+        top = [
+            (rule, values, financial_observations)
+            for rule, values, financial_observations in matched
+            if rule.precedence == top_precedence
+        ]
         if len(top) == 1:
             selected = top[0]
         else:
@@ -496,22 +887,41 @@ def assess_negotiation(request: NegotiationAssessmentRequest, config: PY15Config
         rationale.append(rule.rationale)
         for condition in rule.conditions:
             observed = ", ".join(values.get(condition.field, []))
-            factors.append(StrategyFactor(factor=condition.field.value,
-                source_agent=condition.field.value.split("_")[0].upper().replace("PY", "PY-"),
-                source_reference=f"{condition.field.value}: {observed}", observed_value=observed,
-                interpretation=f"Configured condition accepted one of: {', '.join(condition.any_of)}."))
+            factors.append(
+                StrategyFactor(
+                    factor=condition.field.value,
+                    source_agent=condition.field.value.split("_")[0].upper().replace("PY", "PY-"),
+                    source_reference=f"{condition.field.value}: {observed}",
+                    observed_value=observed,
+                    interpretation=f"Configured condition accepted one of: {', '.join(condition.any_of)}.",
+                )
+            )
         for context_name in rule.required_contexts:
-            factors.append(StrategyFactor(factor=f"required_context:{context_name.value}",
-                source_agent=context_name, source_reference=f"{context_name.value}:present",
-                observed_value="present", interpretation="Required by selected negotiation rule."))
+            factors.append(
+                StrategyFactor(
+                    factor=f"required_context:{context_name.value}",
+                    source_agent=context_name,
+                    source_reference=f"{context_name.value}:present",
+                    observed_value="present",
+                    interpretation="Required by selected negotiation rule.",
+                )
+            )
         for condition, amount, passes in financial_observations:
             minimum = str(condition.minimum_amount) if condition.minimum_amount is not None else "unbounded"
             maximum = str(condition.maximum_amount) if condition.maximum_amount is not None else "unbounded"
-            factors.append(StrategyFactor(factor=f"financial_condition:{condition.exposure_basis}",
-                source_agent=AgentName.PY12, source_reference=f"PY-12:{condition.exposure_basis}:{condition.currency}",
-                observed_value=f"{amount} {condition.currency}",
-                interpretation=(f"Matched configured band [{minimum}, {maximum}] {condition.currency}." if passes else
-                                f"Did not match configured band [{minimum}, {maximum}] {condition.currency}.")))
+            factors.append(
+                StrategyFactor(
+                    factor=f"financial_condition:{condition.exposure_basis}",
+                    source_agent=AgentName.PY12,
+                    source_reference=f"PY-12:{condition.exposure_basis}:{condition.currency}",
+                    observed_value=f"{amount} {condition.currency}",
+                    interpretation=(
+                        f"Matched configured band [{minimum}, {maximum}] {condition.currency}."
+                        if passes
+                        else f"Did not match configured band [{minimum}, {maximum}] {condition.currency}."
+                    ),
+                )
+            )
     else:
         rationale.append("No unique active approved negotiation rule matched the supplied context.")
         if selection_conflict:
@@ -544,16 +954,32 @@ def assess_negotiation(request: NegotiationAssessmentRequest, config: PY15Config
             + (f": {summary_note}" if summary_note else ".")
         )
 
-    _, ignored_offer = select_offer_range_rules(config, as_of)
+    upstream_blockers = _upstream_blocking_reasons(request)
+    strategy_blocked_by_safety = False
+    if strategy in {StrategyClass.NEGOTIATE, StrategyClass.EARLY_SETTLEMENT} and upstream_blockers:
+        strategy = StrategyClass.HOLD_FOR_REVIEW
+        strategy_blocked_by_safety = True
+        rationale.append(
+            "Negotiation or early-settlement strategy was overridden to HOLD_FOR_REVIEW because upstream safety gates failed closed."
+        )
+
+    _, ignored_offer, tz_unavailable_offer = select_offer_range_rules_checked(config, request.assessment_timestamp)
     required_authority = selected[0].financial_authority_reference if selected else None
-    offer = _offer_range(request, config, strategy, as_of, required_authority,
-                         allow_counteroffer=request.counteroffer is not None)
-    initial_offer = _initial_offer_recommendation(config, as_of, offer, strategy)
-    counteroffer = _counteroffer_evaluation(request, config, strategy, offer, as_of)
-    concession = _concession_assessment(request, config, as_of)
+    offer = _offer_range(request, config, strategy, required_authority)
+    initial_offer = _initial_offer_recommendation(request, config, offer, strategy)
+    counteroffer = _counteroffer_evaluation(request, config, strategy, offer)
+    concession = _concession_assessment(request, config, strategy)
     scenario_comparisons = _scenario_comparisons(request.py12_financial_context)
     communication = _communication_draft(request)
     human_reasons = _upstream_reviews(request)
+    if strategy_blocked_by_safety:
+        human_reasons.append("negotiation_blocked_by_upstream_safety_gate")
+        human_reasons.extend(upstream_blockers)
+    if tz_unavailable_strategy or tz_unavailable_offer or (
+        "governing_timezone_required_for_date_applicability" in offer.missing_information
+    ) or (concession and "governing_timezone_required_for_date_applicability" in concession.missing_information):
+        human_reasons.append("governing_timezone_required_for_date_applicability")
+        missing.append("governing_timezone_required_for_date_applicability")
     if not rules:
         human_reasons.append("approved_negotiation_policy_unavailable")
     elif not selected:
@@ -577,7 +1003,7 @@ def assess_negotiation(request: NegotiationAssessmentRequest, config: PY15Config
             human_reasons.append("initial_offer_amount_not_configured_or_unavailable")
     if counteroffer:
         human_reasons.append("counteroffer_evaluation_requires_human_decision")
-        if counteroffer.missing_information:
+        if counteroffer.status == "UNAVAILABLE" or counteroffer.missing_information:
             human_reasons.append("counteroffer_policy_or_context_incomplete")
     if concession:
         human_reasons.append("proposed_concession_requires_human_approval")
@@ -591,8 +1017,14 @@ def assess_negotiation(request: NegotiationAssessmentRequest, config: PY15Config
         statuses = {item.status.value for item in request.py08_deadline_context.deadline_results}
         if "OVERDUE" in statuses:
             escalation_reasons.append("PY-08 reports an overdue deadline")
-        if "CONFLICT" in statuses or request.py08_deadline_context.overall_assessment_status.value == "CONFLICT":
+        if (
+            "CONFLICT" in statuses
+            or request.py08_deadline_context.overall_assessment_status.value == "CONFLICT"
+            or request.py08_deadline_context.conflicting_event_information
+        ):
             escalation_reasons.append("PY-08 reports conflicting deadline information")
+    if request.py12_financial_context and request.py12_financial_context.conflict_codes:
+        escalation_reasons.append("PY-12 reports financial conflict codes")
     if counteroffer and counteroffer.escalation_required:
         escalation_reasons.append("counteroffer_outside_configured_limits")
     if concession and concession.escalation_required:
@@ -622,7 +1054,11 @@ def assess_negotiation(request: NegotiationAssessmentRequest, config: PY15Config
     if concession:
         missing.extend(concession.missing_information)
 
-    if selected:
+    if strategy_blocked_by_safety:
+        recommendation_status = "REVIEW_REQUIRED"
+        should_consider = False
+        actions = ["Hold negotiation action until blocking upstream FAIL, CONFLICT, or escalation findings are resolved."]
+    elif selected:
         recommendation_status = "RECOMMENDED"
         should_consider = strategy in {StrategyClass.NEGOTIATE, StrategyClass.EARLY_SETTLEMENT}
         actions = [selected[0].next_action]
@@ -640,9 +1076,9 @@ def assess_negotiation(request: NegotiationAssessmentRequest, config: PY15Config
         elif counteroffer.within_configured_limits is True:
             actions.append("A further counteroffer may be considered only as a human decision under the configured counteroffer policy.")
         else:
-            actions.append("Do not respond to the counteroffer until its limits and authority are resolved.")
+            actions.append("Do not respond to the counteroffer until strategy permissions, limits, policy, and authority are resolved.")
     if concession and (concession.permitted is False or concession.status == "UNAVAILABLE"):
-        actions.append("Pause concession discussion and resolve configured limits and financial authority.")
+        actions.append("Pause concession discussion and resolve configured limits, safety gates, and financial authority.")
     if communication.suggested_talking_points:
         human_reasons.append("draft_communication_requires_human_review_before_use")
     if request.human_approved_offer:
@@ -655,36 +1091,62 @@ def assess_negotiation(request: NegotiationAssessmentRequest, config: PY15Config
     if human_reasons and recommendation_status == "RECOMMENDED":
         recommendation_status = "REVIEW_REQUIRED"
 
-    return NegotiationAssessmentResponse(dispute_id=request.dispute_id, assessment_id=request.assessment_id,
-        correlation_id=request.correlation_id, assessment_timestamp=request.assessment_timestamp,
-        recommendation_status=recommendation_status, should_consider_negotiating=should_consider,
-        strategy=strategy, strategy_rule_id=strategy_rule_id, strategy_rule_version=strategy_rule_version,
+    return NegotiationAssessmentResponse(
+        dispute_id=request.dispute_id,
+        assessment_id=request.assessment_id,
+        correlation_id=request.correlation_id,
+        assessment_timestamp=request.assessment_timestamp,
+        recommendation_status=recommendation_status,
+        should_consider_negotiating=should_consider,
+        strategy=strategy,
+        strategy_rule_id=strategy_rule_id,
+        strategy_rule_version=strategy_rule_version,
         strategy_rule_source_reference=selected[0].source_reference if selected else None,
-        rationale=rationale, factors=factors, offer_range=offer,
-        initial_offer_recommendation=initial_offer, counteroffer_evaluation=counteroffer,
-        concession_assessment=concession, negotiation_history=request.negotiation_history,
-        human_approved_offer=request.human_approved_offer, scenario_comparisons=scenario_comparisons,
+        rationale=rationale,
+        factors=factors,
+        offer_range=offer,
+        initial_offer_recommendation=initial_offer,
+        counteroffer_evaluation=counteroffer,
+        concession_assessment=concession,
+        negotiation_history=request.negotiation_history,
+        human_approved_offer=request.human_approved_offer,
+        scenario_comparisons=scenario_comparisons,
         communication_draft=communication,
-        py05_qpa_context=request.py05_qpa_context, py07_eligibility_context=request.py07_eligibility_context,
-        py08_deadline_context=request.py08_deadline_context, py11_batching_context=request.py11_batching_context,
-        financial_context=request.py12_financial_context, py13_triage_context=request.py13_triage_context,
+        py05_qpa_context=request.py05_qpa_context,
+        py07_eligibility_context=request.py07_eligibility_context,
+        py08_deadline_context=request.py08_deadline_context,
+        py11_batching_context=request.py11_batching_context,
+        financial_context=request.py12_financial_context,
+        py13_triage_context=request.py13_triage_context,
         py14_similar_dispute_context=request.py14_similar_dispute_context,
-        prediction_status=prediction_status, prediction=prediction,
-        human_review_required=bool(human_reasons), human_review_reasons=human_reasons,
-        escalation_required=bool(escalation_reasons), escalation_reasons=escalation_reasons,
-        next_actions=list(dict.fromkeys(actions)), missing_information=list(dict.fromkeys(missing)),
-        applicable_rule_versions=list(dict.fromkeys(
-            ([f"{selected[0].rule_id}@{selected[0].rule_version}"] if selected else []) +
-            ([f"{offer.range_rule_id}@{offer.range_rule_version}"] if offer.range_rule_id else []) +
-            ([f"{concession.rule_id}@{concession.rule_version}"] if concession and concession.rule_id else []))),
-        warnings=["Strategy and range are decision support only. No negotiation, settlement, filing, denial, or payment is approved or authorized."],
-        ruleset_version=config.ruleset_version, software_version=config.software_version,
+        prediction_status=prediction_status,
+        prediction=prediction,
+        human_review_required=bool(human_reasons),
+        human_review_reasons=human_reasons,
+        escalation_required=bool(escalation_reasons),
+        escalation_reasons=escalation_reasons,
+        next_actions=list(dict.fromkeys(actions)),
+        missing_information=list(dict.fromkeys(missing)),
+        applicable_rule_versions=list(
+            dict.fromkeys(
+                ([f"{selected[0].rule_id}@{selected[0].rule_version}"] if selected else [])
+                + ([f"{offer.range_rule_id}@{offer.range_rule_version}"] if offer.range_rule_id else [])
+                + ([f"{concession.rule_id}@{concession.rule_version}"] if concession and concession.rule_id else [])
+            )
+        ),
+        warnings=[
+            "Strategy and range are decision support only. No negotiation, settlement, filing, denial, or payment is approved or authorized.",
+            "Caller-supplied rule, financial authority, approval, and source references are not independently verified in standalone mode.",
+        ],
+        ruleset_version=config.ruleset_version,
+        software_version=config.software_version,
         configuration_governance=build_agent_configuration_governance(
             agent_id="PY-15",
             config_obj=config,
             selected_rule=selected[0] if selected else None,
-            as_of=as_of,
+            as_of=request.assessment_timestamp.date(),
             has_active_rules=bool(rules),
             ignored_rule_ids=ignored,
             conflict_detected=selection_conflict,
-        ))
+        ),
+    )
