@@ -58,12 +58,23 @@ def build_py16_graph():
 
     def validate(state):
         try:
-            request = PY16Request.model_validate(state.get("payload"))
+            raw_payload = state.get("payload")
+            if isinstance(raw_payload, PY16Request):
+                raw_payload = raw_payload.model_dump(mode="python", warnings=False)
+            request = PY16Request.model_validate(raw_payload)
+            # Reconstruct nested models too: model_copy/model_construct and mutable
+            # instances are not validation or trust boundaries.
+            request = PY16Request.model_validate(request.model_dump(mode="python"))
             raw_config = state.get("config")
+            if isinstance(raw_config, PY16Config):
+                raw_config = raw_config.model_dump(mode="python", warnings=False)
             config = default_config() if raw_config is None else PY16Config.model_validate(raw_config)
+            config = PY16Config.model_validate(config.model_dump(mode="python"))
             return {"request": request, "validated_config": config}
         except ValidationError as exc:
             return {"response": _fallback(state, [".".join(str(p) for p in e["loc"]) for e in exc.errors()])}
+        except (ValueError, TypeError, AttributeError):
+            return {"response": _fallback(state, ["request_or_configuration_invalid"])}
 
     def inspect_and_assess(state):
         if "response" in state:

@@ -1,0 +1,104 @@
+{
+  "verified_on": "2026-12-03",
+  "timezone": "Asia/Calcutta",
+  "branch": "feature/pre-idr-payer-engine",
+  "git_head": "5ceb757f0aa0bcb4540d1d8b96a6c1cb4dbe7b0a",
+  "files_total": 84,
+  "counts": {
+    "passed": 2576,
+    "skipped": 132,
+    "deselected": 1,
+    "failed": 0,
+    "errors": 0
+  },
+  "stage_5c_status": "DEFERRED",
+  "development_decision": "GO",
+  "production_decision": "NO-GO",
+  "production_registry": {
+    "version": "py16-empty-production-v1",
+    "active_bundles": 0
+  },
+  "py16_collected_counts": {
+    "test_py16_end_to_end.py": 3,
+    "test_py16_protected_api.py": 3,
+    "test_py16_storage_migrations.py": 22,
+    "test_py16_stage5a_contracts.py": 10,
+    "test_py16_rule_governance.py": 12,
+    "test_py16_scoped_integration.py": 67,
+    "test_py16_idr_readiness_and_safety_remediation": 122,
+    "total_py16": 239
+  },
+  "disjoint_partitions": {
+    "stage6_e2e": {
+      "files": ["backend/tests/test_py16_end_to_end.py"],
+      "passed": 3,
+      "skipped": 0,
+      "deselected": 0,
+      "failed": 0,
+      "mode": "outside_sandbox"
+    },
+    "stage5b_protected_api": {
+      "files": ["backend/tests/test_py16_protected_api.py"],
+      "passed": 3,
+      "skipped": 0,
+      "deselected": 0,
+      "failed": 0,
+      "mode": "outside_sandbox"
+    },
+    "py16_stages1_to_5b_orchestrator_py15_core": {
+      "file_count": 13,
+      "files": [
+        "backend/tests/test_py16_storage_migrations.py",
+        "backend/tests/test_py16_stage5a_contracts.py",
+        "backend/tests/test_py16_rule_governance.py",
+        "backend/tests/test_py16_scoped_integration.py",
+        "backend/tests/test_py16_idr_readiness.py",
+        "backend/tests/test_py16_safety_remediation.py",
+        "backend/tests/test_payer_preidr_orchestrator.py",
+        "backend/tests/test_py15_negotiation_strategy.py",
+        "backend/tests/test_py15_safety_remediation.py",
+        "backend/tests/test_py15_scoped_integration.py",
+        "backend/tests/test_py15_rule_governance.py",
+        "backend/tests/test_py15_stage5a_contracts.py",
+        "backend/tests/test_py15_storage_migrations.py"
+      ],
+      "passed": 443,
+      "skipped": 0,
+      "deselected": 0,
+      "failed": 0,
+      "mode": "sandboxed"
+    },
+    "remaining_api_e2e_runtime": {
+      "file_count": 25,
+      "passed": 568,
+      "skipped": 108,
+      "deselected": 0,
+      "failed": 0,
+      "mode": "outside_sandbox"
+    },
+    "remaining_non_api": {
+      "file_count": 43,
+      "passed": 1519,
+      "skipped": 24,
+      "deselected": 1,
+      "deselected_tests": [
+        "test_live_isolated_postgres_migrations_runtime_and_immutability"
+      ],
+      "failed": 0,
+      "mode": "sandboxed"
+    },
+    "py07_candidate_pathways": {
+      "files": ["backend/tests/test_py07_candidate_pathways.py"],
+      "passed": 40,
+      "skipped": 0,
+      "deselected": 0,
+      "failed": 0,
+      "mode": "sandboxed"
+    }
+  },
+  "hygiene": {
+    "git_diff_check": "passed",
+    "live_postgres_executed": false,
+    "backend_env_modified": false
+  }
+}

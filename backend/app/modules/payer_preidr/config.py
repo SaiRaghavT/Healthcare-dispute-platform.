@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     py12_database_url: SecretStr | None = None
     py13_database_url: SecretStr | None = None
     py15_database_url: SecretStr | None = None
+    py16_database_url: SecretStr | None = None
     py07_grant_admin_database_url: SecretStr | None = None
     py07_jwt_issuer: str | None = None
     py07_jwt_audience: str | None = None

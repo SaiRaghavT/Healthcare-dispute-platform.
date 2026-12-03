@@ -1,6 +1,7 @@
 """Pure readiness assessment and explainable corrective-action planning."""
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 from .rules import active_rules
@@ -65,8 +66,201 @@ def _status_value(value):
     return value.value if hasattr(value, "value") else str(value)
 
 
-def assess_readiness(request: PY16Request, config: PY16Config) -> PY16Response:
-    rules = active_rules(config)
+def _combine(statuses):
+    """Adverse details cannot be hidden by a passing summary."""
+    for status in (DimensionStatus.CONFLICT, DimensionStatus.FAIL, DimensionStatus.UNKNOWN,
+                   DimensionStatus.REQUIRES_REVIEW):
+        if status in statuses:
+            return status
+    return DimensionStatus.PASS
+
+
+def aggregate_status(dimensions, required, critical, policy_available, governed_exempt_dimensions=frozenset()):
+    """Readiness precedence, independent of source-agent status vocabulary."""
+    relevant = [d for d in dimensions if d.dimension in required]
+    if any(d.dimension in critical and d.status in {DimensionStatus.FAIL, DimensionStatus.CONFLICT} for d in relevant):
+        return ReadinessStatus.BLOCKED
+    if any(d.status == DimensionStatus.CONFLICT for d in relevant):
+        return ReadinessStatus.CONFLICT
+    if any(d.status == DimensionStatus.FAIL for d in relevant):
+        return ReadinessStatus.NOT_READY
+    if (not policy_available or not required or set(required) - {d.dimension for d in relevant}
+            or any(
+                d.status == DimensionStatus.UNKNOWN
+                or (d.status == DimensionStatus.NOT_APPLICABLE and d.dimension not in governed_exempt_dimensions)
+                for d in relevant
+            )):
+        return ReadinessStatus.UNKNOWN
+    if any(
+        (d.human_review_required or d.status == DimensionStatus.REQUIRES_REVIEW)
+        and not (d.status == DimensionStatus.NOT_APPLICABLE and d.dimension in governed_exempt_dimensions)
+        for d in relevant
+    ):
+        return ReadinessStatus.READY_FOR_HUMAN_REVIEW
+    return ReadinessStatus.READY_FOR_NEXT_STAGE
+
+
+def _detail_checks(context, dim, request, status, missing, conflicts, review):
+    """Check retained source details without recalculating another agent's rules."""
+    statuses = [status]
+    validation_errors = getattr(context, "validation_errors", [])
+    missing.extend(f"validation_error:{e}" for e in validation_errors)
+    for name in ("review_reason_codes", "human_review_reasons", "escalation_reasons"):
+        review |= bool(getattr(context, name, []))
+
+    if dim in {Dimension.QPA, Dimension.ELIGIBILITY}:
+        items = list(context.findings)
+        if dim == Dimension.ELIGIBILITY:
+            items.extend(context.rule_evaluations)
+            expected = True if context.assessment_status == "PASS" else False if context.assessment_status == "FAIL" else None
+            if context.potential_federal_idr_eligibility is not expected:
+                if context.potential_federal_idr_eligibility is None:
+                    missing.append("potential_federal_idr_eligibility")
+                else:
+                    conflicts.append("eligibility_summary_contradiction")
+        for item in items:
+            detail = _status_value(item.status).upper()
+            label = getattr(item, "code", getattr(item, "rule_id", "finding"))
+            missing.extend(getattr(item, "missing_information", []))
+            conflicts.extend(getattr(item, "conflicting_information", []))
+            review |= bool(getattr(item, "human_review_required", False))
+            if detail == "CONFLICT":
+                conflicts.append(label)
+            elif detail == "UNKNOWN":
+                missing.append(label)
+            elif detail == "FAIL":
+                if dim == Dimension.ELIGIBILITY and context.assessment_status == "PASS":
+                    conflicts.append(f"eligibility_finding_contradiction:{label}")
+                else:
+                    statuses.append(DimensionStatus.FAIL)
+        if dim == Dimension.QPA and context.status == "pass" and context.validated_qpa is None:
+            missing.append("validated_qpa")
+
+    elif dim == Dimension.DEADLINE:
+        missing.extend(map(str, context.invalid_event_information))
+        review |= bool(context.compliance_risk_flags)
+        for item in context.deadline_results:
+            missing.extend(map(str, (*item.missing_events, *item.invalid_events)))
+            conflicts.extend(map(str, item.conflicting_events))
+            review |= item.human_review_required or bool(item.review_reason_codes)
+            # Compare retained facts only. No legal window/calendar is calculated.
+            if item.status != "NOT_APPLICABLE":
+                if item.calculated_due_date is None:
+                    missing.append("calculated_due_date")
+                else:
+                    assessment_date = request.assessment_timestamp.date()
+                    if item.status in {"ON_TRACK", "APPROACHING"} and item.calculated_due_date < assessment_date:
+                        conflicts.append(f"{item.status.lower()}_with_past_due_date")
+                    elif item.status == "OVERDUE" and item.calculated_due_date >= assessment_date:
+                        conflicts.append("overdue_with_unelapsed_due_date")
+                    elif item.status == "DUE" and item.calculated_due_date != assessment_date:
+                        conflicts.append("due_status_date_mismatch")
+            if item.days_overdue is not None and item.days_overdue > 0:
+                if item.status == "ON_TRACK":
+                    conflicts.append("on_track_with_overdue_days")
+                else:
+                    statuses.append(DimensionStatus.FAIL)
+            if item.days_remaining is not None and item.days_remaining < 0 and item.status == "ON_TRACK":
+                conflicts.append("on_track_with_negative_days_remaining")
+            if item.days_overdue is not None and item.days_overdue < 0:
+                conflicts.append("negative_days_overdue")
+            if item.days_overdue and item.days_remaining is not None and item.days_remaining >= 0:
+                conflicts.append("contradictory_deadline_day_counts")
+            if item.trigger_date and item.calculated_due_date and item.calculated_due_date < item.trigger_date:
+                conflicts.append("due_date_precedes_trigger")
+
+    elif dim == Dimension.BATCHING:
+        nested = list(context.unassigned_line_items)
+        assigned = []
+        if any(n > 1 for n in Counter(g.group_id for g in context.proposed_groups).values()):
+            conflicts.append("duplicate_batch_group_identity")
+        for group in context.proposed_groups:
+            assigned.extend(group.included_line_item_ids)
+            review |= group.human_review_required or bool(group.warnings or group.exclusions)
+            count = group.line_count_validation
+            nested.extend([count, *group.compatibility_results])
+            if (count.actual_count != len(group.included_line_item_ids) or count.minimum_count > count.maximum_count
+                    or not count.minimum_count <= count.actual_count <= count.maximum_count):
+                conflicts.append(f"inconsistent_group_count:{group.group_id}")
+            if not group.included_line_item_ids:
+                missing.append(f"empty_batch_group:{group.group_id}")
+        unassigned = [item.line_item_id for item in context.unassigned_line_items]
+        if any(n > 1 for n in Counter(assigned + unassigned).values()):
+            conflicts.append("duplicate_or_conflicting_batch_membership")
+        for item in nested:
+            detail = _status_value(item.status)
+            if detail == "CONFLICT":
+                conflicts.append(getattr(item, "reason_code", "batch_member_conflict"))
+            elif detail == "UNKNOWN":
+                missing.append(getattr(item, "reason_code", "batch_member_unknown"))
+            elif detail == "FAIL":
+                statuses.append(DimensionStatus.FAIL)
+            elif detail == "NEEDS_REVIEW":
+                review = True
+        review |= bool(context.unassigned_line_items)
+        for item in context.duplicate_findings:
+            if item.duplicate_type in {"CONFIRMED", "CONFLICTING_REPRESENTATION"}:
+                conflicts.append(f"duplicate_membership:{item.duplicate_type}")
+            else:
+                review = True
+
+    elif dim == Dimension.FINANCIAL:
+        for item in context.scenarios:
+            missing.extend(item.missing_information)
+            detail = _status_value(item.status)
+            if detail == "CONFLICT" or item.currency != context.currency:
+                conflicts.append(f"financial_scenario:{item.scenario_id}")
+            elif detail == "UNKNOWN":
+                missing.append(f"financial_scenario:{item.scenario_id}")
+            elif detail == "FAIL":
+                statuses.append(DimensionStatus.FAIL)
+            elif detail == "NEEDS_REVIEW":
+                review = True
+
+    elif dim == Dimension.TRIAGE:
+        if context.priority_status != "CONFIGURED":
+            if context.priority_status.upper() != "CONFLICT":
+                missing.append(f"unsupported_or_unavailable_priority_status:{context.priority_status}")
+        elif context.priority is None or context.overall_score is None:
+            missing.append("configured_priority_or_score")
+        for item in context.dimensions:
+            missing.extend(item.missing_information)
+            if item.category.upper() == "CONFLICT":
+                conflicts.append(f"triage_dimension:{item.dimension}")
+            elif item.category.upper() in {"UNKNOWN", "UNAVAILABLE"}:
+                missing.append(f"triage_dimension:{item.dimension}")
+
+    if conflicts:
+        statuses.append(DimensionStatus.CONFLICT)
+    if missing:
+        statuses.append(DimensionStatus.UNKNOWN)
+    if review:
+        statuses.append(DimensionStatus.REQUIRES_REVIEW)
+    return _combine(statuses), review or bool(missing or conflicts)
+
+
+_MANDATORY_SAFETY_DIMENSIONS = frozenset({
+    Dimension.ELIGIBILITY,
+    Dimension.DEADLINE,
+    Dimension.EVIDENCE,
+    Dimension.APPROVAL,
+})
+
+
+def assess_readiness(
+    request: PY16Request,
+    config: PY16Config,
+    *,
+    _verified_outcome=None,
+    _verified_evidence_refs: frozenset[str] | None = None,
+    _governed_exemptions: dict[Dimension, str] | None = None,
+) -> PY16Response:
+    exempt_map = {
+        dim: ref for dim, ref in (_governed_exemptions or {}).items()
+        if dim not in _MANDATORY_SAFETY_DIMENSIONS
+    }
+    rules = [r for r in active_rules(config)
+             if r.approved_at is None or r.approved_at <= request.assessment_timestamp]
     rule = rules[0] if len(rules) == 1 else None
     dimensions: list[DimensionAssessment] = []
     findings: list[ReadinessFinding] = []
@@ -86,19 +280,26 @@ def assess_readiness(request: PY16Request, config: PY16Config) -> PY16Response:
             human_review_required=True))
 
     required = set(rule.required_dimensions if rule else list(Dimension))
-    applicability = request.case_metadata.get("dimension_applicability", {})
-    if not isinstance(applicability, dict):
-        applicability = {}
+    # No governed applicability resolver exists in Stage 2. Caller metadata is
+    # retained for audit only and grants no exemption, including for approvals.
     contexts = {dim: getattr(request, field) for _, field, dim in _AGENT_FIELDS}
 
     for agent, field, dim in _AGENT_FIELDS:
         context = contexts[dim]
-        if applicability.get(dim.value) == "NOT_APPLICABLE":
-            _add(findings, dimensions, dim, DimensionStatus.NOT_APPLICABLE, agent, "EXPLICIT_NOT_APPLICABLE",
-                 "Dimension marked not applicable by the supplied case applicability decision.")
-            agent_statuses.append(UpstreamAgentStatus(agent=agent, status="NOT_APPLICABLE", present=False))
-            continue
         if context is None:
+            if dim in exempt_map:
+                _add(
+                    findings,
+                    dimensions,
+                    dim,
+                    DimensionStatus.NOT_APPLICABLE,
+                    agent,
+                    "GOVERNED_EXEMPTION",
+                    f"Dimension marked NOT_APPLICABLE by governed readiness policy exemption ({exempt_map[dim]}).",
+                    review=False,
+                )
+                agent_statuses.append(UpstreamAgentStatus(agent=agent, status="NOT_APPLICABLE", present=False))
+                continue
             source_status = "MISSING_RESULT"
             _add(findings, dimensions, dim, DimensionStatus.UNKNOWN, agent, source_status,
                  f"{agent} result was not supplied; absence is not treated as a pass.",
@@ -211,20 +412,58 @@ def assess_readiness(request: PY16Request, config: PY16Config) -> PY16Response:
                 explanation += " PY-13 suggested actions: " + "; ".join(x.description for x in context.recommended_actions)
         elif dim == Dimension.NEGOTIATION:
             miss.extend(context.missing_information)
-            unresolved = (context.counteroffer_evaluation is not None or
-                          (context.concession_assessment is not None and context.concession_assessment.approval_status != "APPROVED") or
-                          context.offer_range.status == "UNAVAILABLE" or context.initial_offer_recommendation.status == "UNAVAILABLE")
-            if context.recommendation_status == "VALIDATION_ERROR": status = DimensionStatus.UNKNOWN
-            elif context.escalation_required or context.offer_range.status == "UNAVAILABLE": status = DimensionStatus.REQUIRES_REVIEW
-            elif unresolved or context.human_review_required or context.approval_status != "APPROVED": status = DimensionStatus.REQUIRES_REVIEW
-            elif context.recommendation_status == "NO_RECOMMENDATION": status = DimensionStatus.UNKNOWN
-            else: status = DimensionStatus.PASS
-            review |= context.human_review_required or context.escalation_required or unresolved
-            explanation += " Recommended, permitted, authorized, and approved amounts remain distinct; no settlement is approved here."
+            if _verified_outcome is not None:
+                refs = list(dict.fromkeys([*refs, *_verified_outcome.evidence_references]))
+                source_status = f"OUTCOME:{_verified_outcome.outcome}"
+                if _verified_outcome.status == "CONFLICT":
+                    status = DimensionStatus.CONFLICT
+                    conf.extend(_verified_outcome.conflicts)
+                    review = True
+                elif _verified_outcome.status == "INCOMPLETE":
+                    status = DimensionStatus.UNKNOWN
+                    miss.extend(_verified_outcome.missing_information)
+                    review = True
+                elif _verified_outcome.status == "REQUIRES_REVIEW" or context.escalation_required or context.escalation_reasons:
+                    status = DimensionStatus.REQUIRES_REVIEW
+                    miss.extend(_verified_outcome.missing_information)
+                    review = True
+                else:
+                    status = DimensionStatus.PASS
+                    review = False
+                explanation += f" {_verified_outcome.explanation}"
+            else:
+                status = DimensionStatus.REQUIRES_REVIEW
+                review = True
+                # Strategy approval is not negotiation completion. PY-15 deliberately
+                # never approves its legacy assessment; protected outcomes are separate.
+                explanation += " negotiation_completion is not established by this strategy response; a trusted protected outcome contract is not integrated. No settlement is approved here."
+                missing_requirements.append("PY-15: negotiation_completion_unverified")
             if context.escalation_reasons:
                 explanation += " Escalation reasons: " + "; ".join(context.escalation_reasons)
             if context.next_actions:
                 explanation += " PY-15 next actions: " + "; ".join(context.next_actions)
+        if dim == Dimension.NEGOTIATION and _verified_outcome is not None:
+            validation_errors = getattr(context, "validation_errors", [])
+            if validation_errors:
+                miss.extend(f"validation_error:{e}" for e in validation_errors)
+                status = DimensionStatus.UNKNOWN
+                review = True
+        else:
+            status, review = _detail_checks(context, dim, request, status, miss, conf, review)
+        if dim in exempt_map and status not in {DimensionStatus.FAIL, DimensionStatus.CONFLICT}:
+            status = DimensionStatus.NOT_APPLICABLE
+            review = False
+            miss.clear()
+            missing_requirements = [
+                m for m in missing_requirements
+                if not m.startswith(f"{agent}:") and m != "PY-15: negotiation_completion_unverified"
+            ]
+            explanation = f"Dimension marked NOT_APPLICABLE by governed readiness policy exemption ({exempt_map[dim]})."
+        explanation += f" Readiness dimension: {status.value}."
+        if conf:
+            explanation += " Conflicts: " + "; ".join(dict.fromkeys(conf)) + "."
+        if miss:
+            explanation += " Missing or invalid: " + "; ".join(dict.fromkeys(miss)) + "."
         _add(findings, dimensions, dim, status, agent, source_status, explanation,
              missing=miss, conflicts=conf, review=review, refs=refs,
              action=("Resolve the supplied conflict with the owning agent or reviewer." if status == DimensionStatus.CONFLICT else
@@ -235,64 +474,74 @@ def assess_readiness(request: PY16Request, config: PY16Config) -> PY16Response:
         if review:
             review_requirements.append(f"{agent} result requires human review")
 
-    if applicability.get(Dimension.EVIDENCE.value) == "NOT_APPLICABLE":
-        _add(findings, dimensions, Dimension.EVIDENCE, DimensionStatus.NOT_APPLICABLE, "PY-16", "EXPLICIT_NOT_APPLICABLE", "Evidence dimension explicitly marked not applicable.")
+    evidence_missing = []
+    evidence_conflicts = []
+    evidence_unavailable = []
+    evidence_unverified = []
+    for item in request.evidence:
+        if item.status == EvidenceStatus.CONFLICT:
+            evidence_conflicts.append(item.evidence_type)
+        elif item.status == EvidenceStatus.UNAVAILABLE:
+            evidence_unavailable.append(item.evidence_type)
+        elif not item.reference:
+            evidence_missing.append(f"reference:{item.evidence_type}")
+        elif _verified_evidence_refs is not None and item.reference not in _verified_evidence_refs:
+            evidence_unverified.append(f"unverified:{item.evidence_type}:{item.reference}")
+    required_evidence = rule.required_evidence_types if rule else []
+    supplied_types = {item.evidence_type for item in request.evidence}
+    evidence_missing.extend(f"required:{kind}" for kind in required_evidence if kind not in supplied_types)
+    if evidence_conflicts:
+        evidence_status = DimensionStatus.CONFLICT
+    elif evidence_missing:
+        evidence_status = DimensionStatus.FAIL
+    elif evidence_unverified:
+        evidence_status = DimensionStatus.UNKNOWN
+    elif evidence_unavailable:
+        evidence_status = DimensionStatus.REQUIRES_REVIEW
+    elif request.evidence:
+        evidence_status = DimensionStatus.PASS
     else:
-        evidence_missing = []
-        evidence_conflicts = []
-        evidence_unavailable = []
-        for item in request.evidence:
-            if item.status == EvidenceStatus.CONFLICT:
-                evidence_conflicts.append(item.evidence_type)
-            elif item.status == EvidenceStatus.UNAVAILABLE:
-                evidence_unavailable.append(item.evidence_type)
-            elif not item.reference:
-                evidence_missing.append(f"reference:{item.evidence_type}")
-        required_evidence = rule.required_evidence_types if rule else []
-        supplied_types = {item.evidence_type for item in request.evidence}
-        evidence_missing.extend(f"required:{kind}" for kind in required_evidence if kind not in supplied_types)
-        if evidence_conflicts:
-            evidence_status = DimensionStatus.CONFLICT
-        elif evidence_missing or evidence_unavailable:
-            evidence_status = DimensionStatus.FAIL if evidence_missing else DimensionStatus.REQUIRES_REVIEW
-        elif request.evidence:
-            evidence_status = DimensionStatus.PASS
-        else:
-            evidence_status = DimensionStatus.UNKNOWN
-        refs = [item.reference for item in request.evidence if item.reference]
-        _add(findings, dimensions, Dimension.EVIDENCE, evidence_status, "PY-16", evidence_status.value,
-             "Evidence completeness is assessed only from supplied evidence records and configured required evidence types; references are not verification.",
-             missing=evidence_missing + evidence_unavailable, conflicts=evidence_conflicts,
-             review=evidence_status != DimensionStatus.PASS, refs=refs,
-             action="Provide missing evidence references or reconcile conflicting evidence records.")
-        missing_requirements.extend(evidence_missing + evidence_unavailable)
-        conflicts.extend(f"Evidence: {x}" for x in evidence_conflicts)
-        if evidence_status != DimensionStatus.PASS:
-            review_requirements.append("Evidence completeness requires human review")
+        evidence_status = DimensionStatus.UNKNOWN
+    refs = [item.reference for item in request.evidence if item.reference]
+    evidence_explanation = (
+        "Evidence completeness is verified against canonical visibility and trusted evidence authority."
+        if _verified_evidence_refs is not None and evidence_status == DimensionStatus.PASS
+        else "Evidence completeness is assessed only from supplied evidence records and configured required evidence types; references are not verification."
+    )
+    _add(findings, dimensions, Dimension.EVIDENCE, evidence_status, "PY-16", evidence_status.value,
+         evidence_explanation,
+         missing=evidence_missing + evidence_unverified + evidence_unavailable, conflicts=evidence_conflicts,
+         review=evidence_status != DimensionStatus.PASS, refs=refs,
+         action="Provide missing evidence references or reconcile conflicting evidence records.")
+    missing_requirements.extend(evidence_missing + evidence_unverified + evidence_unavailable)
+    conflicts.extend(f"Evidence: {x}" for x in evidence_conflicts)
+    if evidence_status != DimensionStatus.PASS:
+        review_requirements.append("Evidence completeness requires human review")
 
-    if applicability.get(Dimension.APPROVAL.value) == "NOT_APPLICABLE":
-        _add(findings, dimensions, Dimension.APPROVAL, DimensionStatus.NOT_APPLICABLE, "PY-16", "EXPLICIT_NOT_APPLICABLE", "Approval dimension explicitly marked not applicable.")
-    else:
-        required_ids = set(rule.required_approval_ids if rule else [])
-        required_approvals = [a for a in request.approvals if a.required or a.approval_id in required_ids]
-        pending_approvals = [f"{a.approval_id}: {a.description} ({a.status.value})" for a in required_approvals if a.status != ApprovalStatus.APPROVED]
-        supplied_ids = {a.approval_id for a in request.approvals}
-        pending_approvals.extend(f"{approval_id}: required approval record missing (MISSING)"
-                                 for approval_id in sorted(required_ids - supplied_ids))
-        approval_status = (DimensionStatus.CONFLICT if len(rules) > 1 else
-                           DimensionStatus.UNKNOWN if not rules else
-                           DimensionStatus.REQUIRES_REVIEW if pending_approvals else DimensionStatus.PASS)
-        _add(findings, dimensions, Dimension.APPROVAL, approval_status, "PY-16", approval_status.value,
-             "Required approvals are checked from explicitly supplied approval records; missing status is not approval.",
-             missing=(pending_approvals + (["active_approved_readiness_rule"] if not rules else [])),
-             conflicts=["multiple_active_readiness_rules"] if len(rules) > 1 else [],
-             review=bool(pending_approvals) or len(rules) != 1,
-             action="Obtain and record the required human approval before progression.")
-        if pending_approvals:
-            review_requirements.append("Required human approvals are pending or missing")
-            missing_requirements.extend(pending_approvals)
+    required_ids = set(rule.required_approval_ids if rule else [])
+    required_approvals = [a for a in request.approvals if a.required or a.approval_id in required_ids]
+    pending_approvals = [f"{a.approval_id}: {a.description} ({a.status.value})" for a in required_approvals if a.status != ApprovalStatus.APPROVED]
+    supplied_ids = {a.approval_id for a in request.approvals}
+    pending_approvals.extend(f"{approval_id}: required approval record missing (MISSING)"
+                             for approval_id in sorted(required_ids - supplied_ids))
+    unverified_approvals = [a.approval_id for a in required_approvals if a.status == ApprovalStatus.APPROVED]
+    pending_approvals.extend(f"{identifier}: caller approval authority not verified" for identifier in unverified_approvals)
+    approval_status = (DimensionStatus.CONFLICT if len(rules) > 1 else
+                       DimensionStatus.UNKNOWN if not rules else
+                       DimensionStatus.REQUIRES_REVIEW if pending_approvals else DimensionStatus.PASS)
+    _add(findings, dimensions, Dimension.APPROVAL, approval_status, "PY-16", approval_status.value,
+         "Required approvals are checked from explicitly supplied approval records; missing status is not approval.",
+         missing=(pending_approvals + (["active_approved_readiness_rule"] if not rules else [])),
+         conflicts=["multiple_active_readiness_rules"] if len(rules) > 1 else [],
+         review=bool(pending_approvals) or len(rules) != 1,
+         action="Obtain and record the required human approval before progression.")
+    if pending_approvals:
+        review_requirements.append("Required human approvals are pending or missing")
+        if unverified_approvals:
+            review_requirements.append("Caller-supplied approval authority is not verified; trusted verification is deferred")
+        missing_requirements.extend(pending_approvals)
 
-    # Required dimensions are policy scoped. A dimension explicitly marked N/A is only valid when declared so by input.
+    # Stage 2 policies must retain all existing checklist dimensions.
     dimension_map = {item.dimension: item for item in dimensions}
     for dim in required:
         if dim not in dimension_map:
@@ -305,26 +554,18 @@ def assess_readiness(request: PY16Request, config: PY16Config) -> PY16Response:
                     if finding.dimension == dim:
                         findings[index] = finding.model_copy(update={"severity": FindingSeverity.CRITICAL})
 
-    relevant = [d for d in dimensions if d.dimension in required]
     blockers = [f.description for f in findings if f.severity == FindingSeverity.CRITICAL]
-    has_blocker = bool(rule and any(d.dimension in rule.critical_blocker_dimensions and
-                     d.status in {DimensionStatus.FAIL, DimensionStatus.CONFLICT} for d in relevant))
-    has_conflict = any(d.status == DimensionStatus.CONFLICT for d in relevant)
-    has_failure = any(d.status == DimensionStatus.FAIL for d in relevant)
-    has_unknown = any(d.status == DimensionStatus.UNKNOWN for d in relevant)
-    has_review = any(d.human_review_required or d.status == DimensionStatus.REQUIRES_REVIEW for d in relevant)
-    if has_blocker:
-        overall = ReadinessStatus.BLOCKED
-    elif has_conflict:
-        overall = ReadinessStatus.CONFLICT
-    elif has_failure:
-        overall = ReadinessStatus.NOT_READY
-    elif has_unknown or len(rules) != 1:
-        overall = ReadinessStatus.UNKNOWN
-    elif has_review:
-        overall = ReadinessStatus.READY_FOR_HUMAN_REVIEW
-    else:
-        overall = ReadinessStatus.READY_FOR_NEXT_STAGE
+    applied_exempt_dims = {
+        d.dimension for d in dimensions
+        if d.dimension in exempt_map and d.status == DimensionStatus.NOT_APPLICABLE
+    }
+    overall = aggregate_status(
+        dimensions,
+        required,
+        set(rule.critical_blocker_dimensions) if rule else set(),
+        len(rules) == 1,
+        governed_exempt_dimensions=applied_exempt_dims,
+    )
 
     priority = {Dimension.DEADLINE: 2, Dimension.ELIGIBILITY: 3, Dimension.EVIDENCE: 3,
                 Dimension.FINANCIAL: 4, Dimension.BATCHING: 4, Dimension.NEGOTIATION: 5,
@@ -360,5 +601,6 @@ def assess_readiness(request: PY16Request, config: PY16Config) -> PY16Response:
                       "approvals": [item.model_dump(mode="json") for item in request.approvals],
                       "case_metadata": request.case_metadata,
                       "rule": rule.model_dump(mode="json") if rule else None,
-                      "active_rule_count": len(rules)},
+                      "active_rule_count": len(rules),
+                      "governed_exemptions": {k.value: v for k, v in exempt_map.items() if k in applied_exempt_dims}},
         ruleset_version=config.ruleset_version, software_version=config.software_version)
