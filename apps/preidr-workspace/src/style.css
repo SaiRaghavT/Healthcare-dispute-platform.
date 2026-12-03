@@ -2240,6 +2240,63 @@ label {
   font-weight: 500;
 }
 
+.pathway-panel { display: grid; gap: 1rem; }
+.pathway-panel > h2, .pathway-result h3, .pathway-facts h3 { margin: 0; }
+.pathway-result { display: grid; gap: .65rem; padding: 1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--bg); }
+.pathway-result p, .pathway-result h4, .pathway-result ul { margin-block: 0; }
+.pathway-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.eligibility-layout { display: grid; gap: 1rem; }
+.eligibility-layout > * { min-width: 0; }
+.eligibility-outcome > h3, .eligibility-findings > h3, .eligibility-findings h4 { margin: 0; }
+.eligibility-outcome .primary-action { margin-top: .65rem; }
+.eligibility-findings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); gap: 1rem; }
+.eligibility-findings-grid ul { margin-block: .45rem; padding-inline-start: 1.2rem; }
+.eligibility-findings-grid li + li { margin-top: .35rem; }
+.eligibility-form.claim-action-form { max-width: none; margin: 0; }
+.eligibility-form > .primary-action { justify-self: start; }
+.deadline-outcome { display: flex; align-items: flex-start; gap: 1rem; }
+.deadline-outcome > div:last-child { min-width: 0; }
+.deadline-outcome h3 { margin: 0; }
+.deadline-clock {
+  position: relative;
+  flex: 0 0 auto;
+  inline-size: clamp(2.75rem, 6vw, 4.25rem);
+  aspect-ratio: 1;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--accent);
+}
+.deadline-clock::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  inline-size: .4rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translate(-50%, -50%);
+}
+.deadline-clock span {
+  position: absolute;
+  inset-inline-start: calc(50% - 1px);
+  inset-block-end: 50%;
+  inline-size: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  transform-origin: 50% 100%;
+}
+.deadline-clock-hour { block-size: 24%; transform: rotate(-55deg); }
+.deadline-clock-minute { block-size: 35%; transform: rotate(55deg); }
+.deadline-calculation { margin-top: .35rem; font-weight: 400; color: var(--dim); white-space: normal; }
+@media (prefers-reduced-motion: no-preference) {
+  .deadline-clock.is-calculating .deadline-clock-minute { animation: deadline-clock-tick 2.4s linear infinite; }
+}
+@keyframes deadline-clock-tick {
+  from { transform: rotate(55deg); }
+  to { transform: rotate(415deg); }
+}
+
 .benchmark-drawer.document-drawer {
   width: min(36rem, 100%);
 }

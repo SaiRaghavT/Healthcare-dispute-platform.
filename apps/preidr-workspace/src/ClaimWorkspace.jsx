@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import ClaimDocuments from "./ClaimDocuments.jsx";
-import ClaimEvidenceReadiness from "./ClaimEvidenceReadiness.jsx";
+import ClaimPathway from "./ClaimPathway.jsx";
 import ClaimVariance from "./ClaimVariance.jsx";
 import { adjustmentTotal, minorDecimal, remittanceSummary } from "./remittanceBreakdown.js";
 
@@ -717,10 +717,10 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
       providerName={providerName} serviceDate={date(source?.date_of_service ?? claim.date_of_service)} request={request}
       onGoToStage1={() => { setStage("intake"); selectTab("Overview"); }}
       onOpenDocuments={() => { setStage("intake"); selectTab("Documents"); }} />}
-    <div hidden={stage !== "pathway"}>
-      <ClaimEvidenceReadiness claim={claim} payer={payer} serviceDate={date(source?.date_of_service ?? claim.date_of_service)}
-        request={request} onOpenDocuments={() => { setStage("intake"); selectTab("Documents"); }} />
-    </div>
+    <ClaimPathway claim={claim} organizationId={org} active={stage === "pathway"} claimLines={lines}
+      analysisId={analysis?.analysis_id || claim.analysis_id}
+      payer={payer} serviceDate={date(source?.date_of_service ?? claim.date_of_service)}
+      request={request} onOpenDocuments={() => { setStage("intake"); selectTab("Documents"); }} />
     {stage === "financials" && <section className="queue-panel claim-panel"><h2>4. Financials &amp; Strategy (A07 · A12 · A14 · A13)</h2><p className="analysis-result-note">Batching, consolidated financials, payer intelligence, and BATNA.</p></section>}
     {stage === "idr" && <section className="queue-panel claim-panel"><h2>5. IDR Preparation (A15)</h2><p className="analysis-result-note">Draft IDR package, sign-off, and CRM export.</p></section>}
   </>;

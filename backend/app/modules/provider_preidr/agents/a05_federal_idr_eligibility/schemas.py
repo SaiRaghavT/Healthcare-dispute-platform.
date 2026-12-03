@@ -113,6 +113,13 @@ class A05EligibilityRequest(BaseModel):
     )
 
 
+class ReviewedA05EligibilityRequest(A05EligibilityRequest):
+    """Preserve the source and reviewer for a workspace assessment."""
+
+    reviewed_source_reference: str
+    reviewer_id: UUID
+
+
 class A05Output(BaseModel):
     """Standardized output of Agent A05: Federal IDR Eligibility Engine."""
     determination_id: UUID = Field(default_factory=uuid4, description="Unique determination record UUID")

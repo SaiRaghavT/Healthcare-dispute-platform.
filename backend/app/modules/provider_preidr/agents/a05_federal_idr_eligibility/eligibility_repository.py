@@ -75,6 +75,10 @@ def compute_eligibility_input_hash(request: A05EligibilityRequest) -> str:
         "allowed_amount": str(request.allowed_amount) if request.allowed_amount is not None else None,
         "paid_amount": str(request.paid_amount) if request.paid_amount is not None else None,
     }
+    reviewed_source = getattr(request, "reviewed_source_reference", None)
+    if reviewed_source is not None:
+        raw_payload["reviewed_source_reference"] = reviewed_source
+        raw_payload["reviewer_id"] = str(request.reviewer_id)
     encoded = json.dumps(raw_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -94,6 +98,8 @@ class IdrEligibilityRepository:
         request: A05EligibilityRequest,
         result: A05Output,
         db: Optional[Session] = None,
+        *,
+        require_database: bool = False,
     ) -> SavedIdrEligibilityDetermination:
         """
         Persist a statutory eligibility determination with deduplication and tenant isolation.
@@ -102,6 +108,8 @@ class IdrEligibilityRepository:
         the existing record is returned without duplicating rows.
         """
         session = db or self._db
+        if require_database and session is None:
+            raise ValueError("A database session is required to save this determination.")
         org_id = request.organization_id or result.provider_organization_id or UUID("11111111-1111-4111-8111-111111111111")
         claim_id = request.claim_id
         input_hash = compute_eligibility_input_hash(request)
@@ -112,7 +120,7 @@ class IdrEligibilityRepository:
         # In-memory check first
         org_str = str(org_id)
         claim_str = str(claim_id)
-        if org_str in self._memory_by_hash:
+        if not require_database and org_str in self._memory_by_hash:
             if claim_str in self._memory_by_hash[org_str]:
                 if input_hash in self._memory_by_hash[org_str][claim_str]:
                     return self._memory_by_hash[org_str][claim_str][input_hash]
@@ -179,6 +187,8 @@ class IdrEligibilityRepository:
                 saved = self._record_to_saved(row)
             except Exception as exc:
                 session.rollback()
+                if require_database:
+                    raise
                 logger.warning(f"Could not persist eligibility determination to PostgreSQL (falling back to memory): {exc}")
 
         if saved is None:

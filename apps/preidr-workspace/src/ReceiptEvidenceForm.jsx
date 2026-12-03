@@ -1,0 +1,102 @@
+import React, { useEffect, useState } from "react";
+import { openContractSource } from "./openContractSource.js";
+
+export default function ReceiptEvidenceForm({ claimId, disputeId, request, onOpenDocuments, onRecorded }) {
+  const [documents, setDocuments] = useState(null);
+  const [documentId, setDocumentId] = useState("");
+  const [versions, setVersions] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const document = documents?.find((item) => item.document_id === documentId);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    request("/documents/claim/" + claimId, { signal }).then(({ documents: items }) => {
+      if (!signal.aborted) setDocuments(items.filter((item) => !item.dispute_id || item.dispute_id === disputeId));
+    }).catch((failure) => {
+      if (!signal.aborted) setError(failure.message);
+    });
+    return () => controller.abort();
+  }, [claimId, disputeId, request]);
+
+  useEffect(() => {
+    if (!documentId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    request(`/documents/${documentId}/versions`, { signal }).then(({ versions: items }) => {
+      if (!signal.aborted) setVersions(items.filter((item) => /^[a-f0-9]{64}$/.test(item.content_sha256)));
+    }).catch((failure) => {
+      if (!signal.aborted) setError(failure.message);
+    });
+    return () => controller.abort();
+  }, [documentId, request]);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (busy || !document) return;
+    const fields = new FormData(event.currentTarget);
+    const version = versions?.find((item) => String(item.version_number) === fields.get("version"));
+    if (!version) return;
+    setBusy(true);
+    setError("");
+    try {
+      await request(`/deadline-intelligence/claims/${claimId}/events`, {
+        method: "POST",
+        body: {
+          event_type: fields.get("event_type"),
+          event_date: fields.get("event_date"),
+          dispute_id: document.dispute_id || null,
+          document_id: documentId,
+          document_version: version.version_number,
+          document_sha256: version.content_sha256,
+          source_reference: fields.get("source_reference").trim(),
+        },
+      });
+      onRecorded();
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    {error && <p className="error" role="alert">{error}</p>}
+    {documents === null && !error && <p role="status">Loading claim documents…</p>}
+    {documents?.length === 0 && <p>Upload a document that shows the actual receipt date, then return here to record it.</p>}
+    {documents?.length > 0 && <form className="claim-action-form" onSubmit={submit} aria-busy={busy}>
+      <fieldset className="benchmark-fields" disabled={busy}>
+        <label>Evidence document <select required value={documentId} onChange={(event) => {
+          setVersions(null);
+          setError("");
+          setDocumentId(event.target.value);
+        }}>
+          <option value="">Select a claim document</option>
+          {documents.map((item) => <option key={item.document_id} value={item.document_id}>{item.document_name}</option>)}
+        </select></label>
+        {document && <button type="button" className="text-action" onClick={() =>
+          openContractSource(request, documentId).catch((failure) => setError(failure.message))}>Open document preview</button>}
+        {documentId && versions === null && !error && <p role="status">Loading document versions…</p>}
+        {versions?.length === 0 && <p>This document has no available evidence version. Select another document.</p>}
+        {versions?.length > 0 && <label>Evidence version <select key={documentId} name="version" required
+          defaultValue={versions.length === 1 ? String(versions[0].version_number) : ""}>
+          <option value="">Select a document version</option>
+          {versions.map((item) => <option key={item.document_version_id} value={item.version_number}>Version {item.version_number}</option>)}
+        </select></label>}
+        <label>Receipt event <select name="event_type" required defaultValue="">
+          <option value="">Select what was received</option>
+          <option value="INITIAL_PAYMENT_RECEIVED">Initial payment received</option>
+          <option value="DENIAL_NOTICE_RECEIVED">Denial notice received</option>
+        </select></label>
+        <label>Date actually received <input name="event_date" type="date" required /></label>
+        <label>Source reference <input name="source_reference" required maxLength={256} placeholder="Page or section showing receipt" /></label>
+        <label><input type="checkbox" required /> I checked that the source shows this receipt date.</label>
+      </fieldset>
+      <button className="primary-action" type="submit" disabled={busy || !versions?.length}>
+        {busy ? "Saving receipt…" : "Save reviewed receipt"}
+      </button>
+    </form>}
+    <button type="button" className="text-action" disabled={busy} onClick={onOpenDocuments}>Open Documents</button>
+  </>;
+}
