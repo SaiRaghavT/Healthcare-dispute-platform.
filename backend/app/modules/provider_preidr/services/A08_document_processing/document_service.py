@@ -300,6 +300,14 @@ class DocumentService:
             "validation": validation,
         }
 
+    def remove_claim_document(
+        self, *, claim_id: UUID, document_id: UUID, organization_id: UUID, user_id: UUID,
+    ) -> bool:
+        self._validate_claim_access(claim_id=str(claim_id), organization_id=str(organization_id))
+        return self.repository.remove_claim_document(
+            claim_id=claim_id, document_id=document_id, organization_id=organization_id, user_id=user_id,
+        )
+
     def list_claim_documents(
         self,
         claim_id: str,

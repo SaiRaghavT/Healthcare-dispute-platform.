@@ -63,7 +63,10 @@ def compute_canonical_analysis(canonical, db, *, require_remittance=True):
         SegmentLineInput(line_number=line.line_number, service_code=line.service_code,
                          place_of_service=source.get("place_of_service"),
                          place_of_service_raw=source.get("place_of_service_raw"),
-                         place_of_service_status=source.get("place_of_service_status"),
+                         place_of_service_status=(
+                             "VALID" if source.get("place_of_service_status") == "VALIDATED"
+                             else source.get("place_of_service_status")
+                         ),
                          billed_amount=line.billed_amount)
         for line, source in zip(financial_lines, data["lines"])
     ])
@@ -146,7 +149,11 @@ def analyze_registered_claim(db, *, canonical_claim_id, provider_id, user_id, re
         previous = db.scalar(select(CanonicalClaimAnalysis).where(
             CanonicalClaimAnalysis.canonical_claim_id == canonical_claim_id,
         ).order_by(CanonicalClaimAnalysis.analysis_version.desc()).limit(1))
-        replay = previous is not None and _material_result(previous.result) == _material_result(result)
+        replay = (
+            previous is not None
+            and previous.review_status is None
+            and _material_result(previous.result) == _material_result(result)
+        )
         if replay:
             row = previous
         else:

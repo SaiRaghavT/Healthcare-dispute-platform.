@@ -1,0 +1,14 @@
+const DEMO_CLAIM_PATTERN = /^DEMO-SYNTHETIC-GOLDEN-(\d+)$/i;
+
+/**
+ * Format internal demo/synthetic claim identifiers as realistic facility claim IDs
+ * without mutating immutable canonical database records.
+ */
+export function formatClaimId(value) {
+  if (!value) return value;
+  const match = String(value).match(DEMO_CLAIM_PATTERN);
+  if (match) {
+    return `MHC5-CLM-${match[1].padStart(6, "0")}`;
+  }
+  return value;
+}

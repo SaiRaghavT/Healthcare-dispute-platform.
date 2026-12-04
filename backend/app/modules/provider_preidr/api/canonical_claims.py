@@ -54,7 +54,8 @@ def registered_claims(
     canonical_claim_id: UUID | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
-    analysis_status: Literal["COMPLETED", "FAILED", "NOT_ANALYZED"] | None = None,
+    analysis_status: Literal["COMPLETED", "FAILED", "NOT_ANALYZED", "PENDING_REVIEW"] | None = None,
+    remittance_first: bool = False,
     limit: int = Query(25, ge=1, le=100),
     offset: int = Query(0, ge=0),
     principal: AuthPrincipal = Depends(require_permission("claim:view")),
@@ -79,7 +80,7 @@ def registered_claims(
     analysis = CanonicalClaimAnalysis
     latest_analysis = select(
         analysis.analysis_id, analysis.analysis_version,
-        analysis.result["analysis_status"].astext.label("analysis_status"),
+        func.coalesce(analysis.review_status, analysis.result["analysis_status"].astext).label("analysis_status"),
     ).where(analysis.canonical_claim_id == latest.c.canonical_claim_id).order_by(
         analysis.analysis_version.desc(),
     ).limit(1).lateral()
@@ -118,12 +119,17 @@ def registered_claims(
         & (ClaimIntake.provider_organization_id == latest.c.provider_organization_id),
     ).where(*filters)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
-    rows = db.execute(query.order_by(
-        latest.c.registered_at.desc(), latest.c.canonical_claim_id,
-    ).limit(limit).offset(offset)).mappings().all()
-    ready = accepted_canonical_remittance_claim_ids(
-        db, [row["canonical_claim_id"] for row in rows], source_type="CANONICAL_CLAIM",
-    )
+    order = (latest.c.registered_at.desc(), latest.c.canonical_claim_id)
+    if remittance_first:
+        matching_ids = db.scalars(query.with_only_columns(latest.c.canonical_claim_id)).all()
+        ready = accepted_canonical_remittance_claim_ids(db, matching_ids, source_type="CANONICAL_CLAIM")
+        if ready:
+            order = (latest.c.canonical_claim_id.in_(ready).desc(), *order)
+    rows = db.execute(query.order_by(*order).limit(limit).offset(offset)).mappings().all()
+    if not remittance_first:
+        ready = accepted_canonical_remittance_claim_ids(
+            db, [row["canonical_claim_id"] for row in rows], source_type="CANONICAL_CLAIM",
+        )
     return {"total": total, "items": [
         {**row, "a02_ready": row["canonical_claim_id"] in ready} for row in rows
     ]}

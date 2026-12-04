@@ -34,9 +34,10 @@ export default function DocumentReview({ document, category, result, working, er
   const highlights = isContract ? contractHighlights(result?.ocr_preview) : [];
   const warnings = result?.processing_warnings || [];
   const failed = Boolean(error || result?.processing_status === "FAILED");
-  const partial = result?.processing_status === "PARTIAL";
+  const contractReady = isContract && highlights.length > 0 && !failed;
+  const partial = result?.processing_status === "PARTIAL" && !contractReady;
   const processing = working || (!error && result?.processing_status === "PROCESSING");
-  const reviewing = warnings.includes("LOW_CONFIDENCE_REVIEW_REQUIRED");
+  const reviewing = warnings.includes("LOW_CONFIDENCE_REVIEW_REQUIRED") && !contractReady;
 
   useEffect(() => { dialog.current.showModal(); }, []);
   useEffect(() => {
@@ -111,8 +112,8 @@ export default function DocumentReview({ document, category, result, working, er
           {partial && <p className="review-warning">
             {fields.length} {fields.length === 1 ? "field extracted" : "fields extracted"}. Check the processing warnings and compare extracted values with the source.
           </p>}
-          {warnings.length > 0 && <h4>Processing warnings</h4>}
-          {warnings.length > 0 && <ul className="document-review-warnings">{warnings.map((warning) => <li key={warning}>{readable(warning)}</li>)}</ul>}
+          {!contractReady && warnings.length > 0 && <h4>Processing warnings</h4>}
+          {!contractReady && warnings.length > 0 && <ul className="document-review-warnings">{warnings.map((warning) => <li key={warning}>{readable(warning)}</li>)}</ul>}
           {highlights.length > 0 && <div className="document-contract-highlights">
             <h4>Contract highlights</h4>
             <ul>{highlights.map((line) => <li key={line}>{line}</li>)}</ul>

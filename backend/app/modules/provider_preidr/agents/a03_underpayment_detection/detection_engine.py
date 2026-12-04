@@ -533,9 +533,15 @@ def _validate_line_input_against_source_snapshot(
             "provider-specific assessment is not supported for this snapshot."
         )
 
-    if _normalize_modifiers(line_input.modifiers):
+    source_line_modifiers = _normalize_modifiers(
+        [
+            m.get("selected", {}).get("code") if isinstance(m, dict) else m
+            for m in (source_line.get("modifier_concepts") or [])
+        ]
+    )
+    if _normalize_modifiers(line_input.modifiers) != source_line_modifiers:
         raise ValueError(
-            "A02 source snapshot does not retain service-line modifiers; "
+            "A02 source snapshot does not retain matching service-line modifiers; "
             "modifier-specific assessment is not supported for this snapshot."
         )
 
@@ -1072,12 +1078,6 @@ class UnderpaymentDetectionEngine:
             normalized_modifiers = _normalize_modifiers(
                 line_input.modifiers
             )
-
-            if normalized_modifiers:
-                raise ValueError(
-                    "A02 source snapshot does not retain service-line modifiers; "
-                    "modifier-specific assessment is not supported for this snapshot."
-                )
 
             benchmark_id, benchmark_version, expected_allowed = (
                 _validate_benchmark_resolution(

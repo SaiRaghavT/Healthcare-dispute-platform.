@@ -1,5 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400..700&display=swap");
-
 :root {
   --bg: #eef1f9;
   --surface: #fff;
@@ -16,8 +14,7 @@
   --panel-gradient: linear-gradient(160deg, #1c2762, #0f1738);
   --tint: color-mix(in srgb, var(--accent) 7%, var(--surface));
   --shadow: 0 1px 2px #161b330a, 0 6px 24px #283c8c0c;
-  --serif: "Newsreader", Georgia, "Times New Roman", serif;
-  --sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --workspace-font: "Times New Roman", serif;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -50,7 +47,7 @@ body {
   margin: 0;
   color: var(--ink);
   background: var(--bg);
-  font: 400 1rem/1.5 var(--sans);
+  font: 400 1rem/1.5 var(--workspace-font);
 }
 
 button,
@@ -94,7 +91,7 @@ a:focus-visible {
 h1,
 .workspace h2,
 .workspace h3 {
-  font-family: var(--serif);
+  font-family: var(--workspace-font);
   font-weight: 600;
 }
 
@@ -154,7 +151,7 @@ label {
 .login-product {
   margin: 0 0 1rem;
   color: #eef1ff;
-  font: 600 clamp(2.625rem, 5.2vw, 4.25rem)/1.04 var(--serif);
+  font: 600 clamp(2.625rem, 5.2vw, 4.25rem)/1.04 var(--workspace-font);
 }
 
 .login-product::after {
@@ -171,7 +168,7 @@ label {
   color: var(--panel-dim);
   max-width: 28em;
   margin: 0 0 clamp(1.25rem, 4svh, 2.5rem);
-  font-size: 1.125rem;
+  font-size: 1.25rem;
 }
 
 .login-steps {
@@ -214,12 +211,13 @@ label {
 
 .login-steps strong {
   display: block;
+  font-size: 1.0625rem;
   font-weight: 600;
 }
 
 .login-steps div span {
   color: var(--panel-dim);
-  font-size: .90625rem;
+  font-size: 1rem;
 }
 
 .login-rings {
@@ -247,16 +245,21 @@ label {
 
 .login-card {
   width: 100%;
-  max-width: 25rem;
+  max-width: 28rem;
 }
 
 .login-card h1 {
-  font-size: 2.375rem;
+  font-size: 3.125rem;
 }
 
 .login-subtitle {
   margin: .5rem 0 1.75rem;
   color: var(--dim);
+  font-size: 1.2rem;
+}
+
+.login-card label {
+  font-size: 1.125rem;
 }
 
 .login-help {
@@ -264,7 +267,7 @@ label {
   top: .75rem;
   right: clamp(1.25rem, 5vw, 4rem);
   color: var(--dim);
-  font-size: .875rem;
+  font-size: .95rem;
 }
 
 .login-help strong {
@@ -277,9 +280,9 @@ label {
   display: flex;
   align-items: center;
   gap: .65rem;
-  min-height: 3rem;
+  min-height: 3.35rem;
   margin-bottom: 1rem;
-  padding: .2rem .75rem;
+  padding: .25rem .85rem;
   border: 1px solid var(--line);
   border-radius: .75rem;
   background: var(--surface);
@@ -301,6 +304,7 @@ label {
   background: transparent;
   border: 0;
   outline: 0;
+  font-size: 1.125rem;
 }
 
 .visibility {
@@ -321,13 +325,13 @@ label {
 
 .submit {
   width: 100%;
-  min-height: 3rem;
+  min-height: 3.35rem;
   margin-top: .25rem;
   border: 0;
   border-radius: .625rem;
   color: var(--accent-ink);
   background: linear-gradient(180deg, var(--accent), var(--accent-hover));
-  font-size: .9375rem;
+  font-size: 1.125rem;
   font-weight: 650;
 }
 
@@ -339,8 +343,8 @@ label {
   min-height: 1.25rem;
   margin-top: .5rem;
   color: var(--danger);
-  font-size: .875rem;
-  line-height: 1.25rem;
+  font-size: .95rem;
+  line-height: 1.35rem;
 }
 
 .login-fine {
@@ -348,7 +352,7 @@ label {
   padding-top: 1rem;
   border-top: 1px solid var(--line);
   color: var(--dim);
-  font-size: .8125rem;
+  font-size: 1rem;
   text-align: center;
 }
 
@@ -847,7 +851,8 @@ label {
   margin: 0;
 }
 
-.claim-kpis>div {
+.claim-kpis>div,
+.workspace .claim-kpi-card {
   min-width: 0;
   padding: 1rem 1.1rem;
   border: 1px solid var(--line);
@@ -855,12 +860,14 @@ label {
   background: var(--surface);
 }
 
-.claim-kpis dt {
+.claim-kpis dt,
+.claim-kpi-label {
   color: var(--dim);
   font-size: .88rem;
 }
 
-.claim-kpis dd {
+.claim-kpis dd,
+.claim-kpi-value {
   margin: .35rem 0 0;
   font-size: 1.2rem;
   font-weight: 700;
@@ -968,7 +975,7 @@ label {
   min-width: 0;
   margin-top: 1.25rem;
   color: var(--era-ink);
-  font: .875rem/1.55 Inter, system-ui, sans-serif;
+  font: .875rem/1.55 var(--workspace-font);
   overflow-wrap: anywhere;
 }
 
@@ -978,7 +985,7 @@ label {
 
 .payer-record :is(h2, h3) {
   margin: 0;
-  font: 600 1.0625rem/1.3 Inter, system-ui, sans-serif;
+  font: 600 1.0625rem/1.3 var(--workspace-font);
 }
 
 .payer-record .era-header h2 {
@@ -1165,7 +1172,8 @@ label {
   }
 }
 
-.era-paid {
+.era-paid,
+.pricing-amount--payer .pricing-bar-fill {
   background: #269a69;
 }
 
@@ -1774,7 +1782,7 @@ label {
 .claim-journey h2 {
   margin: 0;
   color: var(--ink);
-  font: 650 1rem/1.25 "Instrument Sans", sans-serif;
+  font: 650 1rem/1.25 var(--workspace-font);
 }
 
 .claim-journey ol {
@@ -1906,6 +1914,19 @@ label {
   text-align: left;
 }
 
+.document-row-actions {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.document-list .queue-table .document-remove {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 32px;
+  min-height: 32px;
+}
+
 .document-processing {
   white-space: nowrap;
 }
@@ -1947,51 +1968,170 @@ label {
   align-items: center;
 }
 
-.contract-claim-context {
+.contract-pricing {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
-  gap: .75rem;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.contract-pricing > .claim-panel-heading > .primary-action {
+  font-size: .9rem;
+}
+
+.contract-pricing > details,
+.contract-pricing > .contract-references .contract-quote {
+  font-size: 1.15rem;
+}
+
+.queue-panel.contract-empty,
+.queue-panel.contract-verified {
   margin: 0;
 }
 
-.contract-claim-context div,
-.contract-claim-context div:last-child {
-  grid-template-columns: minmax(0, 1fr);
-  border: 1px solid var(--line);
-  padding: .75rem;
-  border-radius: .65rem;
-  font-weight: inherit;
+.contract-empty h3,
+.contract-verified h3,
+.contract-verified p {
+  margin: 0 0 .3rem;
 }
 
-.contract-claim-context dt {
+.pricing-visual {
+  display: grid;
+  gap: .65rem;
+}
+
+.pricing-context h3,
+.pricing-context h4 {
+  margin: 0;
+  font-size: .95rem;
+}
+
+.pricing-context small {
   color: var(--dim);
 }
 
-.contract-claim-context dd {
+.pricing-card-grid {
+  grid-auto-rows: 1fr;
+}
+
+.workspace .pricing-line-card {
+  display: grid;
+  grid-template-rows: auto 1fr auto auto;
+  gap: .55rem;
+  text-align: left;
+}
+
+.workspace .pricing-line-card:hover,
+.workspace .pricing-line-card[aria-expanded="true"] {
+  background: var(--tint);
+}
+
+.pricing-line-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.pricing-card-top,
+.pricing-amount-label,
+.pricing-source-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .25rem .5rem;
+}
+
+.pricing-card-status {
+  white-space: normal;
+}
+
+.pricing-amount,
+.pricing-bar-track {
+  display: block;
+}
+
+.pricing-amount-label .claim-kpi-label {
+  font-size: 1rem;
+}
+
+.pricing-amount-label .claim-kpi-value {
+  margin: 0;
+  font-size: 1.3rem;
+}
+
+.pricing-bar-track {
+  height: .55rem;
+  margin-top: .25rem;
+  border-radius: 1rem;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.pricing-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transform-origin: left center;
+  animation: pricing-bar-in 340ms ease-out both;
+  transition: width 220ms ease-out;
+}
+
+@keyframes pricing-bar-in {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace .pricing-line-card,
+  .pricing-bar-fill {
+    animation: none;
+    transition: none;
+  }
+}
+
+.pricing-source-list {
+  display: grid;
+  gap: .45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pricing-source-list li {
+  padding: .45rem .6rem;
+  border-radius: .45rem;
+  background: var(--bg);
+}
+
+.pricing-source-header div > span {
+  margin-inline-start: .5rem;
+  color: var(--dim);
+  font-size: .8rem;
+}
+
+.pricing-source-location {
+  margin: .35rem 0 0;
+  color: var(--dim);
   overflow-wrap: anywhere;
 }
 
-.contract-empty,
-.contract-verified {
-  border: 1px solid var(--line);
-  background: var(--bg);
-  border-radius: .75rem;
-  padding: 1rem;
+.contract-references summary,
+.payment-line-reason summary {
+  cursor: pointer;
+  color: var(--accent);
 }
 
-.contract-empty h3,
-.contract-verified p {
-  margin: 0 0 .5rem;
+.contract-references li + li {
+  margin-top: .65rem;
+}
+
+.payment-line-reason {
+  margin-top: .35rem;
 }
 
 .contract-status.pending_review {
   color: #92400e;
   background: #fff7ed;
-}
-
-.contract-status.verified {
-  color: #166534;
-  background: #dcfce7;
 }
 
 .contract-status.rejected {
@@ -2004,13 +2144,9 @@ label {
   background: var(--bg);
 }
 
-.contract-candidates-table {
-  margin-top: .75rem;
-}
-
 .contract-candidates-table :is(th, td) {
   vertical-align: top;
-  padding: .85rem .9rem;
+  padding: .65rem .75rem;
   height: auto;
 }
 
@@ -2082,12 +2218,7 @@ label {
   gap: .3rem;
 }
 
-.contract-ref-only {
-  font-size: .85rem;
-  color: var(--dim);
-}
-
-.payment-variance + .claim-panel {
+.payment-variance+.claim-panel {
   margin-top: 1rem;
 }
 
@@ -2101,20 +2232,45 @@ label {
   height: auto;
 }
 
-.denial-scope-cell,
-.denial-code-cell,
-.denial-category-cell {
-  white-space: nowrap;
+.denial-subtitle {
+  margin: .2rem 0 0;
+  color: var(--dim);
+  font-size: .9rem;
+}
+
+.denial-summary {
+  margin: .75rem 0 0;
+  padding: .75rem .9rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  line-height: 1.45;
+}
+
+.denial-scope-cell {
+  min-width: 11rem;
+}
+
+.denial-code-meta {
+  display: block;
+  margin-top: .3rem;
+  color: var(--dim);
+  font-size: .8rem;
 }
 
 .denial-text-cell {
-  min-width: 14rem;
+  min-width: 15rem;
   line-height: 1.45;
 }
 
 .payment-variance {
   display: grid;
   gap: 1rem;
+  margin-top: 1rem;
+}
+
+.payment-variance .queue-panel {
+  margin-top: 0;
 }
 
 .payment-variance>*,
@@ -2148,8 +2304,52 @@ label {
   gap: 1rem;
 }
 
-.payment-outcome {
+.payment-outcome,
+.payment-remittance {
   background: var(--surface);
+  display: flex;
+  flex-direction: column;
+}
+
+.payment-remittance > .text-action {
+  align-self: flex-start;
+  margin-top: auto;
+  padding-top: .65rem;
+}
+
+.payment-summary-note {
+  margin: .5rem 0 0;
+  color: var(--dim);
+  font-size: .92rem;
+  line-height: 1.4;
+}
+
+.payment-line-stats {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  gap: .3rem;
+  margin: .65rem 0 0;
+  padding: .5rem 0 0;
+  border-top: 1px solid var(--line);
+  font-size: .875rem;
+}
+
+.payment-line-stats div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.payment-line-stats dt {
+  color: var(--dim);
+}
+
+.payment-line-stats dd {
+  margin: 0;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 
 .payment-value {
@@ -2172,6 +2372,8 @@ label {
 }
 
 .payment-version {
+  margin-top: auto;
+  padding-top: .65rem;
   color: var(--dim);
   font-size: .85rem;
 }
@@ -2191,28 +2393,117 @@ label {
   background: #fee2e2;
 }
 
-.payment-amounts {
-  display: grid;
+.claim-kpis.payment-amounts,
+.claim-kpis.evidence-kpis {
   margin: .65rem 0;
 }
 
-.payment-amounts>div {
-  display: flex;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: .35rem 1rem;
-  padding: .6rem 0;
-  border-bottom: 1px solid var(--line);
+.payment-line-stats.payment-amounts {
+  gap: .75rem;
+  margin-top: .75rem;
+  padding-top: .75rem;
 }
 
-.payment-amounts dt {
-  color: var(--dim);
+.payment-line-stats.payment-amounts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  gap: .35rem;
+}
+
+.payment-bar-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  width: 100%;
 }
 
 .payment-amounts dd {
-  margin: 0;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.payment-bar-track {
+  width: 100%;
+  height: .5rem;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.payment-bar-track span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transform-origin: left center;
+  animation: paymentBarGrow .65s cubic-bezier(.22, 1, .36, 1) both;
+  transition: width .35s ease, filter .2s ease;
+}
+
+.payment-line-stats.payment-amounts > div {
+  animation: paymentRowIn .4s ease both;
+}
+
+.payment-line-stats.payment-amounts > div:nth-child(2),
+.payment-line-stats.payment-amounts > div:nth-child(2) .payment-bar-track span {
+  animation-delay: 80ms;
+}
+
+.payment-line-stats.payment-amounts > div:nth-child(3),
+.payment-line-stats.payment-amounts > div:nth-child(3) .payment-bar-track span {
+  animation-delay: 160ms;
+}
+
+.payment-line-stats.payment-amounts > div:nth-child(4),
+.payment-line-stats.payment-amounts > div:nth-child(4) .payment-bar-track span {
+  animation-delay: 240ms;
+}
+
+.payment-line-stats.payment-amounts > div:hover .payment-bar-track span {
+  filter: brightness(1.1);
+}
+
+@keyframes paymentBarGrow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes paymentRowIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .payment-bar-track span,
+  .payment-line-stats.payment-amounts > div {
+    animation: none;
+  }
+}
+
+.payment-amounts .is-expected .payment-bar-track span {
+  background: #2563eb;
+}
+
+.payment-amounts .is-allowed .payment-bar-track span {
+  background: #d97706;
+}
+
+.payment-amounts .is-paid .payment-bar-track span {
+  background: #16a34a;
+}
+
+.payment-amounts .is-billed .payment-bar-track span {
+  background: #64748b;
 }
 
 .payment-result {
@@ -2242,6 +2533,27 @@ label {
 
 .benchmark-drawer.document-drawer {
   width: min(36rem, 100%);
+}
+
+.queue-panel.pricing-context {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+  margin: 0;
+}
+
+.pricing-context header p {
+  margin: .2rem 0 0;
+  color: var(--dim);
+}
+
+.pricing-context-sources {
+  display: grid;
+  gap: .55rem;
+}
+
+.pricing-context-sources p {
+  margin-block: 0;
 }
 
 .benchmark-source {

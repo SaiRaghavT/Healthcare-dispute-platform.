@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { formatClaimId } from "./claimDisplay.js";
 
 function formatMoney(reported) {
   if (!reported || reported.amount == null) return "—";
@@ -59,7 +60,7 @@ export default function Dashboard({ providerId, onSessionExpired, onOpenQueue, o
         const hasRem = Boolean(c.a02_ready);
         return {
           claim: c,
-          id: c.external_claim_id || c.source_claim_id,
+          id: formatClaimId(c.external_claim_id || c.source_claim_id),
           action: hasRem ? "Run claim analysis (A02)" : "Link remittance",
           status: hasRem ? "Ready for analysis" : "Needs remittance",
           tone: hasRem ? "is-blue" : "is-amber",

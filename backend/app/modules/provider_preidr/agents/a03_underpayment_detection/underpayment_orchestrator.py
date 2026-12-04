@@ -383,12 +383,14 @@ class UnderpaymentOrchestrator:
 
             payment_evidence = line_payment_evidence[0]
 
+            line_modifiers = getattr(payment_evidence, "modifiers", ())
+
             resolution = resolve_benchmarks(
                 benchmarks=benchmarks,
                 payer_identifier=payer_identifier,
                 provider_identifier=None,
                 service_code=service_code,
-                modifiers=(),
+                modifiers=line_modifiers,
                 service_date=service_date,
                 currency=currency,
                 reference_signals=references,
@@ -423,7 +425,7 @@ class UnderpaymentOrchestrator:
                     benchmark_resolution=resolution,
                     payment_evidence=payment_evidence,
                     provider_identifier=None,
-                    modifiers=(),
+                    modifiers=line_modifiers,
                 )
             )
 

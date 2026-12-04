@@ -10,6 +10,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.app.modules.provider_preidr.agents.a03_underpayment_detection.benchmark_resolver import resolve_benchmarks
 from backend.app.modules.provider_preidr.agents.a03_underpayment_detection.contractual_benchmark_db_repository import (
     DatabaseContractualBenchmarkRepository,
 )
@@ -17,6 +18,7 @@ from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas i
 from backend.app.modules.provider_preidr.agents.a11_contract_pricing.agent import ContractPricingAgent
 from backend.app.modules.provider_preidr.agents.a11_contract_pricing.schemas import (
     ClaimBenchmarkVerificationRequest,
+    ClaimLineBenchmarkReadiness,
     ClaimPricingResponse,
     PricingCandidateReviewStatus,
     PricingTermCandidate,
@@ -141,8 +143,50 @@ class ClaimPricingService:
             payer_identifier=claim.normalized_claim.get("payer_organization_id"),
             candidates=candidates,
             verified_benchmarks=benchmarks,
+            line_benchmarks=[
+                self._line_benchmark(claim.normalized_claim.get("payer_organization_id"), line)
+                for line in claim.normalized_claim.get("lines", [])
+            ],
             limitations=limitations,
         )
+
+    @staticmethod
+    def _line_modifiers(line: dict) -> tuple[str, ...]:
+        codes = (
+            item.get("selected", {}).get("code") if isinstance(item, dict) else item
+            for item in line.get("modifier_concepts") or ()
+        )
+        return tuple(sorted({code.strip().upper() for code in codes if isinstance(code, str) and code.strip()}))
+
+    def _line_benchmark(self, payer: str | None, line: dict) -> ClaimLineBenchmarkReadiness:
+        code = line.get("service_code")
+        modifiers = self._line_modifiers(line)
+        identity = dict(line_number=line.get("line_number"), service_code=code, modifiers=modifiers)
+        day = line.get("service_date")
+        currency = line.get("currency")
+        if not all((payer, code, day, currency)):
+            return ClaimLineBenchmarkReadiness(**identity, status="Claim pricing details missing")
+        try:
+            service_date = date.fromisoformat(day)
+        except (TypeError, ValueError):
+            return ClaimLineBenchmarkReadiness(**identity, status="Service date unavailable")
+        context = dict(
+            payer_identifier=payer, service_code=code, service_date=service_date,
+            currency=currency, provider_identifier=None,
+        )
+        candidates = self.benchmarks.get_candidate_benchmarks(**context)
+        result = resolve_benchmarks(candidates, modifiers=modifiers, **context)
+        if result.benchmark is not None:
+            status = "Applicable rate verified"
+        elif result.status == "AMBIGUOUS":
+            status = "Multiple applicable rates"
+        elif candidates and not any(tuple(sorted(b.modifiers)) == modifiers for b in candidates):
+            status = "Modifier mismatch"
+        elif candidates:
+            status = "Rate basis or terms do not apply"
+        else:
+            status = "Verified rate missing"
+        return ClaimLineBenchmarkReadiness(**identity, status=status, benchmark=result.benchmark)
 
     def verify(
         self, claim_id: UUID, request: ClaimBenchmarkVerificationRequest, reviewer_id: UUID
@@ -177,17 +221,22 @@ class ClaimPricingService:
 
         existing = self.benchmarks.get_benchmark_by_id(request.candidate_id)
         terms = request.model_dump(exclude={
-            "candidate_id", "source_document_id", "payer_wide_applicability_confirmed"
+            "candidate_id", "source_document_id", "payer_wide_applicability_confirmed", "supersedes_version"
         })
         if existing is not None:
             if (existing.verification_status == BenchmarkVerificationStatus.VERIFIED
                     and all(getattr(existing, key) == value for key, value in terms.items())):
                 return existing
-            raise ValueError("A benchmark already exists for this passage with different terms or status.")
+            if request.supersedes_version != existing.benchmark_version:
+                raise ValueError("This benchmark has changed. Refresh the pricing candidates before correcting it.")
+            if existing.verification_status != BenchmarkVerificationStatus.VERIFIED:
+                raise ValueError("Only a verified benchmark can be corrected from this screen.")
+        elif request.supersedes_version is not None:
+            raise ValueError("The benchmark version to correct was not found.")
         benchmark = VerifiedContractBenchmark(
             **terms,
             benchmark_id=request.candidate_id,
-            benchmark_version=1,
+            benchmark_version=existing.benchmark_version + 1 if existing else 1,
             organization_id=self.organization_id,
             verified_by=reviewer_id,
             verified_at=datetime.now(timezone.utc),

@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { formatClaimId } from "./claimDisplay.js";
 
 const stages = {
   INITIATION: "IDR initiation",
@@ -36,8 +37,8 @@ export default function ClaimEvidenceReadiness({ claim, payer, serviceDate, requ
       <h2 id="evidence-readiness-heading">Evidence readiness</h2>
       <button className="text-action" type="button" onClick={onOpenDocuments}>Go to Documents</button>
     </div>
-    <dl className="claim-facts">
-      <div><dt>Claim</dt><dd>{claim.external_claim_id || claim.source_claim_id || claim.canonical_claim_id}</dd></div>
+    <dl className="claim-kpis evidence-kpis">
+      <div><dt>Claim</dt><dd>{formatClaimId(claim.external_claim_id || claim.source_claim_id) || claim.canonical_claim_id}</dd></div>
       <div><dt>Payer</dt><dd>{payer || "Unavailable"}</dd></div>
       <div><dt>Service date</dt><dd>{serviceDate}</dd></div>
     </dl>
@@ -59,7 +60,7 @@ export default function ClaimEvidenceReadiness({ claim, payer, serviceDate, requ
     {assessment && <div className="intake-result">
       <p role="status"><strong>{label(assessment.readiness_status)}</strong> · {stages[assessment.stage]} · Checklist v{assessment.checklist_version}</p>
       <p>Last checked {timestamp.format(new Date(assessment.assessed_at))}. Recheck after adding or reviewing documents.</p>
-      <dl className="claim-facts">
+      <dl className="claim-kpis evidence-kpis">
         <div><dt>Satisfied</dt><dd>{assessment.satisfied_requirements}</dd></div>
         <div><dt>Missing</dt><dd>{assessment.missing_requirements}</dd></div>
         <div><dt>Incomplete</dt><dd>{assessment.incomplete_requirements}</dd></div>

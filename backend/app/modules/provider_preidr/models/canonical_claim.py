@@ -52,6 +52,11 @@ class CanonicalClaimAnalysis(Base):
         Index("idx_canonical_claim_analysis_claim", "canonical_claim_id"),
         CheckConstraint("analysis_version >= 1", name="chk_canonical_claim_analysis_version"),
         CheckConstraint("source_snapshot_hash ~ '^[a-f0-9]{64}$' AND COALESCE(result->>'source_snapshot_hash' = source_snapshot_hash, false)", name="chk_canonical_claim_analysis_hash"),
+        CheckConstraint(
+            "review_status IS NULL OR (review_status = 'PENDING_REVIEW' AND "
+            "COALESCE(result->>'analysis_status' = 'COMPLETED', false))",
+            name="chk_canonical_claim_analysis_review_status",
+        ),
         {"schema": "public"},
     )
     analysis_id: Mapped[PyUUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
@@ -59,4 +64,5 @@ class CanonicalClaimAnalysis(Base):
     analysis_version: Mapped[int] = mapped_column(Integer, nullable=False)
     source_snapshot_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     result: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    review_status: Mapped[str | None] = mapped_column(String(24))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
