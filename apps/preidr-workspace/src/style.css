@@ -411,6 +411,7 @@ label {
 .workspace-brand {
   display: flex;
   align-items: center;
+  font-family: system-ui, sans-serif;
   gap: .6rem;
   padding: .45rem .65rem;
   font-weight: 750;
@@ -423,7 +424,7 @@ label {
   margin-top: 1.5rem;
 }
 
-.workspace .workspace-sidebar button {
+.workspace .workspace-sidebar nav button {
   display: flex;
   align-items: center;
   width: 100%;
@@ -432,21 +433,35 @@ label {
   border: 0;
   background: transparent;
   color: white;
+  font-family: system-ui, sans-serif;
   text-align: left;
+  text-decoration: none;
+  border-radius: .65rem;
 }
 
-.workspace .workspace-sidebar button:hover {
+.workspace .workspace-sidebar nav button:hover {
   background: #28366f;
 }
 
-.workspace .workspace-sidebar button[aria-current] {
+.workspace .workspace-sidebar nav button[aria-current] {
   background: #3050e0;
   font-weight: 700;
 }
 
-.workspace-sidebar button:focus-visible {
+.workspace-sidebar nav button:focus-visible {
+  outline: 2px solid var(--glow);
+  outline-offset: 2px;
   outline-color: var(--glow);
 }
+
+.workspace-sidebar nav svg { flex-shrink: 0; }
+
+.stage-landing { display: grid; gap: 1rem; }
+.stage-landing-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .8rem 1rem; }
+.stage-landing-header h1, .stage-landing-views h2 { margin: 0; }
+.stage-landing-header p, .stage-landing-views p { color: var(--dim); margin: .4rem 0 0; }
+.stage-choose-claim { display: inline-block; padding: .65rem 1rem; border-radius: .65rem; text-decoration: none; }
+.stage-landing-views { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .75rem; }
 
 .workspace-body {
   min-width: 0;
@@ -502,6 +517,16 @@ label {
 
 .workspace .primary-action:hover:not(:disabled) {
   background: var(--accent-hover);
+}
+
+.workspace .evidence-upload-action {
+  margin-block: .75rem;
+  max-inline-size: 100%;
+  white-space: normal;
+}
+
+.workspace :is(.queue-table, .eligibility-source) .evidence-upload-action {
+  margin-block: .45rem 0;
 }
 
 .workspace .text-action {
@@ -2545,6 +2570,8 @@ label {
 .eligibility-findings-grid li + li { margin-top: .35rem; }
 .eligibility-form.claim-action-form { max-width: none; margin: 0; }
 .eligibility-form > .primary-action { justify-self: start; }
+.eligibility-form h4 { margin-block: .8rem .4rem; }
+.eligibility-known-facts small { display: block; color: var(--dim); font-size: .75rem; }
 .deadline-outcome { display: flex; align-items: flex-start; gap: 1rem; }
 .deadline-outcome > div:last-child { min-width: 0; }
 .deadline-outcome h3 { margin: 0; }
@@ -3056,7 +3083,7 @@ label {
     margin-top: .35rem;
   }
 
-  .workspace .workspace-sidebar button {
+  .workspace .workspace-sidebar nav button {
     width: auto;
   }
 

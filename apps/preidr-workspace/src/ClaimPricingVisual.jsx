@@ -42,7 +42,7 @@ function RateSources({ rows, benchmarks, busy, onReview }) {
   })}</ul>;
 }
 
-function LineContext({ line, rows, benchmarks, busy, onReview, onOpenDocuments }) {
+function LineContext({ line, rows, benchmarks, busy, onReview, onUploadPricing }) {
   const heading = useRef(null);
   const code = [line.service_code, ...line.modifiers].filter(Boolean).join("-");
   const benchmark = line.benchmark;
@@ -68,13 +68,13 @@ function LineContext({ line, rows, benchmarks, busy, onReview, onOpenDocuments }
       </div>}
       {!benchmark && rows.length === 0 && <>
         <p>No rate excerpt is linked to this service line.</p>
-        <button type="button" className="text-action" disabled={busy} onClick={onOpenDocuments}>Open Documents</button>
+        <button type="button" className="primary-action evidence-upload-action" disabled={busy} onClick={onUploadPricing}>Upload contract or fee schedule</button>
       </>}
     </section>
   </section>;
 }
 
-export default function ClaimPricingVisual({ lineBenchmarks, claimLines, analysis, rateRows, verifiedBenchmarks, busy, onReview, onOpenDocuments }) {
+export default function ClaimPricingVisual({ lineBenchmarks, claimLines, analysis, rateRows, verifiedBenchmarks, busy, onReview, onUploadPricing }) {
   const [selectedLine, setSelectedLine] = useState(null);
   const hasCurrentAnalysis = analysis?.analysis_status === "COMPLETED" && !analysis.review_status;
   const financial = hasCurrentAnalysis ? analysis.financial : null;
@@ -122,7 +122,7 @@ export default function ClaimPricingVisual({ lineBenchmarks, claimLines, analysi
         })}
       </div>
       {selected && <LineContext line={selected} rows={selectedRows} benchmarks={benchmarks}
-        busy={busy} onReview={onReview} onOpenDocuments={onOpenDocuments} />}
+        busy={busy} onReview={onReview} onUploadPricing={onUploadPricing} />}
     </section>}
     {unmatchedRows.length > 0 && <details className="contract-references">
       <summary>Other extracted rates ({unmatchedRows.length})</summary>

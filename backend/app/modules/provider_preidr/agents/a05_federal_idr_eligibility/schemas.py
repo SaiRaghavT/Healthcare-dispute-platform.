@@ -117,7 +117,10 @@ class ReviewedA05EligibilityRequest(A05EligibilityRequest):
     """Preserve the source and reviewer for a workspace assessment."""
 
     reviewed_source_reference: str
+    source_document_id: UUID | None = None
+    source_document_sha256: str | None = None
     reviewer_id: UUID
+    notice_and_consent_given: bool | None = None
 
 
 class A05Output(BaseModel):

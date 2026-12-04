@@ -1,0 +1,185 @@
+.eligibility-heading h2,
+.eligibility-heading p,
+.eligibility-review-heading h3,
+.eligibility-form h4,
+.eligibility-next h4 {
+  margin: 0;
+}
+
+.eligibility-heading p {
+  margin-top: .35rem;
+  color: var(--dim);
+}
+
+.eligibility-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.eligibility-review-heading,
+.eligibility-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+
+.eligibility-saved,
+.eligibility-status {
+  background: var(--surface-subtle, #eff2fa);
+  border-radius: .6rem;
+  padding: .85rem;
+}
+
+.eligibility-form .eligibility-known-facts {
+  margin: .55rem 0 0;
+  display: grid;
+  gap: 1px;
+}
+
+.eligibility-form .eligibility-known-facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: baseline;
+  gap: .55rem;
+  padding: .4rem .65rem;
+  background: var(--surface, #fff);
+  border-radius: .25rem;
+}
+
+.eligibility-known-facts dt {
+  font-weight: 600;
+}
+
+.eligibility-known-facts dd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: .5rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.eligibility-form .eligibility-known-facts small {
+  background: #dfe9ff;
+  color: #244177;
+  border-radius: 1rem;
+  padding: .12rem .45rem;
+}
+
+.eligibility-review,
+.eligibility-actions,
+.eligibility-status,
+.eligibility-next {
+  margin-top: .8rem;
+}
+
+.eligibility-review,
+.eligibility-actions {
+  border-top: 1px solid var(--border, #d5dcec);
+  padding-top: .85rem;
+}
+
+.eligibility-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-top: .65rem;
+}
+
+.eligibility-fields {
+  display: grid;
+  align-content: start;
+  gap: .75rem;
+  flex: 1 1 13rem;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.eligibility-fields legend,
+.eligibility-fields label {
+  font-weight: 600;
+}
+
+.eligibility-source legend {
+  margin-bottom: .5rem;
+}
+
+.eligibility-fields label:not(.eligibility-source-option) {
+  display: grid;
+  gap: .25rem;
+}
+
+.eligibility-source-option {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+}
+
+.eligibility-source .eligibility-source-option input {
+  width: auto;
+  margin: 0;
+}
+
+.eligibility-source .primary-action {
+  justify-self: start;
+}
+
+.eligibility-actions {
+  justify-content: flex-end;
+}
+
+.eligibility-status {
+  padding: clamp(1rem, 3vw, 2rem);
+}
+
+.eligibility-status strong {
+  font-size: 1.2rem;
+}
+
+.eligibility-status p {
+  margin: .35rem 0 0;
+}
+
+.eligibility-next {
+  display: grid;
+  gap: .55rem;
+}
+
+.eligibility-next button {
+  display: grid;
+  gap: .2rem;
+  padding: .65rem .8rem;
+  text-align: start;
+  background: var(--surface-subtle, #eff2fa);
+  color: inherit;
+  border: 1px solid var(--border, #d5dcec);
+  border-radius: .55rem;
+  cursor: pointer;
+}
+
+.eligibility-next button:hover {
+  border-color: currentColor;
+}
+
+.eligibility-payment,
+.eligibility-findings {
+  margin-top: 1rem;
+}
+
+@media (max-width: 1000px) {
+  .eligibility-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .eligibility-known-facts dd {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+}

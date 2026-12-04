@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { openContractSource } from "./openContractSource.js";
 
-export default function ReceiptEvidenceForm({ claimId, disputeId, request, onOpenDocuments, onRecorded }) {
+export default function ReceiptEvidenceForm({ claimId, disputeId, request, onUploadDocument, documentRevision, onRecorded }) {
   const [documents, setDocuments] = useState(null);
   const [documentId, setDocumentId] = useState("");
   const [versions, setVersions] = useState(null);
@@ -18,7 +18,7 @@ export default function ReceiptEvidenceForm({ claimId, disputeId, request, onOpe
       if (!signal.aborted) setError(failure.message);
     });
     return () => controller.abort();
-  }, [claimId, disputeId, request]);
+  }, [claimId, disputeId, request, documentRevision]);
 
   useEffect(() => {
     if (!documentId) return;
@@ -64,7 +64,7 @@ export default function ReceiptEvidenceForm({ claimId, disputeId, request, onOpe
   return <>
     {error && <p className="error" role="alert">{error}</p>}
     {documents === null && !error && <p role="status">Loading claim documents…</p>}
-    {documents?.length === 0 && <p>Upload a document that shows the actual receipt date, then return here to record it.</p>}
+    {documents?.length === 0 && <p>Upload a payment receipt, portal confirmation, or dated delivery record showing when the provider received the initial payment or denial.</p>}
     {documents?.length > 0 && <form className="claim-action-form" onSubmit={submit} aria-busy={busy}>
       <fieldset className="benchmark-fields" disabled={busy}>
         <label>Evidence document <select required value={documentId} onChange={(event) => {
@@ -97,6 +97,14 @@ export default function ReceiptEvidenceForm({ claimId, disputeId, request, onOpe
         {busy ? "Saving receipt…" : "Save reviewed receipt"}
       </button>
     </form>}
-    <button type="button" className="text-action" disabled={busy} onClick={onOpenDocuments}>Open Documents</button>
+    <button type="button" className="primary-action evidence-upload-action" disabled={busy} onClick={() => onUploadDocument({
+      title: "Upload proof of payment or denial receipt", category: "ADDITIONAL_SUPPORTING_EVIDENCE",
+      description: "Choose a receipt, portal confirmation, or dated delivery record that identifies this claim and shows the date the provider actually received the initial payment or denial.",
+      onUploaded: (uploaded) => {
+        if (uploaded.document_id !== documentId) setVersions(null);
+        setError("");
+        setDocumentId(uploaded.document_id);
+      },
+    })}>Upload proof of receipt</button>
   </>;
 }

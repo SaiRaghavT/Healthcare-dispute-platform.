@@ -6,7 +6,7 @@ const emptyFilters = { search: "", analysis_status: "", date_from: "", date_to: 
 const statuses = { COMPLETED: "Completed", PENDING_REVIEW: "Not analyzed", NOT_ANALYZED: "Not analyzed", FAILED: "Failed" };
 const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
 
-export default function ClaimsQueue({ user, providerId, onSessionExpired, onRegister, onOpen }) {
+export default function ClaimsQueue({ user, providerId, onSessionExpired, onRegister, onOpen, title = "Claims Queue" }) {
   const canAnalyze = user.permissions?.includes("analysis:view");
   const [draft, setDraft] = useState(emptyFilters);
   const [query, setQuery] = useState({ ...emptyFilters, offset: 0 });
@@ -71,15 +71,16 @@ export default function ClaimsQueue({ user, providerId, onSessionExpired, onRegi
     if (field.startsWith("date_")) setDateError("");
   }
 
-  const registerAction = <button className="primary-action register-action" type="button" onClick={onRegister}>
+  const registerAction = onRegister && <button className="primary-action register-action" type="button" onClick={onRegister}>
     <span aria-hidden="true">+</span> Import claim
   </button>;
 
   return <>
     <div className="queue-heading">
-      <h1 id="workspace-title" tabIndex={-1}>Claims Queue</h1>
+      <h1 id="workspace-title" tabIndex={-1}>{title}</h1>
       {!noRegisteredClaims && registerAction}
     </div>
+    {!onRegister && <p>Select a claim to open this stage.</p>}
     <div className="queue-panel">
       {!noRegisteredClaims && <form className="queue-search" onSubmit={applyFilters}>
         <div>
@@ -112,7 +113,7 @@ export default function ClaimsQueue({ user, providerId, onSessionExpired, onRegi
           <h2>{filtered ? "No claims match these filters" : "No validated claims yet"}</h2>
           <p>{filtered ? "Clear your filters to see all validated claims." : "Import a claim to validate it and add it to the queue."}</p>
           {filtered ? <button type="button" onClick={clearFilters}>Clear filters</button>
-            : registerAction}
+            : registerAction || <a href="#/claims">Open Claims Queue</a>}
         </div>
         : <>
           <div className="queue-table" tabIndex={0} role="region" aria-label="Validated claims">

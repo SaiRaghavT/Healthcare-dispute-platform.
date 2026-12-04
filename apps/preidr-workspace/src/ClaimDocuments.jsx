@@ -19,12 +19,15 @@ const label = (value) => value?.replaceAll("_", " ").toLowerCase() || "Unavailab
 const uploadedDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
 const documentCategory = (document) => categories.find(([code]) => code === document.document_type)?.[1] || label(document.document_type);
 
-export default function ClaimDocuments({ claim, request, onOpenPricing }) {
+export default function ClaimDocuments({ claim, request, onOpenPricing, uploadContext, onUploadClose, onUploaded }) {
   const [documents, setDocuments] = useState(null);
   const [contractSources, setContractSources] = useState(null);
   const [sourceError, setSourceError] = useState("");
-  const [upload, setUpload] = useState(false);
-  const [category, setCategory] = useState("");
+  const [upload, setUpload] = useState(Boolean(uploadContext));
+  const allowedCategories = uploadContext?.categories || (uploadContext?.category ? [uploadContext.category] : null);
+  const categoryOptions = allowedCategories ? categories.filter(([code]) => allowedCategories.includes(code)) : categories;
+  const fixedCategory = allowedCategories && categoryOptions.length === 1;
+  const [category, setCategory] = useState(fixedCategory ? categoryOptions[0][0] : "");
   const [uploadError, setUploadError] = useState("");
   const [newDocument, setNewDocument] = useState(null);
   const [processing, setProcessing] = useState({});
@@ -44,18 +47,20 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
   }, [request, claimPath]);
 
   useEffect(() => {
+    if (uploadContext) return;
     const controller = new AbortController();
     load(controller.signal).catch((failure) => { if (!controller.signal.aborted) setError(failure.message); });
     return () => controller.abort();
-  }, [load]);
+  }, [load, uploadContext]);
 
   useEffect(() => {
+    if (uploadContext) return;
     const controller = new AbortController();
     request(`/contract-pricing/canonical-claims/${claim.canonical_claim_id}/benchmark-sources`, { signal: controller.signal })
       .then((sources) => { if (!controller.signal.aborted) setContractSources(sources); })
       .catch(() => { if (!controller.signal.aborted) setSourceError("Applicable contract sources could not be loaded."); });
     return () => controller.abort();
-  }, [claim.canonical_claim_id, request]);
+  }, [claim.canonical_claim_id, request, uploadContext]);
 
   useEffect(() => {
     if (upload) drawer.current.showModal();
@@ -75,6 +80,7 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
     setFile(null);
     setCategory("");
     setUploadError("");
+    onUploadClose?.();
   }
 
   async function submit(event) {
@@ -82,13 +88,16 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
     if (busy || !file || invalidFile || !category) return;
     const body = new FormData(event.currentTarget);
     body.set("file", file);
+    body.set("document_type", category);
     setBusy("upload");
     setUploadError("");
     setError("");
     setNotice("");
     try {
       const result = await request(claimPath, { method: "POST", body });
+      onUploaded?.(result);
       closeUpload();
+      if (uploadContext) return;
       setNewDocument(result.is_duplicate ? null : result.document_id);
       setNotice(result.is_duplicate ? "This document is already linked to the claim." : "Document uploaded.");
       await load().catch((failure) => setError(failure.message));
@@ -149,6 +158,7 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
   const sharedSources = documents && Object.entries(contractSources || {}).filter(([id]) => !uploadedIds.has(id));
 
   return <>
+    {!uploadContext && <>
     <section className="queue-panel claim-panel document-list">
       <div className="claim-panel-heading"><div><h2>Claim documents</h2><p>Manage documents and review extracted values for this claim.</p></div>
         <button className="primary-action" type="button" onClick={() => setUpload(true)} disabled={Boolean(busy)}>Upload document</button>
@@ -204,7 +214,8 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
     </section>}
     {reviewedDocument && <DocumentReview key={reviewedDocument.document_id} document={reviewedDocument} category={documentCategory(reviewedDocument)}
       result={extraction(reviewedDocument)} working={busy === "process"} error={reviewError} request={request}
-      onClose={() => setReview(null)} onRetry={() => processDocument(reviewedDocument)} onOpenPricing={onOpenPricing} />}
+      onClose={() => setReview(null)} onRetry={() => processDocument(reviewedDocument)} onOpenPricing={onOpenPricing}/>}
+    </>}
     {upload && <dialog className="document-drawer" ref={drawer} aria-labelledby="document-drawer-title" onCancel={(event) => {
       event.preventDefault();
       if (!busy) closeUpload();
@@ -212,10 +223,10 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
       <form className="claim-action-form document-upload" onSubmit={submit} aria-busy={busy === "upload"}>
         <div className="document-drawer-body">
           <div className="claim-panel-heading">
-            <h2 id="document-drawer-title">Upload document</h2>
+            <h2 id="document-drawer-title">{uploadContext?.title || "Upload document"}</h2>
             <button className="text-action document-close" type="button" aria-label="Close upload drawer" onClick={closeUpload} disabled={Boolean(busy)}>×</button>
           </div>
-          <p>Add a document to this claim for processing and evidence review.</p>
+          <p>{uploadContext?.description || "Add a document to this claim for processing and evidence review."}</p>
           <div className="document-field">
             <strong>Linked claim</strong>
             <div className="document-claim-context"><strong>{formatClaimId(claim.external_claim_id || claim.source_claim_id)}</strong><span className="claim-badge completed">Intake validated</span></div>
@@ -243,11 +254,13 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
             {invalidFile && <p className="error" role="alert">Choose a supported, non-empty file up to 25 MB.</p>}
           </div>
           <div className="document-field">
+            {fixedCategory ? <div><strong>Category</strong><p>{categoryOptions[0][1]}</p></div> : <>
             <label htmlFor="document-type">Category <span aria-hidden="true">*</span></label>
-            <select id="document-type" name="document_type" value={category} required disabled={Boolean(busy)} onChange={(event) => setCategory(event.target.value)}>
+            <select id="document-type" value={category} required disabled={Boolean(busy)} onChange={(event) => setCategory(event.target.value)}>
               <option value="" disabled>Select a category</option>
-              {categories.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+              {categoryOptions.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
             </select>
+            </>}
           </div>
           <div className="document-field">
             <label htmlFor="document-notes">Notes (optional)</label>

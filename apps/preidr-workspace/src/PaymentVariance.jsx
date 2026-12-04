@@ -8,7 +8,7 @@ function amount(value, currency) {
 }
 
 export default function PaymentVariance({
-  analysis, analysisId, assessments = [], claimLines, loading, loadFailed, running, onRun, onOpenAnalysis, onOpenPricing,
+  analysis, analysisId, assessments = [], claimLines, loading, loadFailed, running, blocked, onRun, onOpenAnalysis, onOpenPricing, onOpenPathway,
   pricingVerifiedAt = 0,
 }) {
   const [selectedId, setSelectedId] = useState("");
@@ -25,9 +25,9 @@ export default function PaymentVariance({
     <header className="queue-panel claim-panel payment-header">
       <div>
         <h2 id="payment-variance-title">Payment Variance</h2>
-        <p>Compare the payer’s remittance with the applicable contract rate.</p>
+        <p>Review what the payer paid, why it adjusted the claim, and any shortfall the evidence supports.</p>
       </div>
-      {analysisId ? <button className="primary-action" type="button" disabled={running || loading} onClick={() => {
+      {analysisId ? <button className="primary-action" type="button" disabled={blocked || loading} onClick={() => {
         setSelectedId("");
         onRun();
       }}>
@@ -75,6 +75,9 @@ export default function PaymentVariance({
           {analysisId && !loading && !running && !loadFailed && <button type="button" className="text-action" onClick={onOpenPricing}>Review contract pricing</button>}
         </>}
         {running && <p role="status">Checking the saved analysis for potential underpayment…</p>}
+        {!running && <div>
+          <button type="button" className="text-action" onClick={onOpenPathway}>Continue to Pathway &amp; Evidence</button>
+        </div>}
       </section>
 
       <section className="queue-panel claim-panel payment-remittance" aria-label="Underpayment calculation breakdown">

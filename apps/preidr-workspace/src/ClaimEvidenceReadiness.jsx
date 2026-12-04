@@ -10,7 +10,43 @@ const stages = {
 const timestamp = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
 const label = (value) => value ? value.toLowerCase().replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase()) : "Unavailable";
 
-export default function ClaimEvidenceReadiness({ claim, payer, serviceDate, request, onOpenDocuments }) {
+const paymentEvidence = {
+  title: "Upload remittance or denial notice",
+  categories: ["EOB_REMITTANCE", "DENIAL_LETTER"],
+  description: "Choose the payer’s initial remittance or denial notice that identifies this claim and shows the payment or denial.",
+};
+const evidenceForFinding = {
+  OPEN_NEGOTIATION_INITIAL_PAYMENT_OR_DENIAL: paymentEvidence,
+  IDR_INITIATION_INITIAL_PAYMENT: paymentEvidence,
+  IDR_INITIATION_COST_SHARING: {
+    title: "Upload remittance showing cost sharing",
+    category: "EOB_REMITTANCE",
+    description: "Choose the payer’s remittance or EOB showing the patient cost-sharing amount for the disputed service.",
+  },
+  IDR_INITIATION_QPA: {
+    title: "Upload payer QPA disclosure",
+    categories: ["EOB_REMITTANCE", "DENIAL_LETTER", "ADDITIONAL_SUPPORTING_EVIDENCE"],
+    description: "Choose the payer’s disclosure showing the Qualifying Payment Amount (QPA) for the disputed service.",
+  },
+  IDR_INITIATION_PLAN_INFORMATION: {
+    title: "Upload plan or issuer verification",
+    category: "ADDITIONAL_SUPPORTING_EVIDENCE",
+    description: "Choose a payer or plan record that identifies the plan or issuer for this claim.",
+  },
+  IDR_INITIATION_NEGOTIATION_DATES: {
+    title: "Upload dated negotiation or payment evidence",
+    categories: ["ADDITIONAL_SUPPORTING_EVIDENCE", "EOB_REMITTANCE", "DENIAL_LETTER"],
+    description: "Choose proof of when the open negotiation notice was sent or a dated payment or denial record, depending on which date is missing.",
+  },
+  SUPPORT_PATIENT_ACUITY: {
+    title: "Upload clinical evidence of acuity or complexity",
+    categories: ["CLINICAL_RECORD", "MEDICAL_NECESSITY"],
+    description: "Choose the relevant encounter record showing the patient’s acuity or the complexity of the disputed service.",
+  },
+};
+const canUpload = new Set(["MISSING", "INCOMPLETE", "UNREADABLE"]);
+
+export default function ClaimEvidenceReadiness({ claim, payer, serviceDate, request, onUploadDocument }) {
   const [stage, setStage] = useState("INITIATION");
   const [assessment, setAssessment] = useState(null);
   const [error, setError] = useState("");
@@ -35,7 +71,6 @@ export default function ClaimEvidenceReadiness({ claim, payer, serviceDate, requ
   return <section className="queue-panel claim-panel" aria-labelledby="evidence-readiness-heading">
     <div className="claim-panel-heading">
       <h2 id="evidence-readiness-heading">Evidence readiness</h2>
-      <button className="text-action" type="button" onClick={onOpenDocuments}>Go to Documents</button>
     </div>
     <dl className="claim-kpis evidence-kpis">
       <div><dt>Claim</dt><dd>{formatClaimId(claim.external_claim_id || claim.source_claim_id) || claim.canonical_claim_id}</dd></div>
@@ -70,12 +105,18 @@ export default function ClaimEvidenceReadiness({ claim, payer, serviceDate, requ
       {assessment.findings.length ? <div className="queue-table" tabIndex={0} role="region" aria-label="Evidence checklist">
         <table>
           <thead><tr>{["Requirement", "Status", "Finding", "Next action"].map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
-          <tbody>{assessment.findings.map((finding) => <tr key={finding.requirement_code}>
+          <tbody>{assessment.findings.map((finding) => {
+            const evidence = evidenceForFinding[finding.requirement_code];
+            return <tr key={finding.requirement_code}>
             <th scope="row">{finding.title}{finding.is_mandatory && <small>Required</small>}</th>
             <td>{label(finding.status)}</td>
             <td>{finding.explanation}</td>
-            <td>{finding.recommended_action || "—"}</td>
-          </tr>)}</tbody>
+            <td>{finding.recommended_action || "—"}
+              {evidence && canUpload.has(finding.status) && <div><button type="button" className="primary-action evidence-upload-action" disabled={busy}
+                onClick={() => onUploadDocument(evidence)}>{evidence.title}</button></div>}
+            </td>
+          </tr>;
+          })}</tbody>
         </table>
       </div> : <p>No checklist findings were returned.</p>}
       {assessment.document_processing_findings.length > 0 && <>
