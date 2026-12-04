@@ -21,6 +21,15 @@ class CodeDefinition:
 
 # CMS / ASC X12 Authoritative Claim Adjustment Reason Codes (CARC)
 CARC_CATALOG: Dict[str, CodeDefinition] = {
+    "2": CodeDefinition(
+        code="2",
+        code_type="CARC",
+        name="Coinsurance Amount",
+        official_description="Coinsurance Amount.",
+        plain_language_meaning="Assigned to patient coinsurance (cost-sharing).",
+        denial_category="OTHER",
+        actionable_next_step="Bill patient only for verified coinsurance (capped at in-network level under NSA).",
+    ),
     "16": CodeDefinition(
         code="16",
         code_type="CARC",
@@ -53,9 +62,9 @@ CARC_CATALOG: Dict[str, CodeDefinition] = {
         code_type="CARC",
         name="Contractual Fee Schedule Reduction",
         official_description="Charge exceeds fee schedule/maximum allowable or contracted/legislated fee arrangement.",
-        plain_language_meaning="The payer reduced the billed charges to their allowable schedule or Qualified Payment Amount (QPA) benchmark.",
+        plain_language_meaning="Reduced billed charges to payer's allowable / QPA benchmark.",
         denial_category="CONTRACTUAL_DISALLOWANCE",
-        actionable_next_step="Cross-reference with in-network fee schedule or verify whether downcoding occurred. If out-of-network under NSA, trigger Open Negotiation.",
+        actionable_next_step="Compare allowed amount to QPA/benchmark; initiate NSA Open Negotiation within 30 business days if underpaid.",
     ),
     "50": CodeDefinition(
         code="50",
@@ -176,9 +185,9 @@ RARC_CATALOG: Dict[str, CodeDefinition] = {
         code_type="RARC",
         name="Non-Covered Under Current Plan",
         official_description="This procedure is not covered under the patient's current benefit plan.",
-        plain_language_meaning="Service is outside the scope of covered contractual benefits for this policy.",
+        plain_language_meaning="Service marked outside the plan's covered benefits.",
         denial_category="BENEFIT_EXHAUSTED",
-        actionable_next_step="Verify if NSA emergency provisions apply, rendering plan exclusions non-enforceable for emergency stabilization.",
+        actionable_next_step="Check if NSA emergency stabilization rules override plan exclusions.",
     ),
 }
 

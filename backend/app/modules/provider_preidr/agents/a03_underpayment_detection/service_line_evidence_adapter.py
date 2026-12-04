@@ -64,6 +64,7 @@ class _SourceLine:
     service_code: str
     service_date: date
     currency: str
+    modifiers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -164,8 +165,30 @@ def _source_lines(
     for raw_line in raw_lines:
         if not isinstance(raw_line, dict):
             raise ValueError("An A02 source line is not a dictionary.")
-        if source_snapshot.get("source_type") == "CANONICAL_CLAIM" and raw_line.get("modifier_concepts"):
-            raise ValueError("Independent claim modifiers require a verified comparable modifier policy; no unmodified benchmark may be substituted.")
+        raw_mods = (
+            raw_line.get("modifier_concepts") or ()
+            if source_snapshot.get("source_type") == "CANONICAL_CLAIM"
+            else ()
+        )
+        line_modifiers = tuple(
+            sorted(
+                {
+                    str(
+                        m.get("selected", {}).get("code")
+                        if isinstance(m, dict)
+                        else m
+                    )
+                    .strip()
+                    .upper()
+                    for m in raw_mods
+                    if (
+                        m.get("selected", {}).get("code")
+                        if isinstance(m, dict)
+                        else m
+                    )
+                }
+            )
+        )
 
         line_number = raw_line.get("line_number")
         service_code = raw_line.get("service_code")
@@ -207,6 +230,7 @@ def _source_lines(
                 service_code=service_code.strip(),
                 service_date=service_date,
                 currency=currency.strip().upper(),
+                modifiers=line_modifiers,
             )
         )
 
@@ -596,11 +620,15 @@ def _extract_candidate(
     if not isinstance(modifiers, (list, tuple)):
         return None, "SERVICE_MODIFIERS_INVALID"
 
-    if modifiers:
-        return None, "SERVICE_MODIFIERS_NOT_SUPPORTED_BY_A02_SOURCE"
-
     if any(not _non_empty_string(value) for value in modifiers):
         return None, "SERVICE_MODIFIERS_INVALID"
+
+    if not source_line.modifiers and modifiers:
+        return None, "SERVICE_MODIFIERS_NOT_SUPPORTED_BY_A02_SOURCE"
+
+    norm_remit_modifiers = tuple(sorted({str(v).strip().upper() for v in modifiers}))
+    if source_line.modifiers and norm_remit_modifiers and norm_remit_modifiers != source_line.modifiers:
+        return None, "SERVICE_MODIFIERS_CONFLICT"
 
     adjudication_id = adjudication["adjudication_id"]
 
@@ -615,7 +643,7 @@ def _extract_candidate(
         actual_allowed_amount=allowed_amount,
         actual_paid_amount=paid_amount,
         service_date=service_date,
-        modifiers=(),
+        modifiers=source_line.modifiers,
         payer_identifier=payer_identifier,
         provider_identifier=None,
         acceptance_status="ACCEPTED",

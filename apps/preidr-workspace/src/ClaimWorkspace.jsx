@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { formatClaimId } from "./claimDisplay.js";
 import ClaimDocuments from "./ClaimDocuments.jsx";
 import ClaimPathway from "./ClaimPathway.jsx";
 import ClaimVariance from "./ClaimVariance.jsx";
@@ -75,7 +76,7 @@ function AnalysisWorkflow({ analysis, currency, patientResponsibility, step, onF
     {
       title: "Load the saved claim",
       content: snapshotClaim ? <Details fields={[
-        ["Claim", snapshotClaim.source_claim_id || "Registered claim"],
+        ["Claim", formatClaimId(snapshotClaim.source_claim_id) || "Registered claim"],
         ["Submitted service lines", snapshot?.lines?.length],
       ]} /> : <p>Claim snapshot details are unavailable for this result.</p>,
     },
@@ -355,15 +356,15 @@ function PayerRecord({ row, currency, serviceNames, providerName }) {
             const linePatient = Number.isFinite(lineAllowed) && Number.isFinite(linePaid) ? lineAllowed - linePaid : null;
             const lineCcy = line.line_charge_amount?.currency || currency;
             return <tr key={id}>
-                <th scope="row">{index + 1}</th><td>{identifier?.procedure_code || "Not reported"}</td>
-                <td>{serviceNames.get(identifier?.procedure_code?.trim().toUpperCase()) || "Unavailable"}</td>
-                <td>{line.service_units == null ? "Not reported" : String(line.service_units).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1")}</td>
-                <td className="era-number">{amount(line.line_charge_amount)}</td>
-                <td className="era-number">{lineReduction === null ? "Unavailable" : money(lineReduction, lineCcy)}</td>
-                <td className="era-number">{amount(line.payer_reported_allowed_amount)}</td>
-                <td className="era-number">{amount(line.payer_paid_amount)}</td>
-                <td className="era-number">{linePatient === null ? "Unavailable" : money(linePatient, lineCcy)}</td>
-              </tr>;
+              <th scope="row">{index + 1}</th><td>{identifier?.procedure_code || "Not reported"}</td>
+              <td>{serviceNames.get(identifier?.procedure_code?.trim().toUpperCase()) || "Unavailable"}</td>
+              <td>{line.service_units == null ? "Not reported" : String(line.service_units).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1")}</td>
+              <td className="era-number">{amount(line.line_charge_amount)}</td>
+              <td className="era-number">{lineReduction === null ? "Unavailable" : money(lineReduction, lineCcy)}</td>
+              <td className="era-number">{amount(line.payer_reported_allowed_amount)}</td>
+              <td className="era-number">{amount(line.payer_paid_amount)}</td>
+              <td className="era-number">{linePatient === null ? "Unavailable" : money(linePatient, lineCcy)}</td>
+            </tr>;
           })}</tbody>
           <tfoot><tr>
             <th colSpan={4} scope="row">Total</th>
@@ -404,9 +405,7 @@ function PayerRecord({ row, currency, serviceNames, providerName }) {
   </article>;
 }
 
-export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessionExpired }) {
-  const [stage, setStage] = useState("intake");
-  const [tab, setTab] = useState("Overview");
+export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessionExpired, stage, tab, onNavigate }) {
   const [detail, setDetail] = useState(null);
   const [payer, setPayer] = useState(null);
   const [error, setError] = useState("");
@@ -419,7 +418,7 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
   const [analysisError, setAnalysisError] = useState("");
   const [analysisAttempt, setAnalysisAttempt] = useState(0);
   const [analysisStep, setAnalysisStep] = useState(analysisStepCount);
-  const id = claim.external_claim_id || claim.source_claim_id;
+  const id = formatClaimId(claim.external_claim_id || claim.source_claim_id);
   const org = claim.provider_organization_id;
   const claimPath = "/organizations/" + org + "/canonical-claims/" + claim.canonical_claim_id;
 
@@ -504,7 +503,7 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
   }
 
   function selectTab(next) {
-    setTab(next);
+    onNavigate("intake", next);
     setError("");
     setNotice("");
   }
@@ -543,7 +542,11 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
   const savedPatientResponsibility = savedPatientAmounts.length === 1 ? savedPatientAmounts[0].amount : null;
   const remittanceAmount = (value) => loading ? "Loading…" :
     detailError ? "Unavailable" : money(value?.amount, value?.currency);
-  const analysisCompleted = (analysis?.analysis_status ?? claim.analysis_status) === "COMPLETED";
+  const savedReviewStatus = analysis?.review_status === undefined && analysis?.analysis_id === claim.analysis_id
+    && claim.analysis_status === "PENDING_REVIEW" ? claim.analysis_status : analysis?.review_status;
+  const effectiveAnalysisStatus = savedReviewStatus ?? analysis?.analysis_status ?? claim.analysis_status;
+  const analysisCompleted = effectiveAnalysisStatus === "COMPLETED";
+  const analysisPendingReview = effectiveAnalysisStatus === "PENDING_REVIEW";
   const revealingAnalysis = analysisStep < analysisStepCount;
   const runningAnalysis = busy === "analysis";
   const runAnalysisButton = <button className="primary-action" type="button" disabled={Boolean(busy) || revealingAnalysis} onClick={() => runAction("analysis", async () => {
@@ -555,6 +558,7 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
 
   const loadingAnalysis = Boolean(claim.analysis_id && !analysis && !analysisError);
   const analysisStatus = runningAnalysis ? "Running analysis" : analysisCompleted ? "Completed"
+    : analysisPendingReview ? "Not analyzed"
     : analysis?.analysis_status ? analysis.analysis_status.replaceAll("_", " ").toLowerCase()
       : loadingAnalysis ? "Loading saved analysis" : analysisError ? "Analysis unavailable"
         : loading ? "Checking remittance" : detailError ? "Remittance status unavailable"
@@ -570,7 +574,8 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
     <div className="claim-title"><h1 id="workspace-title" tabIndex={-1}>Claim {id}</h1><CopyValue key={id} label="claim ID" value={id} /><span className="claim-badge completed" title="Passed Pre-IDR intake checks and is available for review.">Intake validated</span></div>
     <nav className="workflow-stages" aria-label="Claim workflow stages">
       {stages.map((item) => (
-        <button key={item.id} type="button" className="workflow-stage-btn" aria-current={stage === item.id ? "step" : undefined} onClick={() => setStage(item.id)}>
+        <button key={item.id} type="button" className="workflow-stage-btn" aria-current={stage === item.id ? "step" : undefined}
+          onClick={() => { if (stage !== item.id) onNavigate(item.id); }}>
           {item.label}
         </button>
       ))}
@@ -592,7 +597,8 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
       {tab !== "Remittance" && error && <p className="error" role="alert">{error}</p>}
 
       {tab === "Overview" && <div className="claim-overview-stack">
-        {!loadingAnalysis && !analysisError && !analysisCompleted && !runningAnalysis && !revealingAnalysis && !loading && !detailError &&
+        {(analysisPendingReview || (!loadingAnalysis && !analysisError)) && !analysisCompleted &&
+          !runningAnalysis && !revealingAnalysis && !loading && !detailError &&
           <section className="queue-panel claim-panel claim-panel-heading" aria-label="Next action">
             <div>
               <h2>Next action</h2>
@@ -606,11 +612,13 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
             <div className="claim-panel-title-group">
               <h2>Claim analysis (A02)</h2>
               {runningAnalysis && <span className="analysis-step-status"><span className="analysis-spinner" aria-hidden="true" />Running</span>}
+              {!runningAnalysis && analysisPendingReview && <span className="claim-badge pending_review">Not analyzed</span>}
               {!runningAnalysis && !revealingAnalysis && analysisCompleted && <span className="claim-badge completed">Completed</span>}
             </div>
             {analysisCompleted && ready && !loading && !detailError && runAnalysisButton}
           </div>
           {runningAnalysis ? <p className="analysis-running" role="status"><span className="analysis-spinner" aria-hidden="true" /> A02 is running. Waiting for the backend result…</p> :
+            analysisPendingReview ? <p>Run claim analysis to save a new result.</p> :
             analysis ? <>
               <AnalysisWorkflow analysis={analysis} currency={currency} patientResponsibility={savedPatientResponsibility}
                 step={analysisStep} onFinish={() => setAnalysisStep(analysisStepCount)} />
@@ -711,7 +719,7 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
           </section>}
         </div>
       </>}
-    {tab === "Documents" && <ClaimDocuments claim={claim} request={request} onOpenPricing={() => setStage("variance")} />}
+      {tab === "Documents" && <ClaimDocuments claim={claim} request={request} onOpenPricing={() => onNavigate("variance")} />}
     </>}
     {stage === "variance" && <ClaimVariance claim={claim} analysis={analysis} activeRemittance={activeRemittance} payerName={payer} claimLines={lines}
       providerName={providerName} serviceDate={date(source?.date_of_service ?? claim.date_of_service)} request={request}

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { formatClaimId } from "./claimDisplay.js";
 import DocumentReview from "./DocumentReview.jsx";
 import { openContractSource } from "./openContractSource.js";
 
@@ -102,6 +103,22 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
     return processing[document.document_id] || document.metadata?.document_intelligence_runs?.at(-1);
   }
 
+  async function removeDocument(document) {
+    if (busy || !window.confirm(`Remove "${document.document_name}" from this claim? The original file will be retained.`)) return;
+    setBusy("remove");
+    setError("");
+    setNotice("");
+    try {
+      await request(claimPath + "/" + document.document_id, { method: "DELETE" });
+      setDocuments((previous) => previous.filter(({ document_id }) => document_id !== document.document_id));
+      setNotice("Document removed from this claim.");
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function processDocument(document) {
     if (busy || extraction(document)?.processing_status === "PROCESSING") return;
     setReview(document);
@@ -146,17 +163,27 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
                 const result = extraction(document);
                 const status = result?.processing_status || "NOT_PROCESSED";
                 return <tr key={document.document_id} className={document.document_id === newDocument ? "document-new" : undefined}>
-                <th scope="row">{document.document_name}</th><td>{documentCategory(document)}</td>
-                <td>{document.created_at ? uploadedDate.format(new Date(document.created_at)) : "Unavailable"}</td>
-                <td><span className={`claim-badge document-processing ${status.toLowerCase()}`}>{label(status)}</span></td>
-                <td>
-                  {status !== "NOT_PROCESSED" && <button className="text-action" type="button" disabled={Boolean(busy)} onClick={() => { setReviewError(""); setReview(document); }}>
-                    {status === "FAILED" ? "View failure details" : status === "PROCESSING" ? "View processing status" : "Review extraction"}
-                  </button>}
-                  {(status === "FAILED" || status === "PARTIAL" || status === "NOT_PROCESSED") && <button className="text-action" type="button" disabled={Boolean(busy)} onClick={() => processDocument(document)}>
-                    {status === "NOT_PROCESSED" ? "Extract details" : "Retry processing"}
-                  </button>}</td>
-              </tr>;
+                  <th scope="row">{document.document_name}</th><td>{documentCategory(document)}</td>
+                  <td>{document.created_at ? uploadedDate.format(new Date(document.created_at)) : "Unavailable"}</td>
+                  <td><span className={`claim-badge document-processing ${status.toLowerCase()}`}>{label(status)}</span></td>
+                  <td><div className="document-row-actions">
+                    <div>
+                      {status !== "NOT_PROCESSED" && <button className="text-action" type="button" disabled={Boolean(busy)} onClick={() => { setReviewError(""); setReview(document); }}>
+                        {status === "FAILED" ? "View failure details" : status === "PROCESSING" ? "View processing status" : "Review extraction"}
+                      </button>}
+                      {(status === "FAILED" || status === "PARTIAL" || status === "NOT_PROCESSED") && <button className="text-action" type="button" disabled={Boolean(busy)} onClick={() => processDocument(document)}>
+                        {status === "NOT_PROCESSED" ? "Extract details" : "Retry processing"}
+                      </button>}
+                    </div>
+                    <button className="text-action document-remove" type="button"
+                      title="Remove from claim" aria-label={`Remove ${document.document_name} from claim`}
+                      disabled={Boolean(busy) || status === "PROCESSING"} onClick={() => removeDocument(document)}>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6m4-6v6" />
+                      </svg>
+                    </button>
+                  </div></td>
+                </tr>;
               })}</tbody>
             </table>
           </div>}
@@ -177,7 +204,7 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
     </section>}
     {reviewedDocument && <DocumentReview key={reviewedDocument.document_id} document={reviewedDocument} category={documentCategory(reviewedDocument)}
       result={extraction(reviewedDocument)} working={busy === "process"} error={reviewError} request={request}
-      onClose={() => setReview(null)} onRetry={() => processDocument(reviewedDocument)} onOpenPricing={onOpenPricing}/>}
+      onClose={() => setReview(null)} onRetry={() => processDocument(reviewedDocument)} onOpenPricing={onOpenPricing} />}
     {upload && <dialog className="document-drawer" ref={drawer} aria-labelledby="document-drawer-title" onCancel={(event) => {
       event.preventDefault();
       if (!busy) closeUpload();
@@ -191,12 +218,12 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
           <p>Add a document to this claim for processing and evidence review.</p>
           <div className="document-field">
             <strong>Linked claim</strong>
-            <div className="document-claim-context"><strong>{claim.external_claim_id || claim.source_claim_id}</strong><span className="claim-badge completed">Intake validated</span></div>
+            <div className="document-claim-context"><strong>{formatClaimId(claim.external_claim_id || claim.source_claim_id)}</strong><span className="claim-badge completed">Intake validated</span></div>
           </div>
           <div className="document-field">
             <label htmlFor="document-file">Document file <span aria-hidden="true">*</span></label>
             <input hidden ref={fileInput} id="document-file" type="file" accept=".pdf,.doc,.docx,.xlsx,.png,.jpg,.jpeg" disabled={Boolean(busy)}
-              onChange={(event) => { setFile(event.target.files[0] || null); setUploadError(""); }}/>
+              onChange={(event) => { setFile(event.target.files[0] || null); setUploadError(""); }} />
             {file ? <div className="document-file-row">
               <span className="document-file-type" aria-hidden="true">{file.name.split(".").pop().slice(0, 4).toUpperCase()}</span>
               <div><strong>{file.name}</strong><small>{(file.size / 1024).toLocaleString("en-US", { maximumFractionDigits: 1 })} KB</small></div>
@@ -224,7 +251,7 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
           </div>
           <div className="document-field">
             <label htmlFor="document-notes">Notes (optional)</label>
-            <textarea id="document-notes" name="notes" rows={3} readOnly={Boolean(busy)} placeholder="Add context for the reviewer"/>
+            <textarea id="document-notes" name="notes" rows={3} readOnly={Boolean(busy)} placeholder="Add context for the reviewer" />
           </div>
           {uploadError && <p className="error" role="alert">{uploadError}</p>}
         </div>

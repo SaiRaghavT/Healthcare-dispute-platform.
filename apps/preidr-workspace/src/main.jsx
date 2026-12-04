@@ -4,6 +4,7 @@ import ClaimsQueue from "./ClaimsQueue.jsx";
 import ClaimIntake from "./ClaimIntake.jsx";
 import ClaimWorkspace from "./ClaimWorkspace.jsx";
 import Dashboard from "./Dashboard.jsx";
+import { readWorkspaceRoute, workspaceUrl } from "./workspaceRoutes.js";
 import "./style.css";
 
 const auth = "/api/v1/auth";
@@ -14,7 +15,7 @@ const storySteps = [
   ["evidence", "Reduce invalid filing", "Check pathway, timing and batching first."],
   ["payment", "Convert outcomes to cash", "Track every award through to payment."],
 ];
-const pageTitles = { dashboard: "Dashboard", queue: "Claims Queue", intake: "Import claim", claim: "Claim Workspace" };
+const pageTitles = { dashboard: "Dashboard", queue: "Claims Queue", intake: "Import claim", claim: "Claim Workspace", notFound: "Page not found" };
 const unavailable = "The sign-in service is unavailable. Try again shortly.";
 
 function Icon({ name }) {
@@ -53,19 +54,70 @@ async function post(path, data, csrfCookie = "preidr_csrf") {
 
 function App() {
   const [user, setUser] = useState(null);
-  const [page, setPage] = useState("dashboard");
+  const [route, setRoute] = useState(() => readWorkspaceRoute(window.location));
+  const { page, claimId } = route;
   const [selectedClaim, setSelectedClaim] = useState(null);
+  const [claimError, setClaimError] = useState(null);
   const [providerState, setProviderState] = useState(null);
   const [providerAttempt, setProviderAttempt] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const sessionExpired = useCallback(() => {
+    setSelectedClaim(null);
+    setClaimError(null);
     setUser(null);
     setError("Your session expired. Sign in again.");
   }, []);
   const providers = providerState?.user === user ? providerState : null;
-  const activeProvider = providers?.items?.find((item) => item.id === providers.selected);
+  const activeProvider = providers?.items?.find((item) => item.id === (route.providerId || providers.selected));
+  const currentClaim = selectedClaim?.canonical_claim_id === claimId &&
+    selectedClaim?.provider_organization_id === activeProvider?.id ? selectedClaim : null;
+  const currentClaimError = claimError?.claimId === claimId && claimError?.providerId === activeProvider?.id ? claimError : null;
+
+  useEffect(() => {
+    function restorePage() {
+      const next = readWorkspaceRoute(window.location);
+      setRoute(next);
+      setSelectedClaim((current) => current?.canonical_claim_id === next.claimId ? current : null);
+      setError("");
+      setClaimError(null);
+    }
+    window.addEventListener("popstate", restorePage);
+    return () => window.removeEventListener("popstate", restorePage);
+  }, []);
+
+  function navigate(nextRoute, claim = null, replace = false) {
+    const url = workspaceUrl({ providerId: activeProvider?.id, ...nextRoute });
+    if (url === window.location.pathname + window.location.search) return;
+    if (replace) window.history.replaceState(null, "", url);
+    else window.history.pushState(null, "", url);
+    if (claim || nextRoute.page !== "claim") setSelectedClaim(claim);
+    setClaimError(null);
+    setRoute(readWorkspaceRoute(window.location));
+  }
+
+  useEffect(() => {
+    if (!user || !claimId || !activeProvider || currentClaim || currentClaimError) return;
+    const controller = new AbortController();
+    const providerId = activeProvider.id;
+    const query = new URLSearchParams({ canonical_claim_id: claimId, provider_organization_id: providerId, limit: 1 });
+    fetch("/api/v1/provider-preidr/registered-claims?" + query, { signal: controller.signal, cache: "no-store" })
+      .then(async (response) => {
+        if (controller.signal.aborted) return;
+        if (response.status === 401) return sessionExpired();
+        if (!response.ok) throw new Error("Could not load this claim. Try again or return to the Claims Queue.");
+        const { items } = await response.json();
+        if (controller.signal.aborted) return;
+        const claim = items.find((item) => item.canonical_claim_id === claimId && item.provider_organization_id === providerId);
+        if (!claim) throw new Error("This claim is unavailable under the selected provider organization.");
+        setSelectedClaim(claim);
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted) setClaimError({ claimId, providerId, message: failure.message });
+      });
+    return () => controller.abort();
+  }, [user, claimId, activeProvider, currentClaim, currentClaimError, sessionExpired]);
 
   useEffect(() => {
     if (!user) return;
@@ -112,7 +164,6 @@ function App() {
     const email = String(fields.get("email")).trim().toLowerCase();
     const password = fields.get("password");
     setError("");
-    setPage("dashboard");
     setBusy(true);
     try {
       const bootstrap = await fetch(auth + "/csrf", { cache: "no-store" });
@@ -144,6 +195,8 @@ function App() {
       const response = await post("/logout", {});
       if (!response.ok && response.status !== 401) throw new Error();
       setShowPassword(false);
+      setSelectedClaim(null);
+      navigate({ page: "dashboard", providerId: null }, null, true);
       setUser(null);
     } catch {
       setError("Unable to sign out. Try again.");
@@ -171,66 +224,63 @@ function App() {
   function openClaim(claim) {
     if (claim.provider_organization_id !== activeProvider?.id) return;
     setError("");
-    setSelectedClaim(claim);
-    setPage("claim");
+    navigate({ page: "claim", claimId: claim.canonical_claim_id }, claim);
   }
 
-  async function openImportedClaim(id) {
+  function openImportedClaim(id) {
     setError("");
-    try {
-      const query = new URLSearchParams({ canonical_claim_id: id, provider_organization_id: activeProvider.id, limit: 1 });
-      const response = await fetch("/api/v1/provider-preidr/registered-claims?" + query, { cache: "no-store" });
-      if (response.status === 401) return sessionExpired();
-      if (!response.ok) throw new Error();
-      const { items } = await response.json();
-      if (!items.length) throw new Error();
-      openClaim(items[0]);
-    } catch {
-      setError("Could not open the claim. You can also find it in the Claims Queue.");
-    }
+    navigate({ page: "claim", claimId: id });
   }
 
   if (user) return <div className="workspace">
     <aside className="workspace-sidebar">
       <div className="workspace-brand"><Icon name="brand" />{productName}</div>
       <nav aria-label="Workspace">
-        <button type="button" aria-current={page === "dashboard" ? "page" : undefined} onClick={() => setPage("dashboard")}><Icon name="home" />Dashboard</button>
-        <button type="button" aria-current={page !== "dashboard" ? "page" : undefined} onClick={() => setPage("queue")}><Icon name="claims" />Claims Queue</button>
+        <button type="button" aria-current={page === "dashboard" ? "page" : undefined} onClick={() => navigate({ page: "dashboard" })}><Icon name="home" />Dashboard</button>
+        <button type="button" aria-current={["queue", "intake", "claim"].includes(page) ? "page" : undefined} onClick={() => navigate({ page: "queue" })}><Icon name="claims" />Claims Queue</button>
       </nav>
     </aside>
     <div className="workspace-body">
       <header className="workspace-header">
         <div>
-          {providers?.items?.length > 1 ? <select className="provider-switch" aria-label="Provider organization" value={providers.selected} onChange={(event) => {
-            setProviderState({ ...providers, selected: event.target.value });
-            setSelectedClaim(null);
+          {providers?.items?.length > 1 ? <select className="provider-switch" aria-label="Provider organization" value={activeProvider?.id || ""} onChange={(event) => {
+            const providerId = event.target.value;
+            setProviderState({ ...providers, selected: providerId });
             setError("");
-            setPage("dashboard");
+            navigate(!activeProvider && !route.providerId ? { ...route, providerId } : { page: "dashboard", providerId });
           }}>
             <option value="" disabled>Select a provider organization</option>
             {providers.items.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select> : activeProvider && <strong>{activeProvider.name}</strong>}
-          <span>{user.display_name}</span><button type="button" onClick={signOut} disabled={busy}>Sign out</button>
+          <button type="button" onClick={signOut} disabled={busy}>Sign out</button>
         </div>
       </header>
       <main className="queue" aria-labelledby="workspace-title">
         {error && <p className="error" role="alert">{error}</p>}
         {page !== "queue" && <>
-          {page !== "dashboard" && <button className="text-action workspace-back" type="button" onClick={() => setPage("queue")}>Back to Claims Queue</button>}
-          {page !== "claim" && <h1 id="workspace-title" tabIndex={-1}>{pageTitles[page]}</h1>}
+          {page !== "dashboard" && <button className="text-action workspace-back" type="button" onClick={() => navigate({ page: "queue" })}>Back to Claims Queue</button>}
+          {(page !== "claim" || !currentClaim) && <h1 id="workspace-title" tabIndex={-1}>{pageTitles[page]}</h1>}
         </>}
         {page === "queue" && !activeProvider && <h1 id="workspace-title" tabIndex={-1}>Claims Queue</h1>}
         {!providers && <p role="status">Loading provider organizations...</p>}
         {providers?.error && <p role="alert">{providers.error} <button type="button" onClick={() => { setProviderState(null); setProviderAttempt((value) => value + 1); }}>Retry</button></p>}
         {providers?.items?.length === 0 && <p role="status">Your account has no active provider organization.</p>}
-        {providers?.items?.length > 1 && !activeProvider && <p role="status">Select a provider organization to continue.</p>}
+        {route.providerId && providers?.items?.length > 0 && !activeProvider && <p role="alert">
+          This provider organization is unavailable to your account.{" "}
+          <button type="button" onClick={() => navigate({ page: "dashboard", providerId: providers.items[0].id })}>Return to dashboard</button>
+        </p>}
+        {providers?.items?.length > 1 && !route.providerId && !activeProvider && <p role="status">Select a provider organization to continue.</p>}
+        {page === "claim" && activeProvider && !currentClaim && (currentClaimError
+          ? <p role="alert">{currentClaimError.message} <button type="button" onClick={() => setClaimError(null)}>Retry</button></p>
+          : <p role="status">Loading claim...</p>)}
         {page === "dashboard" && activeProvider && <Dashboard key={activeProvider.id} providerId={activeProvider.id}
-          onSessionExpired={sessionExpired} onOpenQueue={() => setPage("queue")} onOpenClaim={openClaim} />}
+          onSessionExpired={sessionExpired} onOpenQueue={() => navigate({ page: "queue" })} onOpenClaim={openClaim} />}
         {page === "queue" && activeProvider && <ClaimsQueue key={activeProvider.id} providerId={activeProvider.id} user={user} onSessionExpired={sessionExpired}
-          onRegister={() => setPage("intake")} onOpen={openClaim} />}
-        {page === "intake" && activeProvider && <ClaimIntake provider={activeProvider} onSubmitClaim={importClaim} onCancel={() => setPage("queue")}
+          onRegister={() => navigate({ page: "intake" })} onOpen={openClaim} />}
+        {page === "intake" && activeProvider && <ClaimIntake provider={activeProvider} onSubmitClaim={importClaim} onCancel={() => navigate({ page: "queue" })}
           onOpen={openImportedClaim} onSessionExpired={sessionExpired} />}
-        {page === "claim" && selectedClaim && activeProvider && <ClaimWorkspace key={selectedClaim.canonical_claim_id} claim={selectedClaim} providerName={activeProvider.name}
+        {page === "claim" && currentClaim && <ClaimWorkspace key={claimId} claim={currentClaim} providerName={activeProvider.name}
+          stage={route.stage} tab={route.tab} onNavigate={(stage, tab) => navigate({ page: "claim", claimId, stage, tab })}
           csrfToken={sessionCsrf} onSessionExpired={sessionExpired} />}
       </main>
     </div>

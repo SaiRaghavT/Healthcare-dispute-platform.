@@ -129,3 +129,30 @@ def test_rejects_out_of_scope_document(pricing):
     with pytest.raises(LookupError, match="not linked"):
         service.verify(claim_id, request, uuid4())
     service.documents.retrieve_document.assert_not_called()
+
+
+def test_corrects_verified_rate_by_appending_a_version(pricing):
+    service, claim_id, request = pricing
+    version_one = service.verify(claim_id, request, uuid4())
+    changed = request.model_copy(update={"modifiers": ("25",)})
+    with pytest.raises(ValueError, match="Refresh the pricing candidates"):
+        service.verify(claim_id, changed, uuid4())
+
+    correction = changed.model_copy(update={"supersedes_version": 1})
+    version_two = service.verify(claim_id, correction, uuid4())
+    assert version_two.benchmark_id == version_one.benchmark_id
+    assert version_two.benchmark_version == 2
+    assert version_two.modifiers == ("25",)
+    assert service.benchmarks.get_benchmark_by_id(version_one.benchmark_id, version=1) == version_one
+    assert service.verify(claim_id, correction, uuid4()) == version_two
+
+
+def test_claim_pricing_reports_modifier_mismatch(pricing):
+    service, claim_id, request = pricing
+    service.verify(claim_id, request, uuid4())
+    line = service.db.scalar.return_value.normalized_claim["lines"][0]
+    line["modifier_concepts"] = ["25"]
+    readiness, = service.analyze(claim_id).line_benchmarks
+    assert readiness.modifiers == ("25",)
+    assert readiness.status == "Modifier mismatch"
+    assert readiness.benchmark is None

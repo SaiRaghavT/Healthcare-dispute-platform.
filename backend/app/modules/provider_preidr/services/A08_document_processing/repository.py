@@ -1,4 +1,5 @@
 
+from datetime import datetime, timezone
 from threading import Lock
 from uuid import UUID
 
@@ -313,6 +314,36 @@ class DocumentRepository:
             updated = connection.execute(statement)
             if updated.rowcount != 1:
                 raise ValueError("Document not found or access denied.")
+
+    def remove_claim_document(
+        self, *, claim_id: UUID, document_id: UUID, organization_id: UUID, user_id: UUID,
+    ) -> bool:
+        """Remove the claim association while retaining the source and its history."""
+        engine, document = self._database("document")
+        scope = (
+            document.c.document_id == document_id,
+            document.c.organization_id == organization_id,
+        )
+        with engine.begin() as connection:
+            row = connection.execute(
+                select(document.c.metadata).where(*scope).with_for_update()
+            ).one_or_none()
+            if row is None:
+                return False
+            metadata = dict(row[0] or {})
+            fields = ("claim_id", "canonical_claim_id")
+            removed = {field: metadata[field] for field in fields if metadata.get(field) == str(claim_id)}
+            if not removed:
+                return False
+            for field in removed:
+                del metadata[field]
+            metadata.setdefault("claim_document_removals", []).append({
+                "association": removed,
+                "removed_by": str(user_id),
+                "removed_at": datetime.now(timezone.utc).isoformat(),
+            })
+            connection.execute(update(document).where(*scope).values(metadata=metadata))
+        return True
 
     def find_by_claim_id(
         self,

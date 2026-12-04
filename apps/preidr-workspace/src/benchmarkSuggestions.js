@@ -24,6 +24,8 @@ export function benchmarkSuggestions(candidate, documentRun) {
   const amounts = candidate.source_text.match(/(?<![\w$−-])\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?![\w%]|[.,]\d)/g) || [];
   const amount = unique(amounts.map((value) => value.replace(/[$,\s]/g, "")));
   const passage = candidate.source_text.replace(/\s+/g, " ");
+  const modifier = unique([...passage.matchAll(/\b(?:CPT|HCPCS)\s+[A-Z0-9]{5}\s*(?:\|\s*)?modifier\s+([A-Z0-9]{2})(?![A-Z0-9])/gi)]
+    .map((match) => match[1].toUpperCase()));
   const rateLines = lines.filter((line) => amount && passage.includes(line.replace(/\s+/g, " ")) &&
     amounts.some((value) => line.includes(value)));
   const currencyLine = lines.find((line) => /^currency\s*:\s*USD\b/i.test(line));
@@ -40,6 +42,7 @@ export function benchmarkSuggestions(candidate, documentRun) {
   const sourceType = title?.match(/\b(provider contract|payer contract|contract amendment)\b/i)?.[1].toUpperCase().replaceAll(" ", "_") || "PAYER_CONTRACT";
   return {
     amount,
+    modifier,
     currency,
     effectiveFrom,
     effectiveTo: effectiveFrom && effectiveTo < effectiveFrom ? "" : effectiveTo,

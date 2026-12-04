@@ -10,6 +10,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.app.modules.provider_preidr.agents.a03_underpayment_detection.benchmark_resolver import resolve_benchmarks
 from backend.app.modules.provider_preidr.agents.a03_underpayment_detection.contractual_benchmark_db_repository import (
     DatabaseContractualBenchmarkRepository,
 )
@@ -17,6 +18,7 @@ from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas i
 from backend.app.modules.provider_preidr.agents.a11_contract_pricing.agent import ContractPricingAgent
 from backend.app.modules.provider_preidr.agents.a11_contract_pricing.schemas import (
     ClaimBenchmarkVerificationRequest,
+    ClaimLineBenchmarkReadiness,
     ClaimPricingResponse,
     PricingCandidateReviewStatus,
     PricingTermCandidate,
@@ -221,17 +223,22 @@ class ClaimPricingService:
 
         existing = self.benchmarks.get_benchmark_by_id(request.candidate_id)
         terms = request.model_dump(exclude={
-            "candidate_id", "source_document_id", "payer_wide_applicability_confirmed"
+            "candidate_id", "source_document_id", "payer_wide_applicability_confirmed", "supersedes_version"
         })
         if existing is not None:
             if (existing.verification_status == BenchmarkVerificationStatus.VERIFIED
                     and all(getattr(existing, key) == value for key, value in terms.items())):
                 return existing
-            raise ValueError("A benchmark already exists for this passage with different terms or status.")
+            if request.supersedes_version != existing.benchmark_version:
+                raise ValueError("This benchmark has changed. Refresh the pricing candidates before correcting it.")
+            if existing.verification_status != BenchmarkVerificationStatus.VERIFIED:
+                raise ValueError("Only a verified benchmark can be corrected from this screen.")
+        elif request.supersedes_version is not None:
+            raise ValueError("The benchmark version to correct was not found.")
         benchmark = VerifiedContractBenchmark(
             **terms,
             benchmark_id=request.candidate_id,
-            benchmark_version=1,
+            benchmark_version=existing.benchmark_version + 1 if existing else 1,
             organization_id=self.organization_id,
             verified_by=reviewer_id,
             verified_at=datetime.now(timezone.utc),

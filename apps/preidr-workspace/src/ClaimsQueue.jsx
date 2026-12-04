@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
+import { formatClaimId } from "./claimDisplay.js";
 
 const pageSize = 25;
 const emptyFilters = { search: "", analysis_status: "", date_from: "", date_to: "" };
-const statuses = { COMPLETED: "Completed", NOT_ANALYZED: "Not analyzed", FAILED: "Failed" };
+const statuses = { COMPLETED: "Completed", PENDING_REVIEW: "Not analyzed", NOT_ANALYZED: "Not analyzed", FAILED: "Failed" };
 const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
 
 export default function ClaimsQueue({ user, providerId, onSessionExpired, onRegister, onOpen }) {
@@ -18,7 +19,9 @@ export default function ClaimsQueue({ user, providerId, onSessionExpired, onRegi
 
   useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams({ offset: query.offset, limit: pageSize, provider_organization_id: providerId });
+    const params = new URLSearchParams({
+      offset: query.offset, limit: pageSize, provider_organization_id: providerId, remittance_first: "true",
+    });
     Object.entries(query).forEach(([key, value]) => { if (key !== "offset" && value) params.set(key, value); });
     async function load() {
       try {
@@ -116,7 +119,7 @@ export default function ClaimsQueue({ user, providerId, onSessionExpired, onRegi
             <table>
               <thead><tr><th scope="col">Claim ID</th><th scope="col">Payer ID</th><th scope="col">Service date</th>{canAnalyze && <th scope="col">Claim analysis (A02)</th>}<th scope="col">Actions</th></tr></thead>
               <tbody>{result.items.map((claim) => {
-                const claimId = claim.external_claim_id || claim.source_claim_id;
+                const claimId = formatClaimId(claim.external_claim_id || claim.source_claim_id);
                 const status = claim.analysis_status || "NOT_ANALYZED";
                 return <tr key={claim.canonical_claim_id}>
                   <th scope="row">{claimId}</th>

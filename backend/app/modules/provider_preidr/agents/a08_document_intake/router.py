@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 
 from backend.app.modules.provider_preidr.agents.a08_document_intake.agent import (
     DocumentIntakeAgent,
@@ -165,6 +165,26 @@ def get_claim_documents(
         raise HTTPException(status_code=404, detail=str(error))
     except DocumentAccessDeniedError as error:
         raise HTTPException(status_code=403, detail=str(error))
+
+
+@router.delete("/claim/{claim_id}/{document_id}", status_code=204)
+def remove_claim_document(
+    claim_id: UUID,
+    document_id: UUID,
+    provider: ProviderContext = Depends(get_provider_context),
+) -> Response:
+    try:
+        removed = DocumentIntakeAgent().service.remove_claim_document(
+            claim_id=claim_id, document_id=document_id,
+            organization_id=provider.organization_id, user_id=provider.user_id,
+        )
+    except DocumentNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except DocumentAccessDeniedError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    if not removed:
+        raise HTTPException(status_code=404, detail="Document is not linked to this claim.")
+    return Response(status_code=204)
 
 
 @router.get("/dispute/{dispute_id}")

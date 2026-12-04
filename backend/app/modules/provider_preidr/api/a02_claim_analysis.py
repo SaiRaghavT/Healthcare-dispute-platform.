@@ -524,7 +524,8 @@ class NoSourcePayload(BaseModel):
 
 def serialize_analysis(row):
     return {**row.result, "analysis_id": row.analysis_id,
-            "analysis_version": row.analysis_version, "created_at": row.created_at}
+            "analysis_version": row.analysis_version, "created_at": row.created_at,
+            "review_status": row.review_status}
 
 
 @router.post("/organizations/{provider_id}/canonical-claims/{claim_id}/analysis")

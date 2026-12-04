@@ -147,6 +147,15 @@ class BenchmarkVerificationRequest(BenchmarkVerificationTerms):
 class ClaimBenchmarkVerificationRequest(BenchmarkVerificationTerms):
     candidate_id: UUID
     source_document_id: UUID
+    supersedes_version: int | None = Field(default=None, ge=1)
+
+
+class ClaimLineBenchmarkReadiness(ContractPricingBase):
+    line_number: int | None = None
+    service_code: str | None = None
+    modifiers: tuple[str, ...] = ()
+    status: str
+    benchmark: VerifiedContractBenchmark | None = None
 
 
 class ClaimPricingResponse(ContractPricingBase):
