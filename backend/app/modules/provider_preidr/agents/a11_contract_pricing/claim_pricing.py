@@ -114,10 +114,9 @@ class ClaimPricingService:
         claim = self._claim(claim_id)
         documents = self._contract_documents(claim_id)
         candidates = []
-        benchmarks = []
+        benchmarks = {}
+        source_names = {}
         limitations = []
-        if not documents:
-            limitations.append("Upload a contract document linked to this claim.")
         for document in documents:
             try:
                 _, extracted = self._read_candidates(claim_id, document)
@@ -135,58 +134,61 @@ class ClaimPricingService:
                 if benchmark is not None:
                     if benchmark.verification_status == BenchmarkVerificationStatus.VERIFIED:
                         status = PricingCandidateReviewStatus.VERIFIED
-                        benchmarks.append(benchmark)
+                        benchmarks[benchmark.benchmark_id] = benchmark
+                        source_names[candidate.document_id] = document["document_name"]
                     else:
                         status = PricingCandidateReviewStatus.STALE
                 candidates.append(candidate.model_copy(update={"review_status": status}))
+        shared_matches = self._resolve_claim_benchmarks(claim)
+        for benchmark in shared_matches:
+            benchmarks[benchmark.benchmark_id] = benchmark
+        source_names.update(self._source_names({b.source_document_id for b in shared_matches} - source_names.keys()))
+        if not documents and not shared_matches:
+            limitations.append("No verified rate matched this claim. Upload a contract document to review pricing.")
         return ClaimPricingResponse(
             payer_identifier=claim.normalized_claim.get("payer_organization_id"),
             candidates=candidates,
-            verified_benchmarks=benchmarks,
-            line_benchmarks=[
-                self._line_benchmark(claim.normalized_claim.get("payer_organization_id"), line)
-                for line in claim.normalized_claim.get("lines", [])
-            ],
+            verified_benchmarks=list(benchmarks.values()),
+            benchmark_source_names=source_names,
             limitations=limitations,
         )
 
-    @staticmethod
-    def _line_modifiers(line: dict) -> tuple[str, ...]:
-        codes = (
-            item.get("selected", {}).get("code") if isinstance(item, dict) else item
-            for item in line.get("modifier_concepts") or ()
-        )
-        return tuple(sorted({code.strip().upper() for code in codes if isinstance(code, str) and code.strip()}))
+    def list_benchmark_sources(self, claim_id: UUID) -> dict[UUID, str]:
+        claim = self._claim(claim_id)
+        return self._source_names({b.source_document_id for b in self._resolve_claim_benchmarks(claim)})
 
-    def _line_benchmark(self, payer: str | None, line: dict) -> ClaimLineBenchmarkReadiness:
-        code = line.get("service_code")
-        modifiers = self._line_modifiers(line)
-        identity = dict(line_number=line.get("line_number"), service_code=code, modifiers=modifiers)
-        day = line.get("service_date")
-        currency = line.get("currency")
-        if not all((payer, code, day, currency)):
-            return ClaimLineBenchmarkReadiness(**identity, status="Claim pricing details missing")
-        try:
-            service_date = date.fromisoformat(day)
-        except (TypeError, ValueError):
-            return ClaimLineBenchmarkReadiness(**identity, status="Service date unavailable")
-        context = dict(
-            payer_identifier=payer, service_code=code, service_date=service_date,
-            currency=currency, provider_identifier=None,
-        )
-        candidates = self.benchmarks.get_candidate_benchmarks(**context)
-        result = resolve_benchmarks(candidates, modifiers=modifiers, **context)
-        if result.benchmark is not None:
-            status = "Applicable rate verified"
-        elif result.status == "AMBIGUOUS":
-            status = "Multiple applicable rates"
-        elif candidates and not any(tuple(sorted(b.modifiers)) == modifiers for b in candidates):
-            status = "Modifier mismatch"
-        elif candidates:
-            status = "Rate basis or terms do not apply"
-        else:
-            status = "Verified rate missing"
-        return ClaimLineBenchmarkReadiness(**identity, status=status, benchmark=result.benchmark)
+    def _source_names(self, document_ids: set[UUID]) -> dict[UUID, str]:
+        names = {}
+        for document_id in sorted(document_ids):
+            document = self.documents.repository.find_by_id(
+                document_id=str(document_id),
+                organization_id=str(self.organization_id),
+            )
+            if document:
+                names[document_id] = document["document_name"]
+        return names
+
+    def _resolve_claim_benchmarks(self, claim: CanonicalClaim) -> list[VerifiedContractBenchmark]:
+        payer = claim.normalized_claim.get("payer_organization_id")
+        if not payer:
+            return []
+        matches = {}
+        for line in claim.normalized_claim["lines"]:
+            service_code, currency = line.get("service_code"), line.get("currency")
+            if not service_code or not currency or line.get("modifiers"):
+                continue
+            try:
+                service_date = date.fromisoformat(line.get("service_date"))
+            except (TypeError, ValueError):
+                continue
+            resolution = self.benchmarks.resolve_benchmark(
+                payer_identifier=payer, service_code=service_code,
+                service_date=service_date, currency=currency,
+            )
+            benchmark = resolution.benchmark
+            if benchmark and benchmark.expected_amount_basis.strip().upper() == "PER_SERVICE_LINE":
+                matches[benchmark.benchmark_id] = benchmark
+        return list(matches.values())
 
     def verify(
         self, claim_id: UUID, request: ClaimBenchmarkVerificationRequest, reviewer_id: UUID

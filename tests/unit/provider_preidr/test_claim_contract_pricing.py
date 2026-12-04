@@ -107,6 +107,21 @@ def test_whole_line_benchmark_resolves_alongside_legacy_per_unit_rate(pricing):
     assert result.benchmark == benchmark
 
 
+def test_shows_shared_verified_rate_without_claim_linked_contract(pricing):
+    service, claim_id, request = pricing
+    benchmark = service.verify(claim_id, request, uuid4())
+    service.documents.repository.find_by_claim_id.return_value = []
+    service.documents.repository.find_by_id.return_value = {"document_name": "contract.docx"}
+
+    result = service.analyze(uuid4())
+
+    assert result.candidates == []
+    assert result.verified_benchmarks == [benchmark]
+    assert result.benchmark_source_names == {benchmark.source_document_id: "contract.docx"}
+    assert result.limitations == []
+    assert service.list_benchmark_sources(uuid4()) == {benchmark.source_document_id: "contract.docx"}
+
+
 def test_rejects_out_of_scope_document(pricing):
     service, claim_id, request = pricing
     service.documents.retrieve_document.reset_mock()

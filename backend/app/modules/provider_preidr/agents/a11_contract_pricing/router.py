@@ -37,6 +37,19 @@ from backend.app.modules.provider_preidr.services.auth_audit.organization_member
 router = APIRouter(prefix="/contract-pricing", tags=["Contract Pricing Review"])
 
 
+@router.get("/canonical-claims/{claim_id}/benchmark-sources")
+def list_claim_benchmark_sources(
+    claim_id: UUID,
+    _principal: AuthPrincipal = Depends(require_permission("claim:view")),
+    provider: ProviderContext = Depends(get_provider_context),
+    db: Session = Depends(get_db),
+) -> dict[UUID, str]:
+    try:
+        return ClaimPricingService(db, provider.organization_id).list_benchmark_sources(claim_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
 @router.post("/canonical-claims/{claim_id}/analyze", response_model=ClaimPricingResponse)
 def analyze_claim_pricing(
     claim_id: UUID,

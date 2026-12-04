@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatClaimId } from "./claimDisplay.js";
 import DocumentReview from "./DocumentReview.jsx";
+import { openContractSource } from "./openContractSource.js";
 
 const categories = [
   ["EOB_REMITTANCE", "Explanation of benefits"],
@@ -20,6 +21,8 @@ const documentCategory = (document) => categories.find(([code]) => code === docu
 
 export default function ClaimDocuments({ claim, request, onOpenPricing }) {
   const [documents, setDocuments] = useState(null);
+  const [contractSources, setContractSources] = useState(null);
+  const [sourceError, setSourceError] = useState("");
   const [upload, setUpload] = useState(false);
   const [category, setCategory] = useState("");
   const [uploadError, setUploadError] = useState("");
@@ -45,6 +48,14 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
     load(controller.signal).catch((failure) => { if (!controller.signal.aborted) setError(failure.message); });
     return () => controller.abort();
   }, [load]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    request(`/contract-pricing/canonical-claims/${claim.canonical_claim_id}/benchmark-sources`, { signal: controller.signal })
+      .then((sources) => { if (!controller.signal.aborted) setContractSources(sources); })
+      .catch(() => { if (!controller.signal.aborted) setSourceError("Applicable contract sources could not be loaded."); });
+    return () => controller.abort();
+  }, [claim.canonical_claim_id, request]);
 
   useEffect(() => {
     if (upload) drawer.current.showModal();
@@ -134,6 +145,8 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
   }
 
   const reviewedDocument = documents?.find(({ document_id }) => document_id === review?.document_id) || review;
+  const uploadedIds = new Set(documents?.map(({ document_id }) => document_id));
+  const sharedSources = documents && Object.entries(contractSources || {}).filter(([id]) => !uploadedIds.has(id));
 
   return <>
     <section className="queue-panel claim-panel document-list">
@@ -143,7 +156,7 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       {documents === null ? error ? <button type="button" onClick={retryList}>Retry document list</button> : <p role="status">Loading documents...</p>
-        : documents.length === 0 ? <p>No documents linked to this claim.</p> :
+        : documents.length === 0 ? <p>No files uploaded directly to this claim.</p> :
           <div className="queue-table" tabIndex={0} role="region" aria-label="Claim documents">
             <table><thead><tr>{["Document", "Category", "Uploaded", "Processing status", "Actions"].map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
               <tbody>{documents.map((document) => {
@@ -176,6 +189,19 @@ export default function ClaimDocuments({ claim, request, onOpenPricing }) {
           </div>}
       {busy && <p role="status">Working...</p>}
     </section>
+    {(sharedSources?.length > 0 || sourceError) && <section className="queue-panel claim-panel" aria-label="Applicable contract sources">
+      <h2>Applicable contract sources</h2>
+      {sourceError && <p className="error" role="alert">{sourceError}</p>}
+      {sharedSources?.length > 0 && <>
+        <p>These documents support verified rates that apply to this claim.</p>
+        <ul>{sharedSources.map(([id, name]) => <li key={id}>
+          <button className="text-action" type="button" onClick={() => {
+            setSourceError("");
+            openContractSource(request, id).catch((failure) => setSourceError(failure.message));
+          }}>{name}</button>
+        </li>)}</ul>
+      </>}
+    </section>}
     {reviewedDocument && <DocumentReview key={reviewedDocument.document_id} document={reviewedDocument} category={documentCategory(reviewedDocument)}
       result={extraction(reviewedDocument)} working={busy === "process"} error={reviewError} request={request}
       onClose={() => setReview(null)} onRetry={() => processDocument(reviewedDocument)} onOpenPricing={onOpenPricing} />}

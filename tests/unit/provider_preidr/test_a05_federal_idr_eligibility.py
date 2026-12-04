@@ -1,6 +1,9 @@
 """Comprehensive unit and statutory test suite for Agent A05: Federal IDR Eligibility Engine (45 CFR § 149)."""
 
 from decimal import Decimal
+from importlib import import_module
+from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -18,11 +21,14 @@ from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.stat
     FEDERAL_ADMIN_FEE_AMOUNT,
     STATUTORY_RULE_VERSION,
 )
+from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.router import get_optional_db
 from backend.app.modules.provider_preidr.api.application import app
+from backend.app.modules.provider_preidr.services.provider_context import ProviderContext
 
 
 @pytest.fixture
-def api_client():
+def api_client(monkeypatch):
+    monkeypatch.setitem(app.dependency_overrides, get_optional_db, lambda: None)
     return TestClient(app)
 
 
@@ -34,6 +40,32 @@ def agent():
 @pytest.fixture
 def sample_claim_id():
     return uuid4()
+
+
+def test_workspace_assessment_uses_claim_scope_and_preserves_review_source(monkeypatch, sample_claim_id):
+    eligibility_routes = import_module("backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.router")
+    organization_id, user_id = uuid4(), uuid4()
+    provider = ProviderContext(organization_id, user_id)
+    db = Mock()
+    db.scalar.return_value = SimpleNamespace(registration_version=2, normalized_claim={
+        "date_of_service": "2026-10-21", "lines": [{"service_code": "99285", "place_of_service": "23"}],
+    })
+    monkeypatch.setattr(eligibility_routes, "organization_membership_allows_a02", lambda *args, **kwargs: True)
+    repository = Mock()
+    monkeypatch.setattr(eligibility_routes, "IdrEligibilityRepository", lambda: repository)
+    facts = eligibility_routes.ReviewedClaimFacts(
+        coverage_type="COMMERCIAL_SELF_INSURED", network_status="OUT_OF_NETWORK",
+        place_of_service="23", notice_and_consent_given=False, source_reference="Synthetic plan and remittance review",
+    )
+
+    eligibility_routes.assess_workspace_eligibility(sample_claim_id, facts, SimpleNamespace(user_id=user_id), provider, db)
+
+    request, result = repository.save_determination.call_args.args
+    assert request.claim_id == sample_claim_id and request.organization_id == organization_id
+    assert request.procedure_codes == ["99285"]
+    assert request.reviewed_source_reference == facts.source_reference
+    assert result.claim_version == 2 and result.evaluated_facts["reviewer_id"] == str(user_id)
+    assert repository.save_determination.call_args.kwargs == {"db": db, "require_database": True}
 
 
 def test_emergency_commercial_claim_is_eligible_under_federal_nsa(agent, sample_claim_id):

@@ -162,7 +162,7 @@ class ClaimPricingResponse(ContractPricingBase):
     payer_identifier: str | None = None
     candidates: list[PricingTermCandidate] = Field(default_factory=list)
     verified_benchmarks: list[VerifiedContractBenchmark] = Field(default_factory=list)
-    line_benchmarks: list[ClaimLineBenchmarkReadiness] = Field(default_factory=list)
+    benchmark_source_names: dict[UUID, str] = Field(default_factory=dict)
     limitations: list[str] = Field(default_factory=list)
 
 
