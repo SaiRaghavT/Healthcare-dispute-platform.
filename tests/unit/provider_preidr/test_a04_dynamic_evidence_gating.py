@@ -126,7 +126,7 @@ def test_5_codes_with_persisted_claim_remittance_a02_and_a09_evidence(monkeypatc
         },
     )
 
-    from backend.app.modules.provider_preidr.services.document_processing import document_service as doc_mod
+    from backend.app.modules.provider_preidr.services.A08_document_processing import document_service as doc_mod
     monkeypatch.setattr(
         doc_mod.DocumentService,
         "list_claim_documents",
@@ -212,7 +212,7 @@ def test_7_8_two_claims_isolated_and_distinct_evidence(monkeypatch):
         },
     )
 
-    from backend.app.modules.provider_preidr.services.document_processing import document_service as doc_mod
+    from backend.app.modules.provider_preidr.services.A08_document_processing import document_service as doc_mod
     monkeypatch.setattr(doc_mod.DocumentService, "list_claim_documents", lambda self, *, claim_id, organization_id: [])
 
     class ScopedDB:

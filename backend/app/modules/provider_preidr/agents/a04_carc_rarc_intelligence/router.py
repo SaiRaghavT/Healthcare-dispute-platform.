@@ -8,8 +8,16 @@ from typing import List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
+
+from backend.app.core.database import get_db
+from backend.app.core.human_auth import AuthPrincipal, require_permission
+from backend.app.modules.provider_preidr.models import CanonicalClaim
+from backend.app.modules.provider_preidr.services.auth_audit.organization_membership_authorization import (
+    organization_membership_allows_a02,
+)
+from backend.app.modules.provider_preidr.services.provider_context import ProviderContext, get_provider_context
 
 from backend.app.modules.provider_preidr.agents.a04_carc_rarc_intelligence.agent import (
     CarcRarcIntelligenceAgent,
@@ -24,6 +32,47 @@ router = APIRouter(
     prefix="/carc-rarc",
     tags=["CARC/RARC Intelligence"],
 )
+
+
+def _require_owned_claim(db: Session, claim_id: UUID, organization_id: UUID) -> None:
+    owned = db.scalar(select(CanonicalClaim.canonical_claim_id).where(
+        CanonicalClaim.canonical_claim_id == claim_id,
+        CanonicalClaim.provider_organization_id == organization_id,
+    ))
+    if owned is None:
+        raise HTTPException(status_code=404, detail="Claim not found.")
+
+
+@router.get("/canonical-claims/{claim_id}/latest", response_model=Optional[SavedCarcRarcAssessment])
+def get_workspace_claim_assessment(
+    claim_id: UUID,
+    _principal: AuthPrincipal = Depends(require_permission("claim:view")),
+    provider: ProviderContext = Depends(get_provider_context),
+    db: Session = Depends(get_db),
+):
+    _require_owned_claim(db, claim_id, provider.organization_id)
+    return CarcRarcIntelligenceAgent().get_latest_claim_assessment(
+        organization_id=provider.organization_id, claim_id=claim_id, db=db,
+    )
+
+
+@router.post("/canonical-claims/{claim_id}", response_model=A04Output)
+def run_workspace_claim_assessment(
+    claim_id: UUID,
+    principal: AuthPrincipal = Depends(require_permission("analysis:execute")),
+    provider: ProviderContext = Depends(get_provider_context),
+    db: Session = Depends(get_db),
+):
+    _require_owned_claim(db, claim_id, provider.organization_id)
+    if not organization_membership_allows_a02(
+        db, user_id=principal.user_id, provider_organization_id=provider.organization_id, action="analysis:execute",
+    ):
+        raise HTTPException(status_code=403, detail="Claim analysis access is required for this provider organization.")
+    return CarcRarcIntelligenceAgent().interpret(
+        CarcRarcInterpretationRequest(claim_id=claim_id, organization_id=provider.organization_id),
+        db=db,
+        persist=True,
+    )
 
 
 def get_optional_db() -> Generator[Optional[Session], None, None]:

@@ -1,19 +1,13 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatClaimId } from "./claimDisplay.js";
 import ClaimDocuments from "./ClaimDocuments.jsx";
 import ClaimPathway from "./ClaimPathway.jsx";
 import ClaimVariance from "./ClaimVariance.jsx";
 import { adjustmentTotal, minorDecimal, remittanceSummary } from "./remittanceBreakdown.js";
+import { claimStages } from "./workspaceRoutes.js";
 
 const api = "/api/v1/provider-preidr";
-const stages = [
-  { id: "intake", label: "1. Claim & Analysis" },
-  { id: "variance", label: "2. Variance & Root Cause" },
-  { id: "pathway", label: "3. Pathway & Evidence" },
-  { id: "financials", label: "4. Financials & Strategy" },
-  { id: "idr", label: "5. IDR Preparation" },
-];
-const tabs = ["Overview", "Remittance", "Documents"];
+const tabs = ["Overview", "Remittance"];
 const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -405,7 +399,24 @@ function PayerRecord({ row, currency, serviceNames, providerName }) {
   </article>;
 }
 
+function ClaimDocumentLibrary({ claim, request, onClose, onOpenPricing, onUploaded }) {
+  const dialog = useRef(null);
+  useEffect(() => { dialog.current.showModal(); }, []);
+  return <dialog ref={dialog} className="document-drawer" style={{ width: "min(75rem, 100%)", maxWidth: "100%" }}
+    aria-label="All claim documents" onClose={onClose}>
+    <div className="document-drawer-body">
+      <button className="text-action" type="button" onClick={() => dialog.current.close()}>Close claim documents</button>
+      <ClaimDocuments claim={claim} request={request} onOpenPricing={onOpenPricing} onUploaded={onUploaded} />
+    </div>
+  </dialog>;
+}
+
 export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessionExpired, stage, tab, onNavigate }) {
+  const [showDocuments, setShowDocuments] = useState(false);
+  const [uploadContext, setUploadContext] = useState(null);
+  const [documentRevision, setDocumentRevision] = useState(0);
+  const [documentNotice, setDocumentNotice] = useState("");
+  const refreshDocuments = () => setDocumentRevision((revision) => revision + 1);
   const [detail, setDetail] = useState(null);
   const [payer, setPayer] = useState(null);
   const [error, setError] = useState("");
@@ -572,11 +583,12 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
 
   return <>
     <div className="claim-title"><h1 id="workspace-title" tabIndex={-1}>Claim {id}</h1><CopyValue key={id} label="claim ID" value={id} /><span className="claim-badge completed" title="Passed Pre-IDR intake checks and is available for review.">Intake validated</span></div>
+    <button className="text-action" type="button" onClick={() => setShowDocuments(true)}>View all claim documents</button>
+    {documentNotice && <p role="status">{documentNotice}</p>}
     <nav className="workflow-stages" aria-label="Claim workflow stages">
-      {stages.map((item) => (
-        <button key={item.id} type="button" className="workflow-stage-btn" aria-current={stage === item.id ? "step" : undefined}
-          onClick={() => { if (stage !== item.id) onNavigate(item.id); }}>
-          {item.label}
+      {claimStages.map((item, index) => (
+        <button key={item.id} type="button" className="workflow-stage-btn" aria-current={stage === item.id ? "step" : undefined} onClick={() => onNavigate(item.id)}>
+          {index + 1}. {item.title}
         </button>
       ))}
     </nav>
@@ -719,17 +731,29 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
           </section>}
         </div>
       </>}
-      {tab === "Documents" && <ClaimDocuments claim={claim} request={request} onOpenPricing={() => onNavigate("variance")} />}
     </>}
     {stage === "variance" && <ClaimVariance claim={claim} analysis={analysis} activeRemittance={activeRemittance} payerName={payer} claimLines={lines}
       providerName={providerName} serviceDate={date(source?.date_of_service ?? claim.date_of_service)} request={request}
-      onGoToStage1={() => { setStage("intake"); selectTab("Overview"); }}
-      onOpenDocuments={() => { setStage("intake"); selectTab("Documents"); }} />}
+      tab={tab} onSelectTab={(next) => onNavigate("variance", next)}
+      onGoToStage1={() => onNavigate("intake", "Overview")}
+      onOpenPathway={() => onNavigate("pathway")}
+      onUploadDocument={setUploadContext} documentRevision={documentRevision} />}
     <ClaimPathway claim={claim} organizationId={org} active={stage === "pathway"} claimLines={lines}
       analysisId={analysis?.analysis_id || claim.analysis_id}
       payer={payer} serviceDate={date(source?.date_of_service ?? claim.date_of_service)}
-      request={request} onOpenDocuments={() => { setStage("intake"); selectTab("Documents"); }} />
+      request={request} onUploadDocument={setUploadContext} documentRevision={documentRevision} />
     {stage === "financials" && <section className="queue-panel claim-panel"><h2>4. Financials &amp; Strategy (A07 · A12 · A14 · A13)</h2><p className="analysis-result-note">Batching, consolidated financials, payer intelligence, and BATNA.</p></section>}
-    {stage === "idr" && <section className="queue-panel claim-panel"><h2>5. IDR Preparation (A15)</h2><p className="analysis-result-note">Draft IDR package, sign-off, and CRM export.</p></section>}
+    {stage === "idr" && <section className="queue-panel claim-panel"><h2>5. IDR Preparation (A15)</h2>
+      <p className="analysis-result-note">Draft IDR package, sign-off, and CRM export.</p>
+      <button className="text-action" type="button" onClick={() => setShowDocuments(true)}>Review linked evidence</button>
+    </section>}
+    {showDocuments && <ClaimDocumentLibrary claim={claim} request={request} onClose={() => setShowDocuments(false)}
+      onOpenPricing={() => { setShowDocuments(false); onNavigate("variance"); }} onUploaded={refreshDocuments} />}
+    {uploadContext && <ClaimDocuments claim={claim} request={request} uploadContext={uploadContext}
+      onUploadClose={() => setUploadContext(null)} onUploaded={(document) => {
+        uploadContext.onUploaded?.(document);
+        refreshDocuments();
+        setDocumentNotice(document.is_duplicate ? "This file is already linked to the claim." : `${document.document_name || "Document"} uploaded and linked to the claim.`);
+      }} />}
   </>;
 }

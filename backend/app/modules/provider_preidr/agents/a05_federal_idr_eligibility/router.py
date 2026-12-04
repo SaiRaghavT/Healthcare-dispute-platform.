@@ -18,6 +18,7 @@ from backend.app.modules.provider_preidr.services.auth_audit.organization_member
     organization_membership_allows_a02,
 )
 from backend.app.modules.provider_preidr.services.provider_context import ProviderContext, get_provider_context
+from backend.app.modules.provider_preidr.services.A08_document_processing.repository import DocumentRepository
 from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.eligibility_repository import IdrEligibilityRepository
 from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.statutory_rules import HOSPITAL_OR_ASC_FACILITY_POS
 
@@ -47,9 +48,11 @@ class ReviewedClaimFacts(BaseModel):
     place_of_service: str = Field(pattern=r"^[0-9]{2}$")
     facility_network_status: NetworkStatus | None = None
     state_of_service: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
-    notice_and_consent_given: bool
+    notice_and_consent_given: bool | None = None
     provider_specialty: str | None = Field(default=None, max_length=100)
-    source_reference: str = Field(min_length=1, max_length=256)
+    source_reference: str | None = Field(default=None, min_length=1, max_length=256)
+    source_document_id: UUID | None = None
+    source_document_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 def _owned_registered_claim(db: Session, claim_id: UUID, organization_id: UUID) -> CanonicalClaim:
@@ -93,7 +96,14 @@ def assess_workspace_eligibility(
         raise HTTPException(status_code=422, detail="Confirm the state of service for fully insured coverage.")
     if facility and not facts.facility_network_status:
         raise HTTPException(status_code=422, detail="Confirm the facility's network status before checking eligibility.")
-    if facility and facts.notice_and_consent_given and not facts.provider_specialty:
+    needs_consent = (
+        facility
+        and facts.network_status == NetworkStatus.OUT_OF_NETWORK
+        and facts.facility_network_status == NetworkStatus.IN_NETWORK
+    )
+    if needs_consent and facts.notice_and_consent_given is None:
+        raise HTTPException(status_code=422, detail="Confirm whether notice and consent was signed.")
+    if needs_consent and facts.notice_and_consent_given and not facts.provider_specialty:
         raise HTTPException(status_code=422, detail="Confirm the provider specialty when notice and consent was signed.")
 
     canonical = claim.normalized_claim
@@ -101,19 +111,39 @@ def assess_workspace_eligibility(
     known_places = {line["place_of_service"] for line in service_lines if line.get("place_of_service")}
     if known_places and known_places != {facts.place_of_service}:
         raise HTTPException(status_code=422, detail="The entered place of service conflicts with the saved service lines.")
+    source_reference = facts.source_reference
+    document_sha256 = None
+    if facts.source_document_id:
+        documents = DocumentRepository().find_by_claim_id(str(claim_id), str(provider.organization_id))
+        document = next(
+            (record for record in documents if str(record["document_id"]) == str(facts.source_document_id)),
+            None,
+        )
+        if not document or not facts.source_document_sha256 or document.get("content_sha256") != facts.source_document_sha256:
+            raise HTTPException(status_code=422, detail="Reload saved results and select a current document linked to this claim.")
+        source_reference = document["document_name"]
+        document_sha256 = document["content_sha256"]
+    if not source_reference:
+        raise HTTPException(status_code=422, detail="Select a claim document or enter an external evidence reference.")
     request = ReviewedA05EligibilityRequest(
-        **facts.model_dump(exclude={"source_reference"}, mode="json"),
+        **facts.model_dump(exclude={"source_reference", "source_document_id", "source_document_sha256"}, mode="json"),
         claim_id=claim_id, organization_id=provider.organization_id,
         procedure_codes=list(dict.fromkeys(line["service_code"] for line in service_lines if line.get("service_code"))),
         date_of_service=canonical.get("date_of_service"),
-        reviewed_source_reference=facts.source_reference,
+        reviewed_source_reference=source_reference,
+        source_document_id=facts.source_document_id,
+        source_document_sha256=document_sha256,
         reviewer_id=principal.user_id,
     )
     result = FederalIdrEligibilityAgent().evaluate(request)
     result = result.model_copy(update={
         "claim_version": claim.registration_version,
         "evaluated_facts": {
-            **result.evaluated_facts, "reviewer_id": str(principal.user_id), "source_reference": facts.source_reference,
+            **result.evaluated_facts, "reviewer_id": str(principal.user_id), "source_reference": source_reference,
+            **({
+                "source_document_id": str(facts.source_document_id),
+                "source_document_sha256": document_sha256,
+            } if facts.source_document_id else {}),
         },
     })
     return IdrEligibilityRepository().save_determination(request, result, db=db, require_database=True)

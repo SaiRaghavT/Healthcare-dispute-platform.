@@ -77,8 +77,12 @@ def compute_eligibility_input_hash(request: A05EligibilityRequest) -> str:
     }
     reviewed_source = getattr(request, "reviewed_source_reference", None)
     if reviewed_source is not None:
+        raw_payload["notice_and_consent_given"] = request.notice_and_consent_given
         raw_payload["reviewed_source_reference"] = reviewed_source
         raw_payload["reviewer_id"] = str(request.reviewer_id)
+        if request.source_document_id:
+            raw_payload["source_document_id"] = str(request.source_document_id)
+            raw_payload["source_document_sha256"] = request.source_document_sha256
     encoded = json.dumps(raw_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 

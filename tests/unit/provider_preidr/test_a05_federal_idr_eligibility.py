@@ -7,6 +7,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility import (
@@ -42,7 +43,8 @@ def sample_claim_id():
     return uuid4()
 
 
-def test_workspace_assessment_uses_claim_scope_and_preserves_review_source(monkeypatch, sample_claim_id):
+@pytest.mark.parametrize("source", ["external", "linked", "unlinked", "changed"])
+def test_workspace_assessment_uses_claim_scope_and_preserves_review_source(monkeypatch, sample_claim_id, source):
     eligibility_routes = import_module("backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.router")
     organization_id, user_id = uuid4(), uuid4()
     provider = ProviderContext(organization_id, user_id)
@@ -53,17 +55,43 @@ def test_workspace_assessment_uses_claim_scope_and_preserves_review_source(monke
     monkeypatch.setattr(eligibility_routes, "organization_membership_allows_a02", lambda *args, **kwargs: True)
     repository = Mock()
     monkeypatch.setattr(eligibility_routes, "IdrEligibilityRepository", lambda: repository)
+    documents = Mock()
+    document_id = uuid4()
+    checksum = "a" * 64
+    source_name = "Synthetic plan and remittance review"
+    documents.find_by_claim_id.return_value = [] if source == "unlinked" else [{
+        "document_id": document_id,
+        "document_name": source_name,
+        "content_sha256": "b" * 64 if source == "changed" else checksum,
+    }]
+    monkeypatch.setattr(eligibility_routes, "DocumentRepository", lambda: documents)
     facts = eligibility_routes.ReviewedClaimFacts(
         coverage_type="COMMERCIAL_SELF_INSURED", network_status="OUT_OF_NETWORK",
-        place_of_service="23", notice_and_consent_given=False, source_reference="Synthetic plan and remittance review",
+        place_of_service="23",
+        source_reference=source_name if source == "external" else None,
+        source_document_id=document_id if source != "external" else None,
+        source_document_sha256=checksum if source != "external" else None,
     )
 
+    if source in {"unlinked", "changed"}:
+        with pytest.raises(HTTPException) as error:
+            eligibility_routes.assess_workspace_eligibility(sample_claim_id, facts, SimpleNamespace(user_id=user_id), provider, db)
+        assert error.value.status_code == 422
+        repository.save_determination.assert_not_called()
+        return
     eligibility_routes.assess_workspace_eligibility(sample_claim_id, facts, SimpleNamespace(user_id=user_id), provider, db)
 
     request, result = repository.save_determination.call_args.args
     assert request.claim_id == sample_claim_id and request.organization_id == organization_id
     assert request.procedure_codes == ["99285"]
-    assert request.reviewed_source_reference == facts.source_reference
+    assert request.reviewed_source_reference == source_name
+    if source == "linked":
+        documents.find_by_claim_id.assert_called_once_with(str(sample_claim_id), str(organization_id))
+        assert result.evaluated_facts["source_document_id"] == str(document_id)
+        assert result.evaluated_facts["source_document_sha256"] == checksum
+    else:
+        documents.find_by_claim_id.assert_not_called()
+    assert request.notice_and_consent_given is None
     assert result.claim_version == 2 and result.evaluated_facts["reviewer_id"] == str(user_id)
     assert repository.save_determination.call_args.kwargs == {"db": db, "require_database": True}
 

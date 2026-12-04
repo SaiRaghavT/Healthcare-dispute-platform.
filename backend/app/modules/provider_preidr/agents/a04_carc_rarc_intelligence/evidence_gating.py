@@ -241,7 +241,7 @@ def build_claim_evidence_bundle(
 
         # 4. Claim-linked Documents & A09 Extracted Evidence (strictly scoped to claim_id + organization_id)
         try:
-            from backend.app.modules.provider_preidr.services.document_processing.document_service import (
+            from backend.app.modules.provider_preidr.services.A08_document_processing.document_service import (
                 DocumentService,
             )
 

@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import ClaimEvidenceReadiness from "./ClaimEvidenceReadiness.jsx";
 import ReceiptEvidenceForm from "./ReceiptEvidenceForm.jsx";
+import "./eligibility.css";
 
 const tabs = ["Eligibility", "Deadlines", "Evidence Readiness"];
 const coverage = {
@@ -39,7 +40,7 @@ function isFederalPathway(result) {
 function outcomeLabel(result, loading, loadFailed) {
   if (loading) return "Loading assessment…";
   if (loadFailed) return "Assessment unavailable";
-  if (!result) return "Not assessed";
+  if (!result) return "Assessment pending";
   if (["UNRESOLVED", "INSUFFICIENT_DATA"].includes(result.status) ||
       (result.status === "ELIGIBLE" && missingEligibilityFacts(result).length)) return "More facts needed";
   if (isFederalPathway(result)) return "Federal IDR pathway";
@@ -62,89 +63,187 @@ function paymentLabel(context) {
     : String(value);
 }
 
-function Eligibility({ result, payment, payer, serviceDate, loading, loadFailed, running, claimLines, onAssess, onOpenEvidence, onOpenDeadlines }) {
-  const [plan, setPlan] = useState("");
-  const [place, setPlace] = useState("");
-  const [consent, setConsent] = useState("");
-  const coverageInput = useRef(null);
-  const knownPlaces = [...new Set(claimLines.map((line) => line.place_of_service).filter((value) => /^\d{2}$/.test(value)))];
-  const savedPlace = knownPlaces.length === 1 ? knownPlaces[0] : "";
-  const facility = facilityPlaces.has(savedPlace || place);
+function Eligibility({ result, payment, payer, serviceDate, loading, loadFailed, running, claimLines, onAssess, onOpenEvidence, onOpenDeadlines, documents, onUploadDocument }) {
   const missing = missingEligibilityFacts(result);
   const federal = !loading && !loadFailed && isFederalPathway(result);
 
   return <section className="eligibility-layout" aria-label="Federal IDR eligibility">
-    <header className="queue-panel payment-header">
-      <div><h2>Federal IDR Eligibility</h2><p>Review which dispute pathway applies to this claim.</p></div>
+    <header className="eligibility-heading">
+      <h2>Federal IDR Eligibility</h2><p>Review which dispute pathway may apply to this claim.</p>
     </header>
-    <div className="payment-overview">
-      <section className="queue-panel payment-outcome eligibility-outcome" aria-label="Eligibility outcome">
+    <div className="eligibility-columns">
+      <ReviewClaimFacts key={result?.determination_id || "new"}
+        result={result} claimLines={claimLines} payer={payer} serviceDate={serviceDate}
+        disabled={running || loading || loadFailed} running={running} onAssess={onAssess}
+        documents={documents} onUploadDocument={onUploadDocument} />
+      <section className="queue-panel eligibility-outcome" aria-label="Eligibility outcome">
         <h3>Eligibility outcome</h3>
-        <strong className="payment-value" aria-live="polite">{outcomeLabel(result, loading, loadFailed)}</strong>
+        <div className="eligibility-status" role="status">
+        <strong>{outcomeLabel(result, loading, loadFailed)}</strong>
         {result?.state_specified_process_name && !loadFailed && <p>{result.state_specified_process_name}</p>}
-        {!result && !loading && !loadFailed && <p>Confirm the claim facts to run the eligibility check.</p>}
-        {federal ? <button type="button" className="primary-action" onClick={onOpenDeadlines}>Open Deadlines</button>
-          : result && missing.length > 0 ? <button type="button" className="text-action" onClick={onOpenEvidence}>Open Evidence Readiness</button>
-          : !result && !loading && !loadFailed && <button type="button" className="text-action" onClick={() => coverageInput.current?.focus()}>Review claim facts</button>}
-      </section>
-      <section className="queue-panel payment-remittance" aria-label="Claim and payment context">
-        <h3>Claim context</h3>
-        <dl className="payment-amounts">
-          <div><dt>Payer</dt><dd>{payer || "Unavailable"}</dd></div>
-          <div><dt>Service date</dt><dd>{serviceDate}</dd></div>
-          <div><dt>Potential underpayment (A03)</dt><dd>{paymentLabel(payment)}</dd></div>
-        </dl>
-        {payment?.assessment && <p className="payment-version">Payment variance assessment v{payment.assessment.assessment_version}</p>}
-      </section>
-    </div>
+        {!result && !loading && !loadFailed && <p>Confirm the required facts and select Check eligibility to run A05.</p>}
+        </div>
 
-    {result && !loadFailed && <section className="queue-panel pathway-panel eligibility-findings" aria-label="Eligibility findings">
-      <h3>What A05 found</h3>
+    {result && !loadFailed && <div className="eligibility-findings">
       <div className="eligibility-findings-grid">
         <Findings title="Reasons" items={[...result.eligibility_rationale, ...result.exclusion_reasons]} limit={3} />
         <Findings title="Still needs verification" items={missing} limit={3} />
       </div>
       <details>
-        <summary>Assessment source and rules</summary>
+        <summary>Assessment details</summary>
         <p>Rules {result.rule_version} · {new Date(result.executed_at).toLocaleString()}</p>
         {result.evaluated_facts?.source_reference && <p>Reviewed source: {result.evaluated_facts.source_reference}</p>}
       </details>
-    </section>}
-
-    <form className="queue-panel claim-action-form pathway-facts eligibility-form" onSubmit={(event) => {
-      event.preventDefault();
-      const values = Object.fromEntries(new FormData(event.currentTarget));
-      onAssess({
-        ...values,
-        state_of_service: values.state_of_service?.trim().toUpperCase() || null,
-        provider_specialty: values.provider_specialty?.trim() || null,
-        notice_and_consent_given: values.notice_and_consent_given === "yes",
-      });
-    }}>
-      <h3>Reviewed eligibility facts</h3>
-      <p>Use the claim record and supporting documents to confirm these facts before running A05.</p>
-      {knownPlaces.length > 1 && <p role="status">The saved lines have different places of service. Review which service is in scope before running the check.</p>}
-      <fieldset className="benchmark-fields pathway-fields" disabled={running || loading || knownPlaces.length > 1}>
-        <label>Coverage type <select ref={coverageInput} name="coverage_type" value={plan} onChange={(event) => setPlan(event.target.value)} required><Options values={coverage} /></select></label>
-        <label>Provider network status <select name="network_status" required defaultValue=""><Options values={network} /></select></label>
-        <label>Place of service <input name="place_of_service" value={savedPlace || place} readOnly={Boolean(savedPlace)}
-          onChange={(event) => setPlace(event.target.value)} inputMode="numeric" pattern="[0-9]{2}" maxLength={2} required /></label>
-        {plan === "COMMERCIAL_FULLY_INSURED" && <label>State of service <input name="state_of_service" pattern="[A-Za-z]{2}" maxLength={2} required /></label>}
-        {facility && <label>Facility network status <select name="facility_network_status" required defaultValue=""><Options values={network} /></select></label>}
-        <label>Was notice and consent signed? <select name="notice_and_consent_given" required value={consent} onChange={(event) => setConsent(event.target.value)}>
-          <Options values={{ yes: "Yes", no: "No" }} />
-        </select></label>
-        {facility && consent === "yes" && <label>Provider specialty <input name="provider_specialty" required maxLength={100} /></label>}
-        <label>Evidence reference <input name="source_reference" required maxLength={256} placeholder="Document name or record ID" /></label>
-      </fieldset>
-      <button type="submit" className="primary-action" disabled={running || loading || knownPlaces.length > 1}>
-        {running ? "Checking eligibility…" : result ? "Recheck eligibility" : "Check eligibility"}
-      </button>
-    </form>
+    </div>}
+        <div className="eligibility-next">
+          <h4>Next actions</h4>
+          <button type="button" onClick={onOpenDeadlines}>
+            <strong>Open Deadlines</strong>
+            <small>{federal ? "Review receipt evidence and calculate deadlines." : "Review deadline requirements and receipt evidence."}</small>
+          </button>
+          <button type="button" onClick={onOpenEvidence}>
+            <strong>Open Evidence Readiness</strong>
+            <small>See required evidence and remaining gaps.</small>
+          </button>
+        </div>
+        <details className="eligibility-payment">
+          <summary>Payment context</summary>
+          <p>Potential underpayment (A03) · {paymentLabel(payment)}</p>
+          {payment?.assessment && <p>Payment variance assessment v{payment.assessment.assessment_version}</p>}
+        </details>
+      </section>
+    </div>
   </section>;
 }
 
-function Deadlines({ eligibility, evidence, result, loading, running, claimId, disputeId, request, onRun, onReceiptRecorded, onOpenDocuments, onOpenEligibility }) {
+function ReviewClaimFacts({ result, claimLines, payer, serviceDate, disabled, running, onAssess, documents, onUploadDocument }) {
+  const [draft, setDraft] = useState({});
+  const [editing, setEditing] = useState(false);
+  const [sourceType, setSourceType] = useState("");
+  const sourceName = useId();
+  const reviewed = result?.evaluated_facts?.source_reference ? result.evaluated_facts : {};
+  const items = documents?.items ?? [];
+  const useDocument = sourceType ? sourceType === "document"
+    : Boolean(reviewed.source_document_id || (!reviewed.source_reference && items.length));
+  const savedDocument = items.find((item) => item.document_id === reviewed.source_document_id
+    && item.content_sha256 === reviewed.source_document_sha256);
+  const documentId = draft.source_document_id ?? savedDocument?.document_id ?? "";
+  const selectedDocument = items.find((item) => item.document_id === documentId);
+  const reference = draft.source_reference ?? (reviewed.source_document_id ? "" : reviewed.source_reference) ?? "";
+  const knownPlaces = [...new Set(claimLines.map((line) => line.place_of_service).filter((value) => /^\d{2}$/.test(value)))];
+  const savedPlace = knownPlaces.length === 1 ? knownPlaces[0] : "";
+  const priorConsent = typeof reviewed.notice_and_consent_given === "boolean"
+    ? (reviewed.notice_and_consent_given ? "yes" : "no") : "";
+  const valueFor = (name) => draft[name] ?? (name === "notice_and_consent_given" ? priorConsent : reviewed[name]) ?? "";
+  const place = savedPlace || valueFor("place_of_service");
+  const plan = valueFor("coverage_type");
+  const usesFacility = facilityPlaces.has(place);
+  const needsConsent = usesFacility && valueFor("network_status") === "OUT_OF_NETWORK"
+    && valueFor("facility_network_status") === "IN_NETWORK";
+  const needsSpecialty = needsConsent && valueFor("notice_and_consent_given") === "yes";
+  const fields = [
+    { name: "coverage_type", title: "Coverage type", options: coverage },
+    { name: "network_status", title: "Provider network status", options: network },
+    { name: "place_of_service", title: "Place of service", fixed: savedPlace, input: { inputMode: "numeric", pattern: "[0-9]{2}", maxLength: 2 } },
+    ...(plan === "COMMERCIAL_FULLY_INSURED" ? [{ name: "state_of_service", title: "State of service", input: { pattern: "[A-Za-z]{2}", maxLength: 2 } }] : []),
+    ...(usesFacility ? [{ name: "facility_network_status", title: "Facility network status", options: network }] : []),
+    ...(needsConsent ? [{ name: "notice_and_consent_given", title: "Was notice and consent signed?", options: { yes: "Yes", no: "No" } }] : []),
+    ...(needsSpecialty ? [{ name: "provider_specialty", title: "Provider specialty", input: { maxLength: 100 } }] : []),
+  ].map((field) => {
+    const value = field.fixed || valueFor(field.name);
+    const hasPriorValue = field.name === "notice_and_consent_given" ? Boolean(priorConsent)
+      : Boolean(field.options ? field.options[reviewed[field.name]] : reviewed[field.name]);
+    return { ...field, value, onFile: Boolean(field.fixed || hasPriorValue) };
+  });
+  const known = fields.filter(({ onFile, fixed }) => fixed || (onFile && !editing));
+  const required = fields.filter(({ onFile, fixed }) => !fixed && (!onFile || editing));
+  const serviceCodes = [...new Set(claimLines.map((line) => line.service_code).filter(Boolean))];
+  const blocked = disabled || knownPlaces.length > 1;
+
+  return <form className="queue-panel claim-action-form eligibility-form" onSubmit={(event) => {
+    event.preventDefault();
+    if (blocked || (useDocument ? !selectedDocument : !reference.trim())) return;
+    const values = Object.fromEntries(fields.map(({ name, value }) => [name, value.trim()]));
+    onAssess({
+      ...values,
+      source_document_id: useDocument ? documentId : null,
+      source_document_sha256: useDocument ? selectedDocument.content_sha256 : null,
+      source_reference: useDocument ? null : reference.trim(),
+      state_of_service: values.state_of_service?.toUpperCase() || null,
+      provider_specialty: values.provider_specialty || null,
+      notice_and_consent_given: needsConsent ? values.notice_and_consent_given === "yes" : null,
+    });
+  }}>
+    <header className="eligibility-review-heading">
+      <h3>Review claim facts</h3>
+      {!editing && known.some(({ fixed }) => !fixed) && <button className="text-action" type="button" disabled={disabled} onClick={() => setEditing(true)}>Edit reviewed facts</button>}
+    </header>
+    {knownPlaces.length > 1 && <p role="status">The saved service lines have different places of service. Review which service is in scope before running the check.</p>}
+    <section className="eligibility-saved">
+    <h4>Saved claim facts</h4>
+    <dl className="eligibility-known-facts">
+      <div><dt>Payer</dt><dd>{payer || "Unavailable"}{payer && <small>Saved claim</small>}</dd></div>
+      <div><dt>Service date</dt><dd>{serviceDate || "Unavailable"}{serviceDate && serviceDate !== "Unavailable" && <small>Saved claim</small>}</dd></div>
+      {serviceCodes.length > 0 && <div><dt>Procedure codes</dt><dd>{serviceCodes.join(", ")}<small>Saved claim</small></dd></div>}
+      {known.map(({ name, title, value, options, fixed }) => <div key={name}>
+        <dt>{title}</dt><dd>{options?.[value] || value}<small>{fixed ? "Saved claim" : "Previously reviewed"}</small></dd>
+      </div>)}
+    </dl>
+    </section>
+    <section className="eligibility-review">
+      {required.length > 0 && <h4>{editing ? "Review and update" : "More facts needed"}</h4>}
+      <div className="eligibility-inputs">
+      {required.length > 0 && <fieldset className="eligibility-fields" disabled={blocked}>
+        {required.map(({ name, title, value, options, input }) => {
+          const update = (event) => setDraft((previous) => ({ ...previous, [name]: event.target.value }));
+          return <label key={name}>{title} {options
+            ? <select value={value} onChange={update} required aria-label={title}><Options values={options} /></select>
+            : <input {...input} value={value} onChange={update} required />}</label>;
+        })}
+      </fieldset>}
+    <fieldset className="eligibility-fields eligibility-source" disabled={blocked}>
+      <legend>Evidence source</legend>
+      <label className="eligibility-source-option"><input type="radio" name={sourceName} checked={useDocument} onChange={() => setSourceType("document")} /> Linked document</label>
+      {useDocument ? <label>Claim document
+        <select required value={documentId} onChange={(event) => setDraft((previous) => ({ ...previous, source_document_id: event.target.value }))}>
+          <option value="">Select a document</option>
+          {items.map((item) => <option key={item.document_id} value={item.document_id}>{item.document_name}</option>)}
+        </select>
+      </label> : null}
+      {!documents && <p role="status">Loading claim documents…</p>}
+      {documents?.error && <p role="status">Claim documents could not be loaded.</p>}
+      {documents?.items && !items.length && <p>Upload plan or network verification, or enter an external record reference.</p>}
+      {useDocument && reviewed.source_document_id && documents?.items && !savedDocument && <p>Select a current document to confirm the source again.</p>}
+      <button type="button" className="primary-action evidence-upload-action" onClick={() => onUploadDocument({
+        title: "Upload plan or network verification", category: "ADDITIONAL_SUPPORTING_EVIDENCE",
+        description: "Choose a plan record or payer verification that supports the facts you are confirming, such as the plan’s funding type or the provider’s network status on the service date.",
+        onUploaded: (document) => {
+          setSourceType("document");
+          setDraft((previous) => ({ ...previous, source_document_id: document.document_id }));
+        },
+      })}>Upload plan or network verification</button>
+      <label className="eligibility-source-option"><input type="radio" name={sourceName} checked={!useDocument} onChange={() => setSourceType("external")} /> External record</label>
+      {!useDocument && <label>External record reference
+        <input required maxLength={256} value={reference} placeholder="Plan record or verification ID"
+          onChange={(event) => setDraft((previous) => ({ ...previous, source_reference: event.target.value }))} />
+      </label>}
+    </fieldset>
+    </div>
+    </section>
+    <footer className="eligibility-actions">
+    {(editing || sourceType || Object.keys(draft).length > 0) && <button type="button" className="text-action" disabled={disabled} onClick={() => {
+      setDraft({});
+      setEditing(false);
+      setSourceType("");
+    }}>Cancel</button>}
+    <button type="submit" className="primary-action" disabled={blocked || (useDocument ? !selectedDocument : !reference.trim())}>
+      {running ? "Checking eligibility…" : result ? "Recheck eligibility" : "Check eligibility"}
+    </button>
+    </footer>
+  </form>;
+}
+
+function Deadlines({ eligibility, evidence, result, loading, running, claimId, disputeId, request, onRun, onReceiptRecorded, onUploadDocument, onOpenEligibility, documentRevision }) {
   const [recordingReceipt, setRecordingReceipt] = useState(false);
   const receipt = evidence?.facts?.remittance_date;
   const federal = isFederalPathway(eligibility);
@@ -191,7 +290,7 @@ function Deadlines({ eligibility, evidence, result, loading, running, claimId, d
           <button type="button" className="text-action" onClick={() => setRecordingReceipt(true)}>Record receipt date</button>
         </>}
         {!receipt && recordingReceipt && <ReceiptEvidenceForm claimId={claimId} disputeId={disputeId}
-          request={request} onOpenDocuments={onOpenDocuments} onRecorded={() => {
+          request={request} onUploadDocument={onUploadDocument} documentRevision={documentRevision} onRecorded={() => {
             setRecordingReceipt(false);
             onReceiptRecorded();
           }} />}
@@ -223,13 +322,14 @@ function Deadlines({ eligibility, evidence, result, loading, running, claimId, d
   </section>;
 }
 
-export default function ClaimPathway({ claim, organizationId, active, analysisId, claimLines, payer, serviceDate, request, onOpenDocuments }) {
+export default function ClaimPathway({ claim, organizationId, active, analysisId, claimLines, payer, serviceDate, request, onUploadDocument, documentRevision }) {
   const [tab, setTab] = useState(tabs[0]);
   const [eligibility, setEligibility] = useState(null);
   const [eligibilityLoadFailed, setEligibilityLoadFailed] = useState(false);
   const [payment, setPayment] = useState(null);
   const [deadline, setDeadline] = useState(null);
   const [evidence, setEvidence] = useState(null);
+  const [documents, setDocuments] = useState(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -238,6 +338,19 @@ export default function ClaimPathway({ claim, organizationId, active, analysisId
   const eligibilityPath = `/federal-idr/canonical-claims/${id}`;
   const deadlinePath = `/deadline-intelligence/claims/${id}`;
   const disputeId = claim.dispute_id;
+
+  useEffect(() => {
+    if (!active || tab !== tabs[0]) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setDocuments(null);
+    request("/documents/claim/" + id, { signal }).then(({ documents: items }) => {
+      if (!signal.aborted) setDocuments({ items: items.filter((item) => item.content_sha256) });
+    }).catch(() => {
+      if (!signal.aborted) setDocuments({ error: true });
+    });
+    return () => controller.abort();
+  }, [active, tab, id, request, refresh, documentRevision]);
 
   useEffect(() => {
     if (!active || tab === tabs[2]) return;
@@ -311,7 +424,7 @@ export default function ClaimPathway({ claim, organizationId, active, analysisId
     {tab !== tabs[2] && loading && <p role="status">Loading saved results…</p>}
     {error && <p className="error" role="alert">{error} <button type="button" onClick={() => setRefresh((value) => value + 1)}>Reload saved results</button></p>}
     <div hidden={tab !== tabs[0]}><Eligibility result={eligibility} claimLines={claimLines} loading={loading} running={busy}
-      payer={payer} serviceDate={serviceDate} loadFailed={eligibilityLoadFailed}
+      payer={payer} serviceDate={serviceDate} loadFailed={eligibilityLoadFailed} documents={documents} onUploadDocument={onUploadDocument}
       payment={analysisId ? (payment?.analysisId === analysisId ? payment : null) : {}}
       onOpenDeadlines={() => selectTab(tabs[1])} onOpenEvidence={() => selectTab(tabs[2])} onAssess={(facts) => run(async () => {
         const saved = await request(eligibilityPath, { method: "POST", body: facts });
@@ -320,7 +433,7 @@ export default function ClaimPathway({ claim, organizationId, active, analysisId
       })} /></div>
     {tab === tabs[1] && <Deadlines result={deadline} eligibility={eligibility} evidence={evidence} loading={loading} running={busy}
       claimId={id} disputeId={disputeId} request={request} onReceiptRecorded={() => setRefresh((value) => value + 1)}
-      onOpenDocuments={onOpenDocuments} onOpenEligibility={() => selectTab(tabs[0])} onRun={(receipt) => run(async () => {
+      onUploadDocument={onUploadDocument} documentRevision={documentRevision} onOpenEligibility={() => selectTab(tabs[0])} onRun={(receipt) => run(async () => {
         const saved = await request("/deadline-intelligence/assessments?require_reviewed_receipt=true", {
           method: "POST",
           body: {
@@ -332,6 +445,6 @@ export default function ClaimPathway({ claim, organizationId, active, analysisId
         setDeadline(saved.result);
       })} />}
     <div hidden={tab !== tabs[2]}><ClaimEvidenceReadiness claim={claim} payer={payer} serviceDate={serviceDate}
-      request={request} onOpenDocuments={onOpenDocuments} /></div>
+      request={request} onUploadDocument={onUploadDocument} /></div>
   </div>;
 }
