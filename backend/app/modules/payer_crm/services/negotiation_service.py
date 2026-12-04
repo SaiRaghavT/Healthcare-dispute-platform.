@@ -104,6 +104,7 @@ def compute_allowed_actions(detail: dict[str, Any], actor: AuthenticatedActor) -
     neg_status = case["negotiationStatus"]
     idr_status = case["idrStatus"]
     fulfillment = case["settlementFulfillmentStatus"]
+    payment_status = case.get("paymentStatus") or "NOT_APPLICABLE"
     can_review = Permission.WORKFLOW_REVIEW in perms
     can_execute = Permission.WORKFLOW_EXECUTE in perms
 
@@ -130,18 +131,43 @@ def compute_allowed_actions(detail: dict[str, Any], actor: AuthenticatedActor) -
 
     if (
         (neg_status == "AGREEMENT_REACHED" and fulfillment == "FULFILLED")
-        or idr_status == "DETERMINATION_RECORDED"
+        or (
+            idr_status == "DETERMINATION_RECORDED"
+            and payment_status in ("PROCESSED", "COMPLETED")
+        )
     ) and can_review:
         actions.append("CLOSE_CASE")
 
-    if neg_status == "FAILED" and idr_status in ("READINESS_PENDING", "READY_FOR_AUTHORIZATION") and can_review:
+    if neg_status == "FAILED" and idr_status in (
+        "READINESS_PENDING",
+        "READY_FOR_AUTHORIZATION",
+        "IDR_SELECTION",
+        "EOB_SUBMITTED",
+    ) and can_review:
         actions.append("AUTHORIZE_IDR")
 
-    if idr_status == "AUTHORIZED" and can_review:
+    if neg_status == "FAILED" and idr_status in (
+        "READINESS_PENDING",
+        "READY_FOR_AUTHORIZATION",
+        "AUTHORIZED",
+    ) and can_review:
+        actions.append("SELECT_IDR_ENTITY")
+
+    if neg_status == "FAILED" and idr_status == "IDR_SELECTION" and can_review:
+        actions.append("SUBMIT_IDR_EOB")
+
+    if idr_status == "EOB_SUBMITTED" and case.get("idrAuthorizedBy") and can_review:
         actions.append("SUBMIT_IDR")
 
     if idr_status == "SUBMITTED" and can_review:
         actions.append("RECORD_IDR_OUTCOME")
+
+    if (
+        can_review
+        and payment_status not in ("PROCESSED", "COMPLETED")
+        and idr_status == "DETERMINATION_RECORDED"
+    ):
+        actions.append("PROCESS_PAYMENT")
 
     return actions
 
@@ -238,6 +264,28 @@ def record_offer_action(
                         f"Negotiation offers cannot be recorded while negotiation status is '{state['negotiation_status']}'."
                     )
 
+                if action_type in ("ACCEPT", "REJECT"):
+                    cursor.execute(
+                        """
+                        SELECT event_type, party
+                        FROM crm_negotiation_events
+                        WHERE case_id = %s AND organization_id = %s
+                          AND event_type IN ('OFFER', 'COUNTEROFFER', 'RESPONSE_ACCEPT', 'RESPONSE_REJECT')
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT 1
+                        """,
+                        (state["case_id"], tenant_uuid),
+                    )
+                    latest_offer_action = cursor.fetchone()
+                    if (
+                        latest_offer_action is None
+                        or latest_offer_action[0] not in ("OFFER", "COUNTEROFFER")
+                        or latest_offer_action[1] != "PROVIDER"
+                    ):
+                        raise InvalidLifecycleStateError(
+                            "There is no unanswered provider offer to accept or reject."
+                        )
+
                 event_map = {
                     "PAYER_OFFER": ("OFFER", "PAYER", "OPEN", "Negotiation Active"),
                     "PAYER_COUNTEROFFER": ("COUNTEROFFER", "PAYER", "COUNTEROFFER_PENDING", "Awaiting Provider Response"),
@@ -278,6 +326,11 @@ def record_offer_action(
                     amount=amount,
                     message=notes.strip(),
                     decision=action_type,
+                    metadata=(
+                        {"delivery_status": "CRM_ONLY_POC", "intended_recipient": "PROVIDER"}
+                        if action_type == "PAYER_COUNTEROFFER"
+                        else None
+                    ),
                 )
                 amount_text = f" (${amount:.2f})" if amount is not None else ""
                 _append_dispute_audit_in_cursor(
@@ -600,16 +653,27 @@ def authorize_idr(
                 if state["negotiation_status"] != "FAILED" or state["idr_status"] not in (
                     "READINESS_PENDING",
                     "READY_FOR_AUTHORIZATION",
+                    "IDR_SELECTION",
+                    "EOB_SUBMITTED",
                 ):
                     raise InvalidLifecycleStateError(
                         f"Cannot authorize IDR from negotiation='{state['negotiation_status']}', idr='{state['idr_status']}'."
                     )
                 now = datetime.now(timezone.utc)
+                next_idr_status = (
+                    state["idr_status"]
+                    if state["idr_status"] in ("IDR_SELECTION", "EOB_SUBMITTED")
+                    else "AUTHORIZED"
+                )
+                next_handoff_status = {
+                    "IDR_SELECTION": "IDR_SELECTION",
+                    "EOB_SUBMITTED": "EOB_SUBMITTED",
+                }.get(next_idr_status, "IDR_AUTHORIZED")
                 cursor.execute(
                     """
                     UPDATE crm_dispute_cases
-                    SET idr_status = 'AUTHORIZED',
-                        handoff_status = 'IDR_AUTHORIZED',
+                    SET idr_status = %s,
+                        handoff_status = %s,
                         idr_authorized_by = %s,
                         idr_authorized_at = %s,
                         idr_authorization_reason = %s,
@@ -617,6 +681,8 @@ def authorize_idr(
                     WHERE id = %s AND organization_id = %s
                     """,
                     (
+                        next_idr_status,
+                        next_handoff_status,
                         actor.subject,
                         now,
                         authorization_reason.strip(),
@@ -678,9 +744,9 @@ def submit_idr(
         with connection:
             with connection.cursor() as cursor:
                 state = _ensure_case_row_in_cursor(cursor, dispute_id, org_id, actor)
-                if state["idr_status"] not in ("AUTHORIZED", "IDR_SELECTION", "EOB_SUBMITTED") or not state["idr_authorized_by"]:
+                if state["idr_status"] != "EOB_SUBMITTED" or not state["idr_authorized_by"]:
                     raise InvalidLifecycleStateError(
-                        "Human IDR authorization is required before submitting an IDR case."
+                        "Human IDR authorization is required, together with a selected entity and submitted EOB, before filing."
                     )
                 now = datetime.now(timezone.utc)
                 cursor.execute(
@@ -839,10 +905,23 @@ def close_case(
                     state["negotiation_status"] == "AGREEMENT_REACHED"
                     and state["settlement_fulfillment_status"] == "FULFILLED"
                 )
-                idr_determined = state["idr_status"] == "DETERMINATION_RECORDED"
+                cursor.execute(
+                    """
+                    SELECT payment_status
+                    FROM crm_dispute_cases
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (state["case_id"], tenant_uuid),
+                )
+                payment_row = cursor.fetchone()
+                payment_status = payment_row[0] if payment_row else "NOT_APPLICABLE"
+                idr_determined = (
+                    state["idr_status"] == "DETERMINATION_RECORDED"
+                    and payment_status in ("PROCESSED", "COMPLETED")
+                )
                 if not (settled_and_fulfilled or idr_determined):
                     raise InvalidLifecycleStateError(
-                        "Case closure requires either a fulfilled settlement or a recorded IDR determination."
+                        "Case closure requires a fulfilled settlement or a paid IDR determination."
                     )
 
                 now = datetime.now(timezone.utc)
@@ -992,12 +1071,9 @@ def submit_idr_eob(
         with connection:
             with connection.cursor() as cursor:
                 state = _ensure_case_row_in_cursor(cursor, dispute_id, org_id, actor)
-                if state["negotiation_status"] != "FAILED" or state["idr_status"] not in (
-                    "AUTHORIZED",
-                    "IDR_SELECTION",
-                ):
+                if state["negotiation_status"] != "FAILED" or state["idr_status"] != "IDR_SELECTION":
                     raise InvalidLifecycleStateError(
-                        f"EOB submission requires IDR authorization/selection (current idr='{state['idr_status']}')."
+                        f"EOB submission requires a recorded IDR entity selection (current idr='{state['idr_status']}')."
                     )
                 now = datetime.now(timezone.utc)
                 cursor.execute(

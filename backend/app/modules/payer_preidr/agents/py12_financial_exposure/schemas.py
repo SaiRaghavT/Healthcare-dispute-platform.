@@ -10,6 +10,64 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+MAX_PAYMENT_ENTRIES = 500
+MAX_ADJUSTMENTS = 500
+MAX_SCENARIOS = 100
+MAX_OTHER_COSTS = 100
+MAX_RULES = 100
+MAX_REQUEST_BYTES = 1_000_000
+MAX_REQUEST_NODES = 100_000
+MAX_IDENTIFIER_LENGTH = 256
+MAX_DECIMAL_DIGITS = 40
+
+POSITIVE_ADJUSTMENT_KINDS = frozenset({"increase", "credit", "add"})
+NEGATIVE_ADJUSTMENT_KINDS = frozenset({"decrease", "debit", "reversal"})
+ADJUSTMENT_KINDS = POSITIVE_ADJUSTMENT_KINDS | NEGATIVE_ADJUSTMENT_KINDS
+
+
+def revalidate(model, value):
+    """Reconstruct mutable typed inputs, including every nested model."""
+    if isinstance(value, model):
+        value = value.model_dump(mode="python")
+    return model.model_validate(value)
+
+
+def _validate_identifier(value: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > MAX_IDENTIFIER_LENGTH
+        or any(ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF for c in value)
+    ):
+        raise ValueError("invalid identifier")
+    return value.strip()
+
+
+def _validate_currency(value: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError("currency must be a three-letter code")
+    normalized = value.strip().upper()
+    if len(normalized) != 3 or not normalized.isascii() or not normalized.isalpha():
+        raise ValueError("currency must be a three-letter code")
+    return normalized
+
+
+def _validate_nonnegative_decimal(value: Any, *, field_label: str = "amount") -> Decimal:
+    if isinstance(value, (bool, float)):
+        raise ValueError(f"{field_label} must be a Decimal, integer, or decimal string, never float or bool")
+    if isinstance(value, Decimal):
+        dec = value
+    elif isinstance(value, (int, str)):
+        if isinstance(value, str) and not value.strip():
+            raise ValueError(f"{field_label} must not be blank")
+        dec = Decimal(str(value).strip())
+    else:
+        raise ValueError(f"{field_label} must be a Decimal, integer, or decimal string")
+    if not dec.is_finite() or dec < 0:
+        raise ValueError(f"{field_label} must be finite and non-negative")
+    return dec
+
+
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -245,6 +303,8 @@ class FinancialAssessmentResponse(StrictModel):
     calculations: list[CalculationTrace]
     missing_information: list[str]
     warnings: list[str]
+    conflict_codes: list[str] = Field(default_factory=list)
+    source_references: list[str] = Field(default_factory=list)
     human_review_required: bool
     human_review_reasons: list[str]
     prediction_status: str

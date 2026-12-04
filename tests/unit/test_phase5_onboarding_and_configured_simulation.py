@@ -178,7 +178,7 @@ def test_configured_end_to_end_simulation_all_16_agents_and_pathways():
         patch.object(workflow_mod.dispute_repository, "upsert_dispute_embeddings", return_value=None),
         patch.object(workflow_repository, "checkpoint", return_value=None),
     ):
-        # Scenario 1: Eligible Federal IDR with matching EOB, verified QPA & Payment, Complete Evidence
+        # Scenario 1: Eligible Federal IDR with an EOB; unresolved QPA/deadline context requires review.
         eob_valid = (
             "EXPLANATION OF BENEFITS (EOB)\n"
             "Claim Number: CLM-SIM-ELIG-01\n"
@@ -279,7 +279,8 @@ def test_configured_end_to_end_simulation_all_16_agents_and_pathways():
         assert len(state_elig["batching_result"]["proposed_groups"]) >= 1
         assert state_elig["financial_exposure_result"]["status"] in ("PASS", "NEEDS_REVIEW")
         assert state_elig["dispute_triage_result"]["priority_status"] == "CONFIGURED"
-        assert state_elig["negotiation_strategy_result"]["strategy"] == "NEGOTIATE"
+        assert state_elig["negotiation_strategy_result"]["strategy"] == "HOLD_FOR_REVIEW"
+        assert state_elig["negotiation_strategy_result"]["human_review_required"] is True
         assert state_elig["negotiation_strategy_result"]["execution_authorized"] is False
         assert state_elig["idr_readiness_result"]["is_submission_authorization"] is False
 

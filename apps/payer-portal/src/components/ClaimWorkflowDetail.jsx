@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { OFFICIAL_PY_AGENTS } from '../utils/workflowGuidance'
 
 function StatusBadge({ value }) {
   const tone = ['FAILED', 'REJECTED', 'EXPIRED', 'INVALID', 'OVERDUE', 'BLOCKED', 'NOT_READY', 'INCOMPLETE'].includes(value)
@@ -219,19 +218,6 @@ export default function ClaimWorkflowDetail({
             <div className="wf-kv-row"><span>Similar Dispute Findings</span><strong>{wfData?.similar_dispute_result?.matches?.length !== undefined ? `${wfData.similar_dispute_result.matches.length} comparable cases` : (linkedDispute?.agentStatus?.['PY-14'] || 'Pending')}</strong></div>
             <div className="wf-kv-row"><span>Dispute Triage</span><strong>{wfData?.dispute_triage_result?.priority || wfData?.dispute_triage_result?.triage_tier || linkedDispute?.agentStatus?.['PY-13'] || 'Pending'}</strong></div>
           </div>
-          {linkedDispute ? (
-            <details style={{ marginTop: '0.75rem' }}>
-              <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Technical Agent Details</summary>
-              <div className="lc-checklist" style={{ marginTop: '0.5rem' }}>
-                {OFFICIAL_PY_AGENTS.map((ag) => (
-                  <div className="lc-check-item" key={ag.id}>
-                    <span>{ag.name}</span>
-                    <StatusBadge value={workflowResult?.agent_status?.[ag.id] || linkedDispute.agentStatus?.[ag.id] || 'PENDING'} />
-                  </div>
-                ))}
-              </div>
-            </details>
-          ) : null}
         </article>
 
         <article className="wf-card">

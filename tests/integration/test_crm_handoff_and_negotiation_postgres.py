@@ -409,12 +409,32 @@ def test_failed_negotiation_human_idr_lifecycle_postgres():
             )
             assert blocked_submit.status_code == 409
 
+            selection_resp = client.post(
+                f"/api/payer-crm/cases/{dispute_id}/idr/select",
+                json={"idr_entity": "Example IDR Entity", "selection_notes": "Selected within the required window."},
+            )
+            assert selection_resp.status_code == 200
+            assert selection_resp.json()["case"]["idrStatus"] == "IDR_SELECTION"
+
+            eob_resp = client.post(
+                f"/api/payer-crm/cases/{dispute_id}/idr/eob",
+                json={"eob_document_ref": "EOB-REF-1", "submission_notes": "EOB submitted for the case."},
+            )
+            assert eob_resp.status_code == 200
+            assert eob_resp.json()["case"]["idrStatus"] == "EOB_SUBMITTED"
+
+            blocked_submit = client.post(
+                f"/api/payer-crm/cases/{dispute_id}/idr/submit",
+                json={"confirm_human_submission": True, "idr_reference": "IDR-REF-1", "submission_notes": "Human authorization is still required."},
+            )
+            assert blocked_submit.status_code == 409
+
             auth_resp = client.post(
                 f"/api/payer-crm/cases/{dispute_id}/idr/authorize",
                 json={"human_authorized": True, "authorization_reason": "Reviewer authorizes IDR."},
             )
             assert auth_resp.status_code == 200
-            assert auth_resp.json()["case"]["idrStatus"] == "AUTHORIZED"
+            assert auth_resp.json()["case"]["idrStatus"] == "EOB_SUBMITTED"
 
             submit_resp = client.post(
                 f"/api/payer-crm/cases/{dispute_id}/idr/submit",
@@ -430,6 +450,13 @@ def test_failed_negotiation_human_idr_lifecycle_postgres():
             )
             assert outcome_resp.status_code == 200
             assert outcome_resp.json()["case"]["idrStatus"] == "DETERMINATION_RECORDED"
+
+            payment_resp = client.post(
+                f"/api/payer-crm/cases/{dispute_id}/payment/process",
+                json={"payment_reference": "PAY-REF-1", "notes": "Final IDR payment recorded."},
+            )
+            assert payment_resp.status_code == 200
+            assert payment_resp.json()["case"]["paymentStatus"] == "COMPLETED"
 
             close_resp = client.post(
                 f"/api/payer-crm/cases/{dispute_id}/close",

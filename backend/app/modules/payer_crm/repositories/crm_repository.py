@@ -567,11 +567,48 @@ def list_crm_cases(
                        COALESCE(c.settlement_fulfillment_status, 'NOT_APPLICABLE') AS fulfillment_status,
                        COALESCE(c.py_agent_status, w.agent_status, '{}'::jsonb) AS py_agent_status,
                        w.overall_status AS workflow_status,
-                       COALESCE(c.handoff_updated_at, d.updated_at) AS handoff_updated_at
+                       COALESCE(c.handoff_updated_at, d.updated_at) AS handoff_updated_at,
+                       c.negotiation_started_at,
+                       c.negotiation_deadline_at,
+                       c.negotiation_completed_at,
+                       c.idr_selection_started_at,
+                       c.idr_selection_deadline_at,
+                       c.idr_selected_entity,
+                       c.idr_selected_at,
+                       c.eob_submitted_at,
+                       c.eob_document_ref,
+                       c.eob_submission_status,
+                       c.payment_status,
+                       c.payment_reference,
+                       c.payment_amount,
+                       c.payment_processed_at,
+                       c.remittance_reference,
+                       last_payer_offer.amount,
+                       last_provider_offer.amount
                 FROM disputes AS d
                 JOIN organizations AS o ON o.id = d.organization_id
                 LEFT JOIN crm_dispute_cases AS c
                   ON c.dispute_id = d.id AND c.organization_id = d.organization_id
+                LEFT JOIN LATERAL (
+                    SELECT event.amount
+                    FROM crm_negotiation_events AS event
+                    WHERE event.case_id = c.id
+                      AND event.organization_id = c.organization_id
+                      AND event.party = 'PAYER'
+                      AND event.event_type IN ('OFFER', 'COUNTEROFFER')
+                    ORDER BY event.created_at DESC, event.id DESC
+                    LIMIT 1
+                ) AS last_payer_offer ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT event.amount
+                    FROM crm_negotiation_events AS event
+                    WHERE event.case_id = c.id
+                      AND event.organization_id = c.organization_id
+                      AND event.party = 'PROVIDER'
+                      AND event.event_type IN ('OFFER', 'COUNTEROFFER')
+                    ORDER BY event.created_at DESC, event.id DESC
+                    LIMIT 1
+                ) AS last_provider_offer ON TRUE
                 LEFT JOIN LATERAL (
                     SELECT execution.id, execution.overall_status, execution.agent_status
                     FROM workflow_executions AS execution
@@ -624,6 +661,23 @@ def list_crm_cases(
                 "pyAgentStatus": row[27] or {},
                 "workflowStatus": row[28],
                 "handoffUpdatedAt": _iso(row[29]),
+                "negotiationStartedAt": _iso(row[30]),
+                "negotiationDeadlineAt": _iso(row[31]),
+                "negotiationCompletedAt": _iso(row[32]),
+                "idrSelectionStartedAt": _iso(row[33]),
+                "idrSelectionDeadlineAt": _iso(row[34]),
+                "idrSelectedEntity": row[35],
+                "idrSelectedAt": _iso(row[36]),
+                "eobSubmittedAt": _iso(row[37]),
+                "eobDocumentRef": row[38],
+                "eobSubmissionStatus": row[39] or "NOT_SUBMITTED",
+                "paymentStatus": row[40] or "NOT_APPLICABLE",
+                "paymentReference": row[41],
+                "paymentAmount": _money(row[42]),
+                "paymentProcessedAt": _iso(row[43]),
+                "remittanceReference": row[44],
+                "lastPayerOffer": _money(row[45]),
+                "lastProviderOffer": _money(row[46]),
             }
             for row in rows
         ]
@@ -678,7 +732,14 @@ def get_crm_case_detail(
                        idr_determination_outcome, idr_determination_amount,
                        idr_determination_notes, idr_determination_at,
                        closed_by, closed_at, handoff_created_at, handoff_updated_at,
-                       workflow_execution_id, claim_record_id, handed_over
+                       workflow_execution_id, claim_record_id, handed_over,
+                       negotiation_started_at, negotiation_deadline_at,
+                       negotiation_completed_at, idr_selection_started_at,
+                       idr_selection_deadline_at, idr_selected_entity,
+                       idr_selected_by, idr_selected_at, eob_submitted_at,
+                       eob_submitted_by, eob_document_ref, eob_submission_status,
+                       payment_status, payment_reference, payment_amount,
+                       payment_processed_at, remittance_reference
                 FROM crm_dispute_cases
                 WHERE dispute_id = %s AND organization_id = %s AND handed_over = TRUE
                 """,
@@ -868,6 +929,23 @@ def get_crm_case_detail(
             "closedAt": _iso(case_row[26]) if case_row else None,
             "handoffCreatedAt": _iso(case_row[27]) if case_row else dispute["createdAt"],
             "handoffUpdatedAt": _iso(case_row[28]) if case_row else dispute["updatedAt"],
+            "negotiationStartedAt": _iso(case_row[32]) if case_row else None,
+            "negotiationDeadlineAt": _iso(case_row[33]) if case_row else None,
+            "negotiationCompletedAt": _iso(case_row[34]) if case_row else None,
+            "idrSelectionStartedAt": _iso(case_row[35]) if case_row else None,
+            "idrSelectionDeadlineAt": _iso(case_row[36]) if case_row else None,
+            "idrSelectedEntity": case_row[37] if case_row else None,
+            "idrSelectedBy": case_row[38] if case_row else None,
+            "idrSelectedAt": _iso(case_row[39]) if case_row else None,
+            "eobSubmittedAt": _iso(case_row[40]) if case_row else None,
+            "eobSubmittedBy": case_row[41] if case_row else None,
+            "eobDocumentRef": case_row[42] if case_row else None,
+            "eobSubmissionStatus": (case_row[43] or "NOT_SUBMITTED") if case_row else "NOT_SUBMITTED",
+            "paymentStatus": (case_row[44] or "NOT_APPLICABLE") if case_row else "NOT_APPLICABLE",
+            "paymentReference": case_row[45] if case_row else None,
+            "paymentAmount": _money(case_row[46]) if case_row else None,
+            "paymentProcessedAt": _iso(case_row[47]) if case_row else None,
+            "remittanceReference": case_row[48] if case_row else None,
         }
 
         return decimal_safe_json_value(

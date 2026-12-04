@@ -1,4 +1,5 @@
 """Side-effect-free PY-15 LangGraph validation and strategy workflow."""
+import logging
 from datetime import datetime, timezone
 from typing import Any, TypedDict
 from uuid import UUID
@@ -19,6 +20,9 @@ from .schemas import (
     revalidate,
 )
 from .service import assess_negotiation
+
+
+logger = logging.getLogger(__name__)
 
 
 class PY15State(TypedDict, total=False):
@@ -139,6 +143,7 @@ def build_py15_graph():
             response = assess_negotiation(state["request"], state["validated_config"])
             return {"response": response.model_dump(mode="json")}
         except Exception:
+            logger.exception("PY-15 assessment failed; returning a fail-closed result.")
             return {"response": _fallback(state, ["assessment_execution_failed"], internal=True)}
 
     graph.add_node("validate_request_and_configuration", validate_request)

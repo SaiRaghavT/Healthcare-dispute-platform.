@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { OFFICIAL_PY_AGENTS, formatDeadlineSummary, formatShortTimestamp } from '../utils/workflowGuidance'
+import { formatDeadlineSummary, formatShortTimestamp } from '../utils/workflowGuidance'
 
 function StatusBadge({ value }) {
   const tone = ['FAILED', 'REJECTED', 'EXPIRED', 'INVALID', 'OVERDUE', 'BLOCKED', 'NOT_READY', 'INCOMPLETE', 'NOT_ELIGIBLE'].includes(value)
@@ -122,7 +122,7 @@ export default function DisputeWorkflowDetail({
             <div className="wf-kv-list">
               {workflowHistory.slice(0, 6).map((ev, idx) => (
                 <div className="wf-kv-row" key={ev.id || idx}>
-                  <span>{ev.event_type || ev.agent_id || 'Workflow Event'}</span>
+                  <span>{ev.event_type || (ev.agent_id ? 'Assessment Update' : 'Workflow Event')}</span>
                   <strong>{formatShortTimestamp(ev.created_at || ev.timestamp)}</strong>
                 </div>
               ))}
@@ -132,12 +132,17 @@ export default function DisputeWorkflowDetail({
 
           <div>
             <details>
-              <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: '15px' }}>Technical Agent Details (PY-01 through PY-16)</summary>
+              <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: '15px' }}>Review Summary</summary>
               <div className="lc-checklist" style={{ marginTop: '0.65rem' }}>
-                {OFFICIAL_PY_AGENTS.map((ag) => (
-                  <div className="lc-check-item" key={ag.id}>
-                    <span>{ag.name}</span>
-                    <StatusBadge value={workflowResult?.agent_status?.[ag.id] || dispute.agentStatus?.[ag.id] || 'PENDING'} />
+                {[
+                  ['Eligibility', elig.status],
+                  ['Deadline Compliance', deadline.status],
+                  ['Evidence Readiness', evidence.readiness_status],
+                  ['Financial Review', pay.status || qpa.status],
+                ].map(([label, status]) => (
+                  <div className="lc-check-item" key={label}>
+                    <span>{label}</span>
+                    <StatusBadge value={status || 'PENDING'} />
                   </div>
                 ))}
               </div>

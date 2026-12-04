@@ -414,7 +414,10 @@
             "rationale": "Eligible IDR dispute with bounded financial exposure.",
             "precedence": 100,
             "owner": "Demo Negotiation Lead",
-            "approver": "SYNTHETIC_DEMO_SIMULATION_BOARD"
+            "approver": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+            "approval_reference": "SYNTHETIC-DEMO-APPROVAL-PY15-NEG-01",
+            "approved_at": "2026-01-01T00:00:00Z",
+            "source_pinpoint": "Synthetic demo negotiation posture policy, section 1"
           }
         ],
         "offer_range_rules": [
@@ -430,6 +433,9 @@
             "source_reference": "SYNTHETIC_DEMO: Finance VP offer cap charter",
             "owner": "Demo Finance Lead",
             "approver": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+            "approval_reference": "SYNTHETIC-DEMO-APPROVAL-PY15-OFFER-01",
+            "approved_at": "2026-01-01T00:00:00Z",
+            "source_pinpoint": "Synthetic demo finance offer cap charter, section 1",
             "minimum_offer": "100.00",
             "maximum_offer": "5000.00",
             "recommended_initial_offer": "750.00",
@@ -472,6 +478,9 @@
             "source_reference": "SYNTHETIC_DEMO: Pre-IDR concession ceiling charter",
             "owner": "Demo Finance Lead",
             "approver": "SYNTHETIC_DEMO_SIMULATION_BOARD",
+            "approval_reference": "SYNTHETIC-DEMO-APPROVAL-PY15-CONC-01",
+            "approved_at": "2026-01-01T00:00:00Z",
+            "source_pinpoint": "Synthetic demo concession ceiling charter, section 1",
             "maximum_concession_amount": "1500.00",
             "recommended_concession_amount": "500.00",
             "currency": "USD",
@@ -523,6 +532,7 @@
               "batching",
               "financial",
               "triage",
+              "negotiation",
               "evidence",
               "approval"
             ],

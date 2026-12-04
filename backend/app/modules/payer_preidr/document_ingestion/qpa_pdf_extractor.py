@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-import fitz
+try:
+    import fitz
+except ModuleNotFoundError:
+    fitz = None
 
 from .qpa_extraction_schemas import (
     DocumentReference,
@@ -33,6 +36,8 @@ def extract_pdf_text(
     """
     if not pdf_bytes:
         return _failed_result(document, "PDF input is empty.")
+    if fitz is None:
+        return _failed_result(document, "PyMuPDF (fitz) is not installed.")
 
     try:
         pdf = fitz.open(stream=pdf_bytes, filetype="pdf")

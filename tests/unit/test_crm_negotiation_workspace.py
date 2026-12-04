@@ -13,6 +13,7 @@ from backend.app.modules.payer_crm.repositories.crm_repository import (
     CaseNotFoundError,
     InvalidLifecycleStateError,
 )
+from backend.app.modules.payer_crm.repositories import crm_repository
 from backend.app.modules.payer_crm.services import handoff_service, negotiation_service
 from backend.app.modules.payer_preidr.agent_registry import PAYER_PREIDR_AGENT_IDS
 
@@ -62,6 +63,12 @@ def _sample_case_detail(
             "idrAuthorizedBy": None,
             "idrAuthorizedAt": None,
             "idrAuthorizationReason": None,
+            "idrSelectedEntity": None,
+            "idrSelectionDeadlineAt": None,
+            "eobSubmissionStatus": "NOT_SUBMITTED",
+            "paymentStatus": "NOT_APPLICABLE",
+            "paymentAmount": None,
+            "paymentReference": None,
             "idrSubmittedBy": None,
             "idrSubmittedAt": None,
             "idrReference": None,
@@ -176,8 +183,11 @@ def test_auditor_is_strictly_read_only_across_negotiation_and_idr_endpoints():
             ("post", "/api/payer-crm/cases/PD-1/negotiation/fail", {"reason": "Attempt fail"}),
             ("post", "/api/payer-crm/cases/PD-1/settlement", {"settlement_amount": "100.00", "settlement_terms": "Terms", "agreed_by_both_parties": True}),
             ("post", "/api/payer-crm/cases/PD-1/idr/authorize", {"human_authorized": True, "authorization_reason": "Attempt auth"}),
+            ("post", "/api/payer-crm/cases/PD-1/idr/select", {"idr_entity": "Entity One"}),
+            ("post", "/api/payer-crm/cases/PD-1/idr/eob", {"eob_document_ref": "EOB-1"}),
             ("post", "/api/payer-crm/cases/PD-1/idr/submit", {"confirm_human_submission": True, "idr_reference": "IDR-1", "submission_notes": "Attempt submit"}),
             ("post", "/api/payer-crm/cases/PD-1/idr/outcome", {"outcome": "SPLIT", "determination_amount": "50.00", "determination_notes": "Attempt outcome"}),
+            ("post", "/api/payer-crm/cases/PD-1/payment/process", {"payment_reference": "PAY-1"}),
             ("post", "/api/payer-crm/cases/PD-1/close", {"closure_notes": "Attempt close"}),
         ]
         for method, path, body in endpoints:
@@ -198,7 +208,10 @@ def test_analyst_cannot_perform_reviewer_negotiation_settlement_or_idr_actions()
             ("/api/payer-crm/cases/PD-1/negotiation/fail", {"reason": "Analyst fail"}),
             ("/api/payer-crm/cases/PD-1/settlement", {"settlement_amount": "100.00", "settlement_terms": "Terms", "agreed_by_both_parties": True}),
             ("/api/payer-crm/cases/PD-1/idr/authorize", {"human_authorized": True, "authorization_reason": "Analyst auth"}),
+            ("/api/payer-crm/cases/PD-1/idr/select", {"idr_entity": "Entity One"}),
+            ("/api/payer-crm/cases/PD-1/idr/eob", {"eob_document_ref": "EOB-1"}),
             ("/api/payer-crm/cases/PD-1/idr/submit", {"confirm_human_submission": True, "idr_reference": "IDR-1", "submission_notes": "Analyst submit"}),
+            ("/api/payer-crm/cases/PD-1/payment/process", {"payment_reference": "PAY-1"}),
             ("/api/payer-crm/cases/PD-1/close", {"closure_notes": "Analyst close"}),
         ]
         for path, body in reviewer_only:
@@ -266,6 +279,28 @@ def test_idr_submission_blocked_without_prior_human_authorization():
             )
 
 
+def test_idr_submission_requires_entity_selection_and_eob_before_filing():
+    reviewer = _actor(Role.REVIEWER, subject="human-rev")
+    state = {
+        "case_id": uuid4(),
+        "negotiation_status": "FAILED",
+        "idr_status": "AUTHORIZED",
+        "idr_authorized_by": "human-rev",
+    }
+    with (
+        patch.object(negotiation_service, "get_db_connection", return_value=MagicMock()),
+        patch.object(negotiation_service, "_ensure_case_row_in_cursor", return_value=state),
+    ):
+        with pytest.raises(InvalidLifecycleStateError, match="selected entity and submitted EOB"):
+            negotiation_service.submit_idr(
+                "PD-1",
+                reviewer,
+                confirm_human_submission=True,
+                idr_reference="IDR-123",
+                submission_notes="Attempt filing without the required EOB step.",
+            )
+
+
 def test_cross_tenant_case_access_returns_404():
     app.dependency_overrides[get_current_actor] = lambda: _actor(Role.REVIEWER, org_id=TENANT_B)
     try:
@@ -300,6 +335,231 @@ def test_crm_case_detail_and_actions_return_allowed_actions():
         assert "FAIL_NEGOTIATION" in body["allowedActions"]
     finally:
         app.dependency_overrides.pop(get_current_actor, None)
+
+
+def test_payer_counteroffer_is_saved_as_provider_facing_poc_event():
+    reviewer = _actor(Role.REVIEWER)
+    mock_conn = MagicMock()
+    state = {"case_id": uuid4(), "negotiation_status": "OPEN"}
+    with (
+        patch.object(negotiation_service, "get_db_connection", return_value=mock_conn),
+        patch.object(negotiation_service, "_ensure_case_row_in_cursor", return_value=state),
+        patch.object(negotiation_service, "_append_negotiation_event_in_cursor") as append_event,
+        patch.object(negotiation_service, "_append_dispute_audit_in_cursor"),
+        patch.object(negotiation_service.crm_repository, "get_crm_case_detail", return_value={"case": {}}),
+    ):
+        result = negotiation_service.record_offer_action(
+            "PD-1",
+            reviewer,
+            action_type="PAYER_COUNTEROFFER",
+            amount=Decimal("125.00"),
+            notes="Counteroffer with documented supporting rationale.",
+        )
+
+    assert result == {"case": {}}
+    event = append_event.call_args.kwargs
+    assert event["event_type"] == "COUNTEROFFER"
+    assert event["party"] == "PAYER"
+    assert event["metadata"] == {
+        "delivery_status": "CRM_ONLY_POC",
+        "intended_recipient": "PROVIDER",
+    }
+
+
+@pytest.mark.parametrize("action_type", ["ACCEPT", "REJECT"])
+def test_provider_offer_decision_requires_an_unanswered_provider_offer(action_type):
+    reviewer = _actor(Role.REVIEWER)
+    mock_conn = MagicMock()
+    mock_cursor = mock_conn.cursor.return_value.__enter__.return_value
+    mock_cursor.fetchone.return_value = ("COUNTEROFFER", "PAYER")
+    state = {"case_id": uuid4(), "negotiation_status": "COUNTEROFFER_PENDING"}
+
+    with (
+        patch.object(negotiation_service, "get_db_connection", return_value=mock_conn),
+        patch.object(negotiation_service, "_ensure_case_row_in_cursor", return_value=state),
+        patch.object(negotiation_service, "_append_negotiation_event_in_cursor") as append_event,
+        pytest.raises(InvalidLifecycleStateError, match="no unanswered provider offer"),
+    ):
+        negotiation_service.record_offer_action(
+            "PD-1",
+            reviewer,
+            action_type=action_type,
+            amount=None,
+            notes="Payer decision recorded.",
+        )
+
+    append_event.assert_not_called()
+    assert not any("UPDATE crm_dispute_cases" in call.args[0] for call in mock_cursor.execute.call_args_list)
+
+
+@pytest.mark.parametrize(
+    ("action_type", "event_type"),
+    [("ACCEPT", "RESPONSE_ACCEPT"), ("REJECT", "RESPONSE_REJECT")],
+)
+def test_provider_offer_can_be_accepted_or_rejected(action_type, event_type):
+    reviewer = _actor(Role.REVIEWER)
+    mock_conn = MagicMock()
+    mock_cursor = mock_conn.cursor.return_value.__enter__.return_value
+    mock_cursor.fetchone.return_value = ("COUNTEROFFER", "PROVIDER")
+    state = {"case_id": uuid4(), "negotiation_status": "COUNTEROFFER_PENDING"}
+
+    with (
+        patch.object(negotiation_service, "get_db_connection", return_value=mock_conn),
+        patch.object(negotiation_service, "_ensure_case_row_in_cursor", return_value=state),
+        patch.object(negotiation_service, "_append_negotiation_event_in_cursor") as append_event,
+        patch.object(negotiation_service, "_append_dispute_audit_in_cursor"),
+        patch.object(negotiation_service.crm_repository, "get_crm_case_detail", return_value={"case": {}}),
+    ):
+        negotiation_service.record_offer_action(
+            "PD-1",
+            reviewer,
+            action_type=action_type,
+            amount=None,
+            notes="Payer decision recorded.",
+        )
+
+    assert append_event.call_args.kwargs["event_type"] == event_type
+
+
+def test_idr_steps_and_final_payment_are_exposed_as_stateful_reviewer_actions():
+    reviewer = _actor(Role.REVIEWER)
+
+    readiness_detail = _sample_case_detail(neg_status="FAILED", idr_status="READINESS_PENDING")
+    readiness_actions = negotiation_service.compute_allowed_actions(readiness_detail, reviewer)
+    assert {"AUTHORIZE_IDR", "SELECT_IDR_ENTITY"} <= set(readiness_actions)
+    assert "SUBMIT_IDR_EOB" not in readiness_actions
+
+    selection_detail = _sample_case_detail(neg_status="FAILED", idr_status="IDR_SELECTION")
+    selection_actions = negotiation_service.compute_allowed_actions(selection_detail, reviewer)
+    assert {"AUTHORIZE_IDR", "SUBMIT_IDR_EOB"} <= set(selection_actions)
+
+    eob_detail = _sample_case_detail(neg_status="FAILED", idr_status="EOB_SUBMITTED")
+    eob_detail["case"]["idrAuthorizedBy"] = "reviewer"
+    eob_actions = negotiation_service.compute_allowed_actions(eob_detail, reviewer)
+    assert {"AUTHORIZE_IDR", "SUBMIT_IDR"} <= set(eob_actions)
+
+    determined_detail = _sample_case_detail(neg_status="FAILED", idr_status="DETERMINATION_RECORDED")
+    determined_actions = negotiation_service.compute_allowed_actions(determined_detail, reviewer)
+    assert "PROCESS_PAYMENT" in determined_actions
+    assert "CLOSE_CASE" not in determined_actions
+    determined_detail["case"]["paymentStatus"] = "COMPLETED"
+    assert "CLOSE_CASE" in negotiation_service.compute_allowed_actions(determined_detail, reviewer)
+
+
+def test_crm_case_list_includes_database_deadlines_offers_and_payment_state():
+    from datetime import datetime, timezone
+    from decimal import Decimal
+
+    row = [None] * 47
+    row[0] = "PD-DB-1"
+    row[1] = "CLM-DB-1"
+    row[2] = "Example Provider"
+    row[19] = "Example Payer"
+    row[20] = uuid4()
+    row[21] = "1.0.0"
+    row[22] = "OPEN_NEGOTIATION"
+    row[23] = "COUNTEROFFER_PENDING"
+    row[24] = "READINESS_PENDING"
+    row[26] = "NOT_APPLICABLE"
+    row[27] = {}
+    row[28] = "COMPLETED"
+    row[30] = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    row[31] = datetime(2026, 12, 31, tzinfo=timezone.utc)
+    row[34] = datetime(2027, 1, 4, tzinfo=timezone.utc)
+    row[35] = "Selected Entity"
+    row[39] = "SUBMITTED"
+    row[40] = "COMPLETED"
+    row[41] = "PAY-1"
+    row[42] = Decimal("125.50")
+    row[44] = "REM-1"
+    row[45] = Decimal("115.00")
+    row[46] = Decimal("140.00")
+    mock_conn = MagicMock()
+    mock_cursor = mock_conn.cursor.return_value.__enter__.return_value
+    mock_cursor.fetchall.return_value = [tuple(row)]
+
+    with (
+        patch.object(crm_repository, "get_db_connection", return_value=mock_conn),
+        patch.object(crm_repository, "_ensure_handover_columns"),
+    ):
+        cases = crm_repository.list_crm_cases(str(TENANT_A))
+
+    case = cases[0]
+    assert case["negotiationDeadlineAt"] == "2026-12-31T00:00:00+00:00"
+    assert case["idrSelectionDeadlineAt"] == "2027-01-04T00:00:00+00:00"
+    assert case["idrSelectedEntity"] == "Selected Entity"
+    assert case["eobSubmissionStatus"] == "SUBMITTED"
+    assert case["paymentStatus"] == "COMPLETED"
+    assert case["paymentReference"] == "PAY-1"
+    assert case["paymentAmount"] == "125.50"
+    assert case["lastPayerOffer"] == "115.00"
+    assert case["lastProviderOffer"] == "140.00"
+
+
+def test_idr_authorization_preserves_selection_and_eob_progress():
+    reviewer = _actor(Role.REVIEWER)
+    for idr_status, handoff_status in (("IDR_SELECTION", "IDR_SELECTION"), ("EOB_SUBMITTED", "EOB_SUBMITTED")):
+        mock_conn = MagicMock()
+        mock_cursor = mock_conn.cursor.return_value.__enter__.return_value
+        state = {
+            "case_id": uuid4(),
+            "negotiation_status": "FAILED",
+            "idr_status": idr_status,
+            "idr_authorized_by": None,
+        }
+        with (
+            patch.object(negotiation_service, "get_db_connection", return_value=mock_conn),
+            patch.object(negotiation_service, "_ensure_case_row_in_cursor", return_value=state),
+            patch.object(negotiation_service, "_append_negotiation_event_in_cursor"),
+            patch.object(negotiation_service, "_append_dispute_audit_in_cursor"),
+            patch.object(negotiation_service.crm_repository, "get_crm_case_detail", return_value={"case": {}}),
+        ):
+            negotiation_service.authorize_idr(
+                "PD-1",
+                reviewer,
+                human_authorized=True,
+                authorization_reason="Reviewed readiness and supporting records.",
+            )
+
+        update = next(
+            call for call in mock_cursor.execute.call_args_list
+            if "SET idr_status = %s" in call.args[0]
+        )
+        assert update.args[1][0:2] == (idr_status, handoff_status)
+
+
+@pytest.mark.parametrize(
+    ("payment_status", "should_close"),
+    [("NOT_APPLICABLE", False), ("COMPLETED", True)],
+)
+def test_idr_case_closure_requires_recorded_final_payment(payment_status, should_close):
+    reviewer = _actor(Role.REVIEWER)
+    mock_conn = MagicMock()
+    mock_cursor = mock_conn.cursor.return_value.__enter__.return_value
+    mock_cursor.fetchone.return_value = (payment_status,)
+    state = {
+        "case_id": uuid4(),
+        "negotiation_status": "FAILED",
+        "idr_status": "DETERMINATION_RECORDED",
+        "settlement_fulfillment_status": "NOT_APPLICABLE",
+    }
+
+    with (
+        patch.object(negotiation_service, "get_db_connection", return_value=mock_conn),
+        patch.object(negotiation_service, "_ensure_case_row_in_cursor", return_value=state),
+        patch.object(negotiation_service, "_append_negotiation_event_in_cursor"),
+        patch.object(negotiation_service, "_append_dispute_audit_in_cursor"),
+        patch.object(negotiation_service.crm_repository, "get_crm_case_detail", return_value={"case": {}}),
+    ):
+        if should_close:
+            assert negotiation_service.close_case(
+                "PD-1", reviewer, closure_notes="IDR payment is recorded."
+            ) == {"case": {}}
+        else:
+            with pytest.raises(InvalidLifecycleStateError, match="paid IDR determination"):
+                negotiation_service.close_case(
+                    "PD-1", reviewer, closure_notes="Payment is still pending."
+                )
 
 
 def test_invalid_dispute_id_rejected_and_missing_case_returns_404():

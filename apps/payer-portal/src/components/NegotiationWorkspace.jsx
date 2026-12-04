@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 function StatusPill({ value }) {
   const tone = ['FAILED', 'REJECTED', 'NOT_IMPLEMENTED', 'DISCREPANCIES_FOUND', 'INVALID', 'INCOMPLETE', 'FLAGGED', 'INELIGIBLE', 'OVERDUE', 'CONFLICT', 'BLOCKED', 'NOT_READY', 'FAIL', 'CRITICAL', 'VALIDATION_ERROR', 'CREDENTIALS_MISSING', 'INVALID_RESPONSE', 'UNAVAILABLE', 'EXPIRED', 'REVOKED'].includes(value)
@@ -43,6 +43,7 @@ function Timestamp({ value }) {
 export default function NegotiationWorkspace({
   caseDetail,
   busy,
+  initialOfferAction = 'PAYER_OFFER',
   onSyncHandoff,
   onOpenNegotiation,
   onSubmitOffer,
@@ -53,11 +54,14 @@ export default function NegotiationWorkspace({
   onAuthorizeIdr,
   onSubmitIdr,
   onRecordIdrOutcome,
+  onSelectIdrEntity,
+  onSubmitIdrEob,
+  onProcessPayment,
   onCloseCase,
   onReviewAction,
 }) {
-  const [openReason, setOpenReason] = useState('Reviewed PY findings and initiating open negotiation.')
-  const [offerForm, setOfferForm] = useState({ action_type: 'PAYER_OFFER', amount: '', notes: '' })
+  const [openReason, setOpenReason] = useState('Reviewed Pre-IDR findings and initiating open negotiation.')
+  const [offerForm, setOfferForm] = useState({ action_type: initialOfferAction, amount: '', notes: '' })
   const [commForm, setCommForm] = useState({ party: 'PAYER', channel: 'PORTAL', message: '' })
   const [failReason, setFailReason] = useState('Open negotiation did not reach mutual agreement.')
   const [settlementForm, setSettlementForm] = useState({
@@ -81,8 +85,15 @@ export default function NegotiationWorkspace({
     determination_amount: '',
     determination_notes: '',
   })
+  const [idrSelectionForm, setIdrSelectionForm] = useState({ idr_entity: '', selection_notes: '' })
+  const [idrEobForm, setIdrEobForm] = useState({ eob_document_ref: '', submission_notes: '' })
+  const [paymentForm, setPaymentForm] = useState({ payment_reference: '', notes: '' })
   const [closureNotes, setClosureNotes] = useState('All settlement/IDR obligations verified and closed.')
   const [reviewReason, setReviewReason] = useState('Reviewed Pre-IDR handoff findings.')
+
+  useEffect(() => {
+    setOfferForm((current) => ({ ...current, action_type: initialOfferAction }))
+  }, [initialOfferAction])
 
   if (!caseDetail) {
     return (
@@ -98,7 +109,6 @@ export default function NegotiationWorkspace({
     dispute,
     claim,
     handoff,
-    agentCatalog = [],
     reviewLifecycle,
     negotiationEvents = [],
     allowedActions = [],
@@ -128,12 +138,28 @@ export default function NegotiationWorkspace({
   const allowedOfferActions = [
     ...(can('SUBMIT_PAYER_OFFER') ? ['PAYER_OFFER', 'PAYER_COUNTEROFFER'] : []),
     ...(can('RECORD_PROVIDER_OFFER') ? ['PROVIDER_OFFER', 'PROVIDER_COUNTEROFFER'] : []),
-    ...(can('ACCEPT_OFFER') ? ['ACCEPT'] : []),
-    ...(can('REJECT_OFFER') ? ['REJECT'] : []),
   ]
   const effectiveOfferAction = allowedOfferActions.includes(offerForm.action_type)
     ? offerForm.action_type
-    : (allowedOfferActions[0] || 'PROVIDER_OFFER')
+    : (allowedOfferActions[0] || 'PAYER_COUNTEROFFER')
+  const offerActionLabels = {
+    PAYER_OFFER: 'Payer Offer',
+    PAYER_COUNTEROFFER: 'Payer Counteroffer',
+    PROVIDER_OFFER: 'Provider Offer',
+    PROVIDER_COUNTEROFFER: 'Provider Counteroffer',
+  }
+  const latestProviderOffer = [...offerEvents].reverse().find((event) =>
+    event.party === 'PROVIDER' && ['OFFER', 'COUNTEROFFER'].includes(event.event_type),
+  )
+  const latestProviderOfferIndex = latestProviderOffer
+    ? negotiationEvents.findIndex((event) => event.id === latestProviderOffer.id)
+    : -1
+  const providerOfferPending = latestProviderOfferIndex >= 0 && !negotiationEvents
+    .slice(latestProviderOfferIndex + 1)
+    .some((event) =>
+      ['RESPONSE_ACCEPT', 'RESPONSE_REJECT'].includes(event.event_type)
+      || (event.party === 'PAYER' && ['OFFER', 'COUNTEROFFER'].includes(event.event_type)),
+    )
 
   return (
     <div className="lc-content" style={{ padding: 0 }}>
@@ -179,22 +205,20 @@ export default function NegotiationWorkspace({
       </article>
 
       <article className="lc-panel">
-        <h2>Pre-IDR Assessment Summary</h2>
-        <p className="lc-muted">
-          Persisted Pre-IDR assessment status across each review dimension.
-        </p>
-        <div className="lc-agent-grid">
-          {agentCatalog.map((agent) => (
-            <div key={agent.agent_id} className={`lc-agent-card ${agent.implemented ? '' : 'unimplemented'}`}>
-              <div className="lc-agent-head">
-                <strong>{agent.name}</strong>
-                <StatusPill value={agent.execution_status} />
-              </div>
-              <small className="lc-muted">
-                {agent.implemented
-                  ? (agent.available ? 'Assessment results available' : 'Awaiting assessment run')
-                  : 'Not applicable'}
-              </small>
+        <h2>Pre-IDR Review Snapshot</h2>
+        <p className="lc-muted">Review findings and readiness before negotiation or IDR handoff.</p>
+        <div className="lc-stage-pills" aria-label="Pre-IDR review status">
+          {[
+            ['Eligibility', eligibilityPathway?.status],
+            ['Deadlines', deadlineCompliance?.status],
+            ['Evidence', evidenceReadiness?.readiness_status],
+            ['Financial Review', financialExposure?.status],
+            ['Negotiation Plan', negotiationStrategy?.recommendation_status],
+            ['IDR Readiness', idrReadiness?.overall_status],
+          ].map(([label, status]) => (
+            <div className="lc-stage-pill" key={label}>
+              <span>{label}</span>
+              <StatusPill value={status || 'NOT_RUN'} />
             </div>
           ))}
         </div>
@@ -686,42 +710,116 @@ export default function NegotiationWorkspace({
                 e.preventDefault()
                 const ok = await onSubmitOffer(c.disputeId, {
                   action_type: effectiveOfferAction,
-                  amount: offerForm.amount ? offerForm.amount : null,
+                  amount: offerForm.amount || null,
                   notes: offerForm.notes,
                 })
                 if (ok) setOfferForm({ ...offerForm, amount: '', notes: '' })
               }}
             >
-              <h3>2. Record Offer / Counteroffer / Response</h3>
+              <h3>2. Enter Offer or Counteroffer</h3>
               <label>
                 Action
                 <select value={effectiveOfferAction} onChange={(e) => setOfferForm({ ...offerForm, action_type: e.target.value })}>
-                  {can('SUBMIT_PAYER_OFFER') ? <option value="PAYER_OFFER">Payer Offer</option> : null}
-                  {can('SUBMIT_PAYER_OFFER') ? <option value="PAYER_COUNTEROFFER">Payer Counteroffer</option> : null}
-                  <option value="PROVIDER_OFFER">Provider Offer</option>
-                  <option value="PROVIDER_COUNTEROFFER">Provider Counteroffer</option>
-                  {can('ACCEPT_OFFER') ? <option value="ACCEPT">Accept Offer (Human Decision)</option> : null}
-                  {can('REJECT_OFFER') ? <option value="REJECT">Reject Offer (Human Decision)</option> : null}
+                  {allowedOfferActions.map((action) => (
+                    <option key={action} value={action}>{offerActionLabels[action]}</option>
+                  ))}
                 </select>
               </label>
               <label>
-                Amount ($)
+                {effectiveOfferAction.includes('COUNTEROFFER') ? 'Counteroffer amount ($)' : 'Offer amount ($)'}
                 <input
                   type="number"
                   step="0.01"
                   min="0.01"
-                  required={!['ACCEPT', 'REJECT'].includes(effectiveOfferAction)}
+                  required
                   value={offerForm.amount}
                   onChange={(e) => setOfferForm({ ...offerForm, amount: e.target.value })}
                 />
               </label>
               <label>
-                Decision notes
+                Offer terms / notes
                 <input required minLength="3" value={offerForm.notes} onChange={(e) => setOfferForm({ ...offerForm, notes: e.target.value })} />
               </label>
-              <button className="lc-button primary" disabled={busy}>Record Offer Action</button>
+              {effectiveOfferAction === 'PAYER_COUNTEROFFER' ? (
+                <p className="lc-muted" style={{ gridColumn: '1 / -1', margin: 0 }}>
+                  POC only: this is saved in the case as prepared for provider review; no external message is sent.
+                </p>
+              ) : null}
+              <button className="lc-button primary" disabled={busy}>
+                {effectiveOfferAction === 'PAYER_COUNTEROFFER'
+                  ? 'Send Counteroffer to Provider'
+                  : effectiveOfferAction.startsWith('PROVIDER_')
+                    ? 'Record Provider Offer (POC)'
+                    : 'Record Payer Offer'}
+              </button>
             </form>
           ) : null}
+
+          <section className="lc-subcard" aria-label="Negotiation offer history">
+            <h3>3. Offer and Counteroffer History</h3>
+            {offerEvents.length ? (
+              <ul className="lc-timeline">
+                {[...offerEvents].reverse().map((event) => {
+                  const isProviderOffer = event.id === latestProviderOffer?.id
+                  const isPayerCounteroffer = event.party === 'PAYER' && event.event_type === 'COUNTEROFFER'
+                  const decisionPending = isProviderOffer && providerOfferPending
+                  const eventLabel = event.event_type === 'RESPONSE_ACCEPT'
+                    ? 'Payer accepted offer'
+                    : event.event_type === 'RESPONSE_REJECT'
+                      ? 'Payer denied offer'
+                      : `${event.party} ${event.event_type === 'COUNTEROFFER' ? 'Counteroffer' : 'Offer'}`
+                  const amountText = event.amount ? `$${Number(event.amount).toFixed(2)}` : 'the proposed amount'
+                  return (
+                    <li key={event.id}>
+                      <div className="lc-timeline-head">
+                        <strong>{eventLabel}</strong>
+                        {event.amount ? <strong><Money value={event.amount} /></strong> : null}
+                      </div>
+                      <p>{event.message || 'No offer notes provided.'}</p>
+                      {isPayerCounteroffer ? (
+                        <p className="lc-muted">
+                          Prepared for provider review (POC only; no external delivery).
+                        </p>
+                      ) : null}
+                      <small className="lc-muted"><Timestamp value={event.created_at} /></small>
+                      {decisionPending ? (
+                        <div className="lc-actions" style={{ marginTop: '0.5rem' }}>
+                          {can('ACCEPT_OFFER') ? (
+                            <button
+                              className="lc-button primary"
+                              type="button"
+                              disabled={busy}
+                              onClick={() => onSubmitOffer(c.disputeId, {
+                                action_type: 'ACCEPT',
+                                amount: null,
+                                notes: `Payer accepted the provider ${event.event_type === 'COUNTEROFFER' ? 'counteroffer' : 'offer'} of ${amountText}.`,
+                              })}
+                            >
+                              Accept Offer
+                            </button>
+                          ) : null}
+                          {can('REJECT_OFFER') ? (
+                            <button
+                              className="lc-button"
+                              type="button"
+                              disabled={busy}
+                              onClick={() => onSubmitOffer(c.disputeId, {
+                                action_type: 'REJECT',
+                                amount: null,
+                                notes: `Payer denied the provider ${event.event_type === 'COUNTEROFFER' ? 'counteroffer' : 'offer'} of ${amountText}.`,
+                              })}
+                            >
+                              Deny Offer
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </li>
+                  )
+                })}
+              </ul>
+            ) : <p className="lc-muted">No offers or counteroffers have been recorded for this case.</p>}
+          </section>
 
           {can('RECORD_SETTLEMENT') ? (
             <form
@@ -796,6 +894,30 @@ export default function NegotiationWorkspace({
                   <button className="lc-button primary" disabled={busy}>Mark Settlement Fulfilled</button>
                 </form>
               ) : null}
+              {can('PROCESS_PAYMENT') ? (
+                <form
+                  className="lc-form-grid compact"
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    const ok = await onProcessPayment(c.disputeId, paymentForm)
+                    if (ok) setPaymentForm({ payment_reference: '', notes: '' })
+                  }}
+                >
+                  <h3>Judgment &amp; Final Payment</h3>
+                  <label>
+                    Payment reference
+                    <input required minLength="2" value={paymentForm.payment_reference} onChange={(e) => setPaymentForm({ ...paymentForm, payment_reference: e.target.value })} />
+                  </label>
+                  <label>
+                    Payment notes
+                    <input value={paymentForm.notes} onChange={(e) => setPaymentForm({ ...paymentForm, notes: e.target.value })} />
+                  </label>
+                  <button className="lc-button primary" disabled={busy}>Process Final Payment</button>
+                </form>
+              ) : null}
+              {c.paymentStatus === 'COMPLETED' ? (
+                <p className="lc-muted">Payment: <Money value={c.paymentAmount} /> · Reference: {c.paymentReference} · Remittance: {c.remittanceReference}</p>
+              ) : null}
             </div>
           ) : null}
 
@@ -826,8 +948,56 @@ export default function NegotiationWorkspace({
               <p className="lc-muted">
                 IDR Readiness: <StatusPill value={idrReadiness?.overall_status || 'NOT_RUN'} /> {idrReadiness?.overall_explanation || 'Human reviewer authorization is required before IDR submission.'}
               </p>
+              {can('SELECT_IDR_ENTITY') ? (
+                <form
+                  className="lc-form-grid compact"
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    const ok = await onSelectIdrEntity(c.disputeId, idrSelectionForm)
+                    if (ok) setIdrSelectionForm({ idr_entity: '', selection_notes: '' })
+                  }}
+                >
+                  <h3>IDR Selection · 4-Day Window</h3>
+                  <label>
+                    Selected IDR entity
+                    <input required minLength="2" value={idrSelectionForm.idr_entity} onChange={(e) => setIdrSelectionForm({ ...idrSelectionForm, idr_entity: e.target.value })} />
+                  </label>
+                  <label>
+                    Selection notes
+                    <input value={idrSelectionForm.selection_notes} onChange={(e) => setIdrSelectionForm({ ...idrSelectionForm, selection_notes: e.target.value })} />
+                  </label>
+                  <button className="lc-button primary" disabled={busy}>Record IDR Selection</button>
+                </form>
+              ) : null}
+              {can('SUBMIT_IDR_EOB') ? (
+                <form
+                  className="lc-form-grid compact"
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    const ok = await onSubmitIdrEob(c.disputeId, idrEobForm)
+                    if (ok) setIdrEobForm({ eob_document_ref: '', submission_notes: '' })
+                  }}
+                >
+                  <h3>EOB Submission to IDR</h3>
+                  <label>
+                    EOB document reference
+                    <input required minLength="2" value={idrEobForm.eob_document_ref} onChange={(e) => setIdrEobForm({ ...idrEobForm, eob_document_ref: e.target.value })} />
+                  </label>
+                  <label>
+                    Submission notes
+                    <input value={idrEobForm.submission_notes} onChange={(e) => setIdrEobForm({ ...idrEobForm, submission_notes: e.target.value })} />
+                  </label>
+                  <button className="lc-button primary" disabled={busy}>Record EOB Submission</button>
+                </form>
+              ) : null}
               {c.idrAuthorizedBy ? (
                 <p className="lc-muted">Authorized by {c.idrAuthorizedBy} at <Timestamp value={c.idrAuthorizedAt} /> — {c.idrAuthorizationReason}</p>
+              ) : null}
+              {c.idrSelectedEntity ? (
+                <p className="lc-muted">Selected entity: {c.idrSelectedEntity} · <Timestamp value={c.idrSelectedAt} /></p>
+              ) : null}
+              {c.eobSubmissionStatus === 'SUBMITTED' ? (
+                <p className="lc-muted">EOB reference: {c.eobDocumentRef} · Submitted <Timestamp value={c.eobSubmittedAt} /></p>
               ) : null}
               {c.idrSubmittedBy ? (
                 <p className="lc-muted">Submitted by {c.idrSubmittedBy} at <Timestamp value={c.idrSubmittedAt} /> (Ref: {c.idrReference})</p>

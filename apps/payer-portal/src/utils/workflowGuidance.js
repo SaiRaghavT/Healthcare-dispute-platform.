@@ -85,7 +85,7 @@ export function buildEndToEndStages(claimObj, disputeObj, caseObj, workflowResul
   const crmActive = hasDispute && (wfDone || Boolean(caseObj))
   const negStarted = ['OPEN', 'COUNTEROFFER_PENDING', 'AGREEMENT_REACHED', 'FAILED', 'CLOSED'].includes(neg)
   const negSettled = neg === 'AGREEMENT_REACHED' || fulfillment === 'FULFILLED'
-  const idrStarted = ['ASSESSMENT_PENDING', 'AUTHORIZED', 'SUBMITTED', 'DETERMINATION_RECORDED', 'CLOSED'].includes(idr)
+  const idrStarted = ['READINESS_PENDING', 'READY_FOR_AUTHORIZATION', 'ASSESSMENT_PENDING', 'AUTHORIZED', 'IDR_SELECTION', 'EOB_SUBMITTED', 'SUBMITTED', 'DETERMINATION_RECORDED', 'CLOSED'].includes(idr)
 
   return [
     {
@@ -126,7 +126,7 @@ export function buildEndToEndStages(claimObj, disputeObj, caseObj, workflowResul
       responsible: disputeObj?.assignedUser || 'Payer Dispute Specialist',
       result: revApproved ? 'Review approved · Ready' : (handoff || (wfDone ? 'Awaiting specialist review' : 'Pending Pre-IDR')),
       nextAction: negStarted ? 'Communication logged' : 'Review findings & log communication',
-      dueDate: disputeObj?.deadline || null,
+      dueDate: caseObj?.negotiationDeadlineAt || disputeObj?.deadline || null,
     },
     {
       key: 'negotiation',
@@ -136,7 +136,7 @@ export function buildEndToEndStages(claimObj, disputeObj, caseObj, workflowResul
       responsible: 'Payer Dispute Specialist',
       result: neg !== 'NOT_STARTED' ? neg : 'Not started',
       nextAction: neg === 'OPEN' || neg === 'COUNTEROFFER_PENDING' ? 'Send offer / counteroffer or settle' : negSettled ? 'Settled' : 'Open negotiation',
-      dueDate: disputeObj?.deadline || null,
+      dueDate: caseObj?.negotiationDeadlineAt || disputeObj?.deadline || null,
     },
     {
       key: 'idr',
@@ -145,8 +145,8 @@ export function buildEndToEndStages(claimObj, disputeObj, caseObj, workflowResul
       state: negSettled && !idrStarted ? 'skipped' : ['DETERMINATION_RECORDED', 'CLOSED'].includes(idr) ? 'completed' : idrStarted ? 'in_progress' : 'pending',
       responsible: 'Payer Dispute Specialist',
       result: negSettled && !idrStarted ? 'Bypassed (Settled)' : (idr !== 'NOT_STARTED' ? idr : 'Not initiated'),
-      nextAction: idr === 'AUTHORIZED' ? 'Record IDR submission' : idr === 'SUBMITTED' ? 'Record determination' : idr === 'DETERMINATION_RECORDED' ? 'Fulfill payment' : 'Monitor / Authorize IDR if unresolved',
-      dueDate: disputeObj?.deadline || null,
+      nextAction: idr === 'EOB_SUBMITTED' ? 'Complete human-authorized IDR filing' : idr === 'AUTHORIZED' || idr === 'IDR_SELECTION' ? 'Complete entity selection and EOB submission' : idr === 'SUBMITTED' ? 'Record determination' : idr === 'DETERMINATION_RECORDED' ? 'Fulfill payment' : 'Review readiness and authorize IDR if unresolved',
+      dueDate: caseObj?.idrSelectionDeadlineAt || disputeObj?.deadline || null,
     },
     {
       key: 'closed',
@@ -188,7 +188,7 @@ export function deriveDisputeLifecycleState(dispute, linkedCase, review) {
   const negStarted = ['OPEN', 'COUNTEROFFER_PENDING', 'AGREEMENT_REACHED', 'FAILED', 'CLOSED'].includes(neg)
   const negEnded = ['AGREEMENT_REACHED', 'FAILED', 'CLOSED'].includes(neg)
   const hasOffers = ['COUNTEROFFER_PENDING', 'AGREEMENT_REACHED', 'FAILED', 'CLOSED'].includes(neg)
-  const idrAuthorized = ['AUTHORIZED', 'SUBMITTED', 'DETERMINATION_RECORDED', 'CLOSED'].includes(idr)
+  const idrAuthorized = ['AUTHORIZED', 'IDR_SELECTION', 'EOB_SUBMITTED', 'SUBMITTED', 'DETERMINATION_RECORDED', 'CLOSED'].includes(idr)
   const idrSubmitted = ['SUBMITTED', 'DETERMINATION_RECORDED', 'CLOSED'].includes(idr)
   const idrDetermined = ['DETERMINATION_RECORDED', 'CLOSED'].includes(idr)
   const closed = handoff === 'CLOSED' || neg === 'CLOSED' || idr === 'CLOSED'
@@ -197,6 +197,9 @@ export function deriveDisputeLifecycleState(dispute, linkedCase, review) {
   if (closed) statusLabel = 'Dispute Closed'
   else if (idr === 'DETERMINATION_RECORDED') statusLabel = 'IDR Determination Received'
   else if (idr === 'SUBMITTED') statusLabel = 'IDR Submitted'
+  else if (idr === 'EOB_SUBMITTED') statusLabel = 'EOB Submitted · IDR Filing Pending'
+  else if (idr === 'IDR_SELECTION') statusLabel = 'IDR Entity Selection'
+  else if (['READINESS_PENDING', 'READY_FOR_AUTHORIZATION', 'ASSESSMENT_PENDING'].includes(idr)) statusLabel = 'IDR Readiness Review'
   else if (idr === 'AUTHORIZED') statusLabel = 'IDR Authorized'
   else if (neg === 'FAILED') statusLabel = 'Negotiation Ended Without Agreement'
   else if (neg === 'AGREEMENT_REACHED') statusLabel = 'Negotiation Successfully Settled'
@@ -212,8 +215,8 @@ export function deriveDisputeLifecycleState(dispute, linkedCase, review) {
     { key: 'neg_offers', label: 'Offer / Counteroffer Exchange', state: negEnded ? 'done' : (negStarted ? 'current' : 'upcoming') },
     { key: 'neg_end', label: 'Negotiation End', state: negEnded ? 'done' : (hasOffers ? 'current' : 'upcoming') },
     { key: 'outcome', label: settled ? 'Settled' : (neg === 'FAILED' ? 'Unresolved' : 'Settlement OR Unresolved'), state: negEnded ? 'done' : 'upcoming' },
-    { key: 'idr_init', label: 'IDR Initiation', state: settled ? 'skipped' : (idrAuthorized ? 'done' : (neg === 'FAILED' ? 'current' : 'upcoming')) },
-    { key: 'idr_sub', label: 'IDR Submission', state: settled ? 'skipped' : (idrSubmitted ? 'done' : (idrAuthorized ? 'current' : 'upcoming')) },
+    { key: 'idr_init', label: 'IDR Readiness & Selection', state: settled ? 'skipped' : (idrAuthorized ? 'done' : (neg === 'FAILED' ? 'current' : 'upcoming')) },
+    { key: 'idr_sub', label: 'EOB & IDR Submission', state: settled ? 'skipped' : (idrSubmitted ? 'done' : (idrAuthorized ? 'current' : 'upcoming')) },
     { key: 'idr_det', label: 'IDR Determination', state: settled ? 'skipped' : (idrDetermined ? 'done' : (idrSubmitted ? 'current' : 'upcoming')) },
     { key: 'closure', label: 'Dispute Closure', state: closed ? 'done' : ((fulfillment === 'FULFILLED' || idrDetermined) ? 'current' : 'upcoming') },
   ]
@@ -270,7 +273,7 @@ export function buildUnifiedLifecycle(claimObj, linkedDispute, linkedCase) {
   const negStarted = ['OPEN', 'COUNTEROFFER_PENDING', 'AGREEMENT_REACHED', 'FAILED', 'CLOSED'].includes(negStatus)
   const negDone = ['AGREEMENT_REACHED', 'FAILED', 'CLOSED'].includes(negStatus)
   const settledWithoutIdr = negStatus === 'AGREEMENT_REACHED' || fulfillment === 'FULFILLED' || (negStatus === 'CLOSED' && idrStatus === 'NOT_STARTED')
-  const idrStarted = ['ASSESSMENT_PENDING', 'AUTHORIZED', 'SUBMITTED', 'DETERMINATION_RECORDED', 'CLOSED'].includes(idrStatus)
+  const idrStarted = ['READINESS_PENDING', 'READY_FOR_AUTHORIZATION', 'ASSESSMENT_PENDING', 'AUTHORIZED', 'IDR_SELECTION', 'EOB_SUBMITTED', 'SUBMITTED', 'DETERMINATION_RECORDED', 'CLOSED'].includes(idrStatus)
   const idrDone = ['DETERMINATION_RECORDED', 'CLOSED'].includes(idrStatus)
   const resolved = handoff === 'CLOSED' || negStatus === 'CLOSED' || idrStatus === 'CLOSED' || fulfillment === 'FULFILLED'
 

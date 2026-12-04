@@ -341,7 +341,7 @@ async function main() {
     }
   }
 
-  // Part 5: Disputes Intake (PY-01) & Document Intelligence (PY-02)
+  // Part 5: Dispute Intake & Document Review
   await page.getByRole('button', { name: 'Disputes', exact: true }).click()
   await page.getByPlaceholder('Search Dispute ID, Claim ID, or Provider').fill(claimNumber)
   const disputeRow = page.getByRole('row').filter({ hasText: claimNumber }).last()

@@ -768,28 +768,28 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
                   <article className="wf-card">
                     <h3>Document &amp; Reconciliation</h3>
                     <div className="wf-kv-list">
-                      <div className="wf-kv-row"><span>Dispute Intake (PY-01)</span><Status value={previewDispute.agentStatus?.['PY-01'] || 'PENDING'} /></div>
-                      <div className="wf-kv-row"><span>Document Intelligence (PY-02)</span><Status value={previewDispute.agentStatus?.['PY-02'] || 'PENDING'} /></div>
-                      <div className="wf-kv-row"><span>Claim Reconciliation (PY-03)</span><Status value={previewDispute.agentStatus?.['PY-03'] || 'PENDING'} /></div>
-                      <div className="wf-kv-row"><span>Data Validation (PY-04)</span><Status value={previewDispute.agentStatus?.['PY-04'] || 'PENDING'} /></div>
+                      <div className="wf-kv-row"><span>Dispute Intake</span><Status value={previewDispute.agentStatus?.['PY-01'] || 'PENDING'} /></div>
+                      <div className="wf-kv-row"><span>Document Review</span><Status value={previewDispute.agentStatus?.['PY-02'] || 'PENDING'} /></div>
+                      <div className="wf-kv-row"><span>Claim Reconciliation</span><Status value={previewDispute.agentStatus?.['PY-03'] || 'PENDING'} /></div>
+                      <div className="wf-kv-row"><span>Data Validation</span><Status value={previewDispute.agentStatus?.['PY-04'] || 'PENDING'} /></div>
                     </div>
                   </article>
                   <article className="wf-card">
                     <h3>QPA &amp; Payment Validation</h3>
                     <div className="wf-kv-list">
-                      <div className="wf-kv-row"><span>QPA Validation (PY-05)</span><strong>{workflowResult?.data?.qpa_validation_result?.status || previewDispute.agentStatus?.['PY-05'] || 'PENDING'}</strong></div>
-                      <div className="wf-kv-row"><span>Payment Validation (PY-06)</span><strong>{workflowResult?.data?.payment_validation_result?.status || previewDispute.agentStatus?.['PY-06'] || 'PENDING'}</strong></div>
-                      <div className="wf-kv-row"><span>Financial Exposure (PY-12)</span><strong>{workflowResult?.data?.financial_exposure_result?.exposure_level || previewDispute.agentStatus?.['PY-12'] || 'PENDING'}</strong></div>
-                      <div className="wf-kv-row"><span>Batching (PY-11)</span><Status value={previewDispute.agentStatus?.['PY-11'] || 'PENDING'} /></div>
+                      <div className="wf-kv-row"><span>QPA Validation</span><strong>{workflowResult?.data?.qpa_validation_result?.status || previewDispute.agentStatus?.['PY-05'] || 'PENDING'}</strong></div>
+                      <div className="wf-kv-row"><span>Payment Validation</span><strong>{workflowResult?.data?.payment_validation_result?.status || previewDispute.agentStatus?.['PY-06'] || 'PENDING'}</strong></div>
+                      <div className="wf-kv-row"><span>Financial Exposure</span><strong>{workflowResult?.data?.financial_exposure_result?.exposure_level || previewDispute.agentStatus?.['PY-12'] || 'PENDING'}</strong></div>
+                      <div className="wf-kv-row"><span>Case Grouping</span><Status value={previewDispute.agentStatus?.['PY-11'] || 'PENDING'} /></div>
                     </div>
                   </article>
                   <article className="wf-card">
                     <h3>Triage, Strategy &amp; Readiness</h3>
                     <div className="wf-kv-list">
-                      <div className="wf-kv-row"><span>Dispute Triage (PY-13)</span><strong>{workflowResult?.data?.dispute_triage_result?.priority || previewDispute.agentStatus?.['PY-13'] || 'PENDING'}</strong></div>
-                      <div className="wf-kv-row"><span>Similar Disputes (PY-14)</span><Status value={previewDispute.agentStatus?.['PY-14'] || 'PENDING'} /></div>
-                      <div className="wf-kv-row"><span>Negotiation Strategy (PY-15)</span><strong>{workflowResult?.data?.negotiation_strategy_result?.strategy || previewDispute.agentStatus?.['PY-15'] || 'PENDING'}</strong></div>
-                      <div className="wf-kv-row"><span>IDR Readiness (PY-16)</span><Status value={previewDispute.agentStatus?.['PY-16'] || 'PENDING'} /></div>
+                      <div className="wf-kv-row"><span>Dispute Priority</span><strong>{workflowResult?.data?.dispute_triage_result?.priority || previewDispute.agentStatus?.['PY-13'] || 'PENDING'}</strong></div>
+                      <div className="wf-kv-row"><span>Comparable Disputes</span><Status value={previewDispute.agentStatus?.['PY-14'] || 'PENDING'} /></div>
+                      <div className="wf-kv-row"><span>Negotiation Plan</span><strong>{workflowResult?.data?.negotiation_strategy_result?.strategy || previewDispute.agentStatus?.['PY-15'] || 'PENDING'}</strong></div>
+                      <div className="wf-kv-row"><span>IDR Readiness</span><Status value={previewDispute.agentStatus?.['PY-16'] || 'PENDING'} /></div>
                     </div>
                   </article>
                 </div>
@@ -823,7 +823,7 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
               {previewDispute ? (
                 <div className="wf-three-grid" style={{ marginTop: '1rem' }}>
                   <article className="wf-card">
-                    <h3>Eligibility &amp; Pathway (PY-07)</h3>
+                    <h3>Eligibility &amp; Pathway</h3>
                     <div className="wf-kv-list">
                       <div className="wf-kv-row"><span>Status</span><strong>{workflowResult?.data?.eligibility_pathway_result?.status || previewDispute.agentStatus?.['PY-07'] || 'PENDING'}</strong></div>
                       <div className="wf-kv-row"><span>Pathway</span><strong>{workflowResult?.data?.eligibility_pathway_result?.pathway || '—'}</strong></div>
@@ -832,13 +832,13 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
                   <article className="wf-card">
                     <h3>Deadlines &amp; Communication</h3>
                     <div className="wf-kv-list">
-                      <div className="wf-kv-row"><span>Deadline Compliance (PY-08)</span><strong>{workflowResult?.data?.deadline_compliance_result?.status || previewDispute.agentStatus?.['PY-08'] || 'PENDING'}</strong></div>
-                      <div className="wf-kv-row"><span>Communication Quality (PY-10)</span><Status value={previewDispute.agentStatus?.['PY-10'] || 'PENDING'} /></div>
+                      <div className="wf-kv-row"><span>Deadline Compliance</span><strong>{workflowResult?.data?.deadline_compliance_result?.status || previewDispute.agentStatus?.['PY-08'] || 'PENDING'}</strong></div>
+                      <div className="wf-kv-row"><span>Communication Review</span><Status value={previewDispute.agentStatus?.['PY-10'] || 'PENDING'} /></div>
                       <div className="wf-kv-row"><span>Target Deadline</span><strong>{previewDispute.deadline || '—'}</strong></div>
                     </div>
                   </article>
                   <article className="wf-card">
-                    <h3>Evidence Readiness (PY-09)</h3>
+                    <h3>Evidence Readiness</h3>
                     <div className="wf-kv-list">
                       <div className="wf-kv-row"><span>Readiness</span><strong>{workflowResult?.data?.evidence_readiness_result?.readiness_status || previewDispute.agentStatus?.['PY-09'] || 'PENDING'}</strong></div>
                       <div className="wf-kv-row"><span>Missing Evidence</span><strong>{(workflowResult?.data?.evidence_readiness_result?.missing_evidence || []).join(', ') || 'None'}</strong></div>
@@ -922,7 +922,7 @@ export default function PreIdrEngineApp({ initialToken = '', onConsumeInitialTok
                     <div className="wf-kv-list">
                       {workflowHistory.slice(0, 4).map((ev, idx) => (
                         <div className="wf-kv-row" key={ev.id || idx}>
-                          <span>{ev.event_type || ev.agent_id || 'Event'}</span>
+                          <span>{ev.event_type || (ev.agent_id ? 'Assessment Update' : 'Event')}</span>
                           <strong>{formatShortTimestamp(ev.created_at || ev.timestamp)}</strong>
                         </div>
                       ))}

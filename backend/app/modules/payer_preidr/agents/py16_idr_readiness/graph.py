@@ -1,6 +1,7 @@
 """Side-effect-free LangGraph boundary for PY-16."""
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from typing import Any, TypedDict
 from uuid import UUID, uuid4
@@ -11,6 +12,9 @@ from .rules import default_config
 from .schemas import (Dimension, DimensionAssessment, DimensionStatus, PY16Config,
                       PY16Request, PY16Response, ReadinessStatus)
 from .service import assess_readiness
+
+
+logger = logging.getLogger(__name__)
 
 
 class PY16State(TypedDict, total=False):
@@ -83,6 +87,7 @@ def build_py16_graph():
             result = assess_readiness(state["request"], state["validated_config"])
             return {"response": result.model_dump(mode="json")}
         except Exception:
+            logger.exception("PY-16 assessment failed; returning a fail-closed result.")
             return {"response": _fallback(state, ["assessment_execution_failed"], internal=True)}
 
     graph.add_node("validate_request_and_configuration", validate)

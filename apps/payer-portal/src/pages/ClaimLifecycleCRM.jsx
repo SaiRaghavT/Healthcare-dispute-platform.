@@ -7,6 +7,7 @@ import {
   closeCrmCase,
   failCaseNegotiation,
   fulfillCaseSettlement,
+  processCrmCasePayment,
   getClaim,
   getClaimDashboard,
   getClaimPayments,
@@ -28,10 +29,12 @@ import {
   recordCaseSettlement,
   recordNegotiationCommunication,
   recordNegotiationOffer,
+  selectCaseIdrEntity,
   setCrmSessionActive,
   runPreIdrWorkflow,
   simulateClaimPayment,
   submitCaseIdr,
+  submitCaseIdrEob,
   submitWorkflowReview,
   submitClaim,
   syncCrmCaseHandoff,
@@ -39,7 +42,6 @@ import {
 import { getOidcManager, handleOidcRedirect } from '../services/oidcClient'
 import {
   NAV_ITEMS,
-  OFFICIAL_PY_AGENTS,
   PAGE_META,
   buildEndToEndStages,
   buildRecentActivities,
@@ -56,6 +58,33 @@ const CLAIM_WORKSPACE_TABS = [
   { id: 'documents', label: 'Documents' },
   { id: 'history', label: 'History' },
 ]
+
+const PRE_IDR_DIMENSIONS = [
+  { id: 'PY-07', label: 'Eligibility Review' },
+  { id: 'PY-08', label: 'Deadline Compliance' },
+  { id: 'PY-09', label: 'Evidence Readiness' },
+  { id: 'PY-10', label: 'Communication Review' },
+  { id: 'PY-11', label: 'Case Grouping' },
+  { id: 'PY-12', label: 'Financial Exposure' },
+  { id: 'PY-13', label: 'Dispute Priority' },
+  { id: 'PY-14', label: 'Comparable Disputes' },
+]
+
+function daysUntil(value) {
+  if (!value) return null
+  const deadline = new Date(value)
+  if (Number.isNaN(deadline.getTime())) return null
+  return Math.ceil((deadline.getTime() - Date.now()) / 86400000)
+}
+
+function deadlineSummary(value, label) {
+  const remaining = daysUntil(value)
+  if (remaining === null) return `${label} not set`
+  const due = formatShortTimestamp(value)
+  return remaining >= 0
+    ? `Due ${due} · ${remaining} days remaining`
+    : `Due ${due} · ${Math.abs(remaining)} days overdue`
+}
 
 function errorMessage(error) {
   return error instanceof Error ? error.message : 'The request could not be completed.'
@@ -246,6 +275,7 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
   const [preIdrTab, setPreIdrTab] = useState('results')
   const [negotiationTab, setNegotiationTab] = useState('offers')
   const [idrTab, setIdrTab] = useState('overview')
+  const [requestedOfferAction, setRequestedOfferAction] = useState('PAYER_COUNTEROFFER')
   const [showProfileMenu, setShowProfileMenu] = useState(false)
   const [showSubmitClaimModal, setShowSubmitClaimModal] = useState(false)
   const [screenQueries, setScreenQueries] = useState({})
@@ -690,6 +720,20 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
       setError(errorMessage(requestError))
       return false
     } finally { setBusy(false) }
+  }
+
+  const submitNegotiationOffer = (id, payload) => {
+    const successMessage = payload.action_type === 'PAYER_COUNTEROFFER'
+      ? 'Counteroffer saved in CRM for provider review (POC; no external delivery).'
+      : payload.action_type === 'ACCEPT'
+        ? 'Provider offer accepted.'
+        : payload.action_type === 'REJECT'
+          ? 'Provider offer denied; negotiation remains open.'
+          : 'Negotiation offer action recorded.'
+    return runWorkspaceMutation(
+      () => recordNegotiationOffer(token, id, payload),
+      successMessage,
+    )
   }
 
   const handleWorkspaceReview = async (workflowId, action, reason) => {
@@ -1364,7 +1408,7 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
                       {(selectedClaim.audit_events || []).map((ev, idx) => (
                         <li key={`cl-${idx}`}>
                           <div className="lc-timeline-head">
-                            <strong>{ev.agent_id === 'CL-01' ? 'Claim Validation' : ev.agent_id === 'CL-02' ? 'Claim Adjudication' : ev.agent_id === 'CL-03' ? 'Payment Processing' : ev.agent_id}: {ev.from_status || 'INIT'} → {ev.to_status}</strong>
+                            <strong>{ev.agent_id === 'CL-01' ? 'Claim Validation' : ev.agent_id === 'CL-02' ? 'Claim Adjudication' : ev.agent_id === 'CL-03' ? 'Payment Processing' : 'Review Update'}: {ev.from_status || 'INIT'} → {ev.to_status}</strong>
                             <span className="lc-muted">{formatShortTimestamp(ev.created_at)} · {ev.actor}</span>
                           </div>
                         </li>
@@ -1664,13 +1708,12 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
 
                         {preIdrTab === 'results' ? (
                           <div className="lc-agent-grid">
-                            {OFFICIAL_PY_AGENTS.filter((a) => ['PY-07','PY-08','PY-09','PY-10','PY-11','PY-12','PY-13','PY-14'].includes(a.id)).map((ag) => {
-                              const status = workflowResult?.agent_status?.[ag.id] || selectedDispute.agentStatus?.[ag.id] || 'PENDING'
-                              const detail = workflowResult?.agent_results?.[ag.id] || null
+                            {PRE_IDR_DIMENSIONS.map((dimension) => {
+                              const status = workflowResult?.agent_status?.[dimension.id] || selectedDispute.agentStatus?.[dimension.id] || 'PENDING'
+                              const detail = workflowResult?.agent_results?.[dimension.id] || null
                               return (
-                                <div className="lc-agent-card" key={ag.id}>
-                                  <div className="lc-agent-head"><strong>{ag.name}</strong><Status value={status} /></div>
-                                  <small className="lc-muted">Focus: {ag.focus}</small>
+                                <div className="lc-agent-card" key={dimension.id}>
+                                  <div className="lc-agent-head"><strong>{dimension.label}</strong><Status value={status} /></div>
                                   {detail ? <details><summary>Assessment Details &amp; Results</summary><pre className="lc-json">{JSON.stringify(detail, null, 2)}</pre></details> : <small className="lc-muted">Run Pre-IDR workflow to view findings.</small>}
                                 </div>
                               )
@@ -1776,9 +1819,10 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
                     <NegotiationWorkspace
                       caseDetail={caseDetail}
                       busy={busy}
+                      initialOfferAction={requestedOfferAction}
                       onSyncHandoff={(id) => runWorkspaceMutation(() => syncCrmCaseHandoff(token, id), 'Pre-IDR handoff synchronized.')}
                       onOpenNegotiation={(id, reason) => runWorkspaceMutation(() => openCaseNegotiation(token, id, reason), 'Open negotiation initiated.')}
-                      onSubmitOffer={(id, payload) => runWorkspaceMutation(() => recordNegotiationOffer(token, id, payload), 'Negotiation offer action recorded.')}
+                      onSubmitOffer={submitNegotiationOffer}
                       onRecordCommunication={(id, payload) => runWorkspaceMutation(() => recordNegotiationCommunication(token, id, payload), 'Negotiation communication logged.')}
                       onFailNegotiation={(id, reason) => runWorkspaceMutation(() => failCaseNegotiation(token, id, reason), 'Negotiation marked failed; moved to IDR Management.')}
                       onRecordSettlement={(id, payload) => runWorkspaceMutation(() => recordCaseSettlement(token, id, payload), 'Settlement approved and recorded.')}
@@ -1786,6 +1830,9 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
                       onAuthorizeIdr={(id, payload) => runWorkspaceMutation(() => authorizeCaseIdr(token, id, payload), 'Human IDR authorization recorded.')}
                       onSubmitIdr={(id, payload) => runWorkspaceMutation(() => submitCaseIdr(token, id, payload), 'IDR submission recorded.')}
                       onRecordIdrOutcome={(id, payload) => runWorkspaceMutation(() => recordCaseIdrOutcome(token, id, payload), 'IDR determination outcome recorded.')}
+                      onSelectIdrEntity={(id, payload) => runWorkspaceMutation(() => selectCaseIdrEntity(token, id, payload), 'IDR entity selection recorded.')}
+                      onSubmitIdrEob={(id, payload) => runWorkspaceMutation(() => submitCaseIdrEob(token, id, payload), 'EOB submission recorded.')}
+                      onProcessPayment={(id, payload) => runWorkspaceMutation(() => processCrmCasePayment(token, id, payload), 'Final payment and remittance recorded.')}
                       onCloseCase={(id, notes) => runWorkspaceMutation(() => closeCrmCase(token, id, notes), 'Dispute case closed.')}
                       onReviewAction={hasPermission('workflow:review') ? handleWorkspaceReview : null}
                     />
@@ -1801,15 +1848,20 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
             const activeClaimObj = activeCaseSummary ? claims.find((c) => c.id === activeCaseSummary.claimRecordId || c.claim_number === activeCaseSummary.claimId) : null
             const activePayObj = activeClaimObj ? payments.find((p) => p.claim_id === activeClaimObj.id) : null
             const sameCaseDetail = Boolean(caseDetail?.case?.disputeId && activeCaseSummary?.disputeId && caseDetail.case.disputeId === activeCaseSummary.disputeId)
-            const activeOffers = sameCaseDetail ? (caseDetail.offers || []) : []
-            const activeComms = sameCaseDetail ? (caseDetail.communications || []) : []
+            const caseEvents = sameCaseDetail ? (caseDetail.negotiationEvents || []) : []
+            const activeOffers = caseEvents.filter((event) => ['OFFER', 'COUNTEROFFER'].includes(event.event_type))
+            const activeComms = caseEvents.filter((event) => event.event_type === 'COMMUNICATION')
+            const latestProviderOffer = [...activeOffers].reverse().find((event) => event.party === 'PROVIDER')
+            const latestPayerOffer = [...activeOffers].reverse().find((event) => event.party === 'PAYER')
+            const caseActions = sameCaseDetail ? (caseDetail.allowedActions || []) : []
             const crmStep = !activeCaseSummary ? 1
-              : activeCaseSummary.negotiationStatus === 'CLOSED' ? 7
-                : activeCaseSummary.idrStatus === 'SUBMITTED' ? 6
-                  : activeCaseSummary.idrStatus === 'AUTHORIZED' ? 5
-                    : ['READINESS_PENDING', 'ASSESSMENT_PENDING'].includes(activeCaseSummary.idrStatus) ? 4
+              : ['DETERMINATION_RECORDED', 'CLOSED'].includes(activeCaseSummary.idrStatus) || activeCaseSummary.paymentStatus === 'COMPLETED' ? 7
+                : ['EOB_SUBMITTED', 'SUBMITTED'].includes(activeCaseSummary.idrStatus) ? 6
+                  : ['IDR_SELECTION', 'AUTHORIZED'].includes(activeCaseSummary.idrStatus) ? 5
+                    : ['READINESS_PENDING', 'READY_FOR_AUTHORIZATION', 'ASSESSMENT_PENDING'].includes(activeCaseSummary.idrStatus) || activeCaseSummary.negotiationStatus === 'FAILED' ? 4
                       : ['OPEN', 'COUNTEROFFER_PENDING'].includes(activeCaseSummary.negotiationStatus) ? 2
-                        : 1
+                        : activeCaseSummary.negotiationStatus === 'AGREEMENT_REACHED' ? 7
+                          : 1
             const CRM_STEPS = [
               { id: 1, label: 'Case Review' },
               { id: 2, label: 'Negotiation' },
@@ -1860,40 +1912,49 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
                             {activeOffers.map((offer, idx) => (
                               <tr key={offer.id || idx}>
                                 <td>{idx + 1}</td>
-                                <td>{offer.actorRole || offer.actor || 'Payer'}</td>
+                                <td>{offer.party || 'Payer'}</td>
                                 <td><strong>${Number(offer.amount || 0).toFixed(2)}</strong></td>
-                                <td><Status value={offer.status || 'PENDING'} /></td>
-                                <td>{formatShortTimestamp(offer.createdAt)}</td>
+                                <td><Status value={(offer.decision || offer.event_type || 'PENDING').replaceAll('_', ' ')} /></td>
+                                <td>{formatShortTimestamp(offer.created_at)}</td>
                               </tr>
                             ))}
                           </tbody>
                         </table>
                       ) : (
                         <p className="lc-muted" style={{ margin: 0 }}>
-                          {activeCaseSummary.lastPayerOffer || activeCaseSummary.lastProviderOffer
-                            ? `Last Payer Offer: $${activeCaseSummary.lastPayerOffer || '—'} · Last Provider Counteroffer: $${activeCaseSummary.lastProviderOffer || '—'}`
+                          {activeCaseSummary.lastPayerOffer || activeCaseSummary.lastProviderOffer || latestPayerOffer || latestProviderOffer
+                            ? `Last Payer Offer: $${latestPayerOffer?.amount || activeCaseSummary.lastPayerOffer || '—'} · Last Provider Counteroffer: $${latestProviderOffer?.amount || activeCaseSummary.lastProviderOffer || '—'}`
                             : 'Select a case or open the Negotiation Workspace below to record offers and counteroffers.'}
                         </p>
                       )}
                       <div style={{ display: 'flex', gap: '.65rem', marginTop: 'auto', flexWrap: 'wrap' }}>
-                        <button type="button" className="lc-button login-turquoise-btn" onClick={() => { setNegotiationTab('offers'); selectCase(activeCaseSummary.disputeId, false) }}>
-                          {activeCaseSummary.lastProviderOffer ? `Accept $${activeCaseSummary.lastProviderOffer}` : 'Manage Settlement'}
-                        </button>
-                        <button type="button" className="lc-button secondary" onClick={() => { setNegotiationTab('offers'); selectCase(activeCaseSummary.disputeId, false) }}>
-                          Make Counteroffer
-                        </button>
+                        {latestProviderOffer && caseActions.includes('ACCEPT_OFFER') ? (
+                          <button type="button" className="lc-button login-turquoise-btn" onClick={() => { setRequestedOfferAction('ACCEPT'); setNegotiationTab('offers'); selectCase(activeCaseSummary.disputeId, false) }}>
+                            Accept ${latestProviderOffer.amount}
+                          </button>
+                        ) : null}
+                        {latestProviderOffer && caseActions.includes('REJECT_OFFER') ? (
+                          <button type="button" className="lc-button secondary" onClick={() => { setRequestedOfferAction('REJECT'); setNegotiationTab('offers'); selectCase(activeCaseSummary.disputeId, false) }}>
+                            Reject Offer
+                          </button>
+                        ) : null}
+                        {caseActions.includes('SUBMIT_PAYER_OFFER') ? (
+                          <button type="button" className="lc-button secondary" onClick={() => { setRequestedOfferAction(latestProviderOffer ? 'PAYER_COUNTEROFFER' : 'PAYER_OFFER'); setNegotiationTab('offers'); selectCase(activeCaseSummary.disputeId, false) }}>
+                            {latestProviderOffer ? 'Make Counteroffer' : 'Make Offer'}
+                          </button>
+                        ) : null}
                       </div>
                     </article>
 
                     <article className="wf-card">
                       <h3>Timeline &amp; Next Steps</h3>
                       <ul className="wf-timeline">
-                        <li className={`wf-timeline-item ${crmStep >= 2 ? 'done' : ''}`}><span className="wf-timeline-dot">{crmStep >= 2 ? '✓' : ''}</span><div><strong>Negotiation Started</strong><div className="lc-muted">{formatShortTimestamp(activeCaseSummary.handoffUpdatedAt)}</div></div></li>
-                        <li className={`wf-timeline-item ${crmStep === 2 || crmStep === 3 ? 'active' : crmStep > 3 ? 'done' : ''}`}><span className="wf-timeline-dot">{crmStep > 3 ? '✓' : ''}</span><div><strong>30-Day Tracking</strong><div className="lc-muted">{activeDisputeObj?.deadline ? `Deadline: ${activeDisputeObj.deadline}` : 'Active tracking window'}</div></div></li>
-                        <li className={`wf-timeline-item ${crmStep === 4 ? 'active' : crmStep > 4 ? 'done' : ''}`}><span className="wf-timeline-dot">{crmStep > 4 ? '✓' : ''}</span><div><strong>IDR Readiness (if no agreement)</strong></div></li>
-                        <li className={`wf-timeline-item ${crmStep === 5 ? 'active' : crmStep > 5 ? 'done' : ''}`}><span className="wf-timeline-dot">{crmStep > 5 ? '✓' : ''}</span><div><strong>IDR Selection – Provider/Payer (4 days)</strong></div></li>
-                        <li className={`wf-timeline-item ${crmStep === 6 ? 'active' : crmStep > 6 ? 'done' : ''}`}><span className="wf-timeline-dot">{crmStep > 6 ? '✓' : ''}</span><div><strong>EOB Submission to IDR</strong></div></li>
-                        <li className={`wf-timeline-item ${crmStep >= 7 ? 'done' : ''}`}><span className="wf-timeline-dot">{crmStep >= 7 ? '✓' : ''}</span><div><strong>IDR Judgment &amp; Payment</strong></div></li>
+                        <li className={`wf-timeline-item ${activeCaseSummary.negotiationStartedAt ? 'done' : ''}`}><span className="wf-timeline-dot">{activeCaseSummary.negotiationStartedAt ? '✓' : ''}</span><div><strong>Negotiation Started</strong><div className="lc-muted">{activeCaseSummary.negotiationStartedAt ? formatShortTimestamp(activeCaseSummary.negotiationStartedAt) : 'Awaiting case review'}</div></div></li>
+                        <li className={`wf-timeline-item ${['OPEN', 'COUNTEROFFER_PENDING'].includes(activeCaseSummary.negotiationStatus) ? 'active' : activeCaseSummary.negotiationCompletedAt ? 'done' : ''}`}><span className="wf-timeline-dot">{activeCaseSummary.negotiationCompletedAt ? '✓' : ''}</span><div><strong>30-Day Tracking</strong><div className="lc-muted">{deadlineSummary(activeCaseSummary.negotiationDeadlineAt, 'Negotiation deadline')}</div></div></li>
+                        <li className={`wf-timeline-item ${crmStep === 4 ? 'active' : crmStep > 4 ? 'done' : ''}`}><span className="wf-timeline-dot">{crmStep > 4 ? '✓' : ''}</span><div><strong>IDR Readiness</strong><div className="lc-muted">{activeCaseSummary.idrStatus || 'Starts if no agreement'}</div></div></li>
+                        <li className={`wf-timeline-item ${crmStep === 5 ? 'active' : crmStep > 5 ? 'done' : ''}`}><span className="wf-timeline-dot">{activeCaseSummary.idrSelectedEntity ? '✓' : ''}</span><div><strong>IDR Selection · 4 Days</strong><div className="lc-muted">{activeCaseSummary.idrSelectedEntity || deadlineSummary(activeCaseSummary.idrSelectionDeadlineAt, 'Selection deadline')}</div></div></li>
+                        <li className={`wf-timeline-item ${crmStep === 6 ? 'active' : crmStep > 6 ? 'done' : ''}`}><span className="wf-timeline-dot">{activeCaseSummary.eobSubmissionStatus === 'SUBMITTED' ? '✓' : ''}</span><div><strong>EOB Submission to IDR</strong><div className="lc-muted">{activeCaseSummary.eobSubmissionStatus === 'SUBMITTED' ? `Submitted ${formatShortTimestamp(activeCaseSummary.eobSubmittedAt)}` : 'Awaiting EOB submission'}</div></div></li>
+                        <li className={`wf-timeline-item ${crmStep >= 7 ? 'active' : ''}`}><span className="wf-timeline-dot">{activeCaseSummary.paymentStatus === 'COMPLETED' ? '✓' : ''}</span><div><strong>IDR Judgment &amp; Payment</strong><div className="lc-muted">{activeCaseSummary.paymentStatus === 'COMPLETED' ? `Paid $${activeCaseSummary.paymentAmount} · ${activeCaseSummary.paymentReference}` : activeCaseSummary.idrDeterminationOutcome || 'Pending determination and payment'}</div></div></li>
                       </ul>
                     </article>
                   </div>
@@ -1909,14 +1970,14 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
                       <h3>IDR Readiness</h3>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto' }}>
                         <span>Status: <Status value={activeCaseSummary.idrStatus || 'NOT_REQUIRED'} /></span>
-                        <button type="button" className="lc-button secondary" onClick={() => switchPage('IDR')}>Prepare for IDR</button>
+                        <button type="button" className="lc-button secondary" onClick={() => { setIdrTab('prep'); switchPage('IDR'); selectCase(activeCaseSummary.disputeId, false) }}>Prepare for IDR</button>
                       </div>
                     </article>
                     <article className="wf-card">
                       <h3>EOB &amp; Final Payment</h3>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto' }}>
-                        <span>Fulfillment: <Status value={activeCaseSummary.fulfillmentStatus || 'NOT_APPLICABLE'} /></span>
-                        <button type="button" className="lc-button secondary" onClick={() => switchPage('Payments')}>Process Payment</button>
+                        <span>Payment: <Status value={activeCaseSummary.paymentStatus || 'NOT_APPLICABLE'} /></span>
+                        <button type="button" className="lc-button secondary" onClick={() => { setIdrTab('payment'); switchPage('IDR'); selectCase(activeCaseSummary.disputeId, false) }}>Review Payment</button>
                       </div>
                     </article>
                   </div>
@@ -2003,9 +2064,10 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
                       <NegotiationWorkspace
                         caseDetail={caseDetail}
                         busy={busy}
+                        initialOfferAction={requestedOfferAction}
                         onSyncHandoff={(id) => runWorkspaceMutation(() => syncCrmCaseHandoff(token, id), 'Pre-IDR handoff synchronized.')}
                         onOpenNegotiation={(id, reason) => runWorkspaceMutation(() => openCaseNegotiation(token, id, reason), 'Open negotiation initiated.')}
-                        onSubmitOffer={(id, payload) => runWorkspaceMutation(() => recordNegotiationOffer(token, id, payload), 'Negotiation offer action recorded.')}
+                        onSubmitOffer={submitNegotiationOffer}
                         onRecordCommunication={(id, payload) => runWorkspaceMutation(() => recordNegotiationCommunication(token, id, payload), 'Negotiation communication logged.')}
                         onFailNegotiation={(id, reason) => runWorkspaceMutation(() => failCaseNegotiation(token, id, reason), 'Negotiation marked failed; moved to IDR Management.')}
                         onRecordSettlement={(id, payload) => runWorkspaceMutation(() => recordCaseSettlement(token, id, payload), 'Settlement approved and recorded.')}
@@ -2013,6 +2075,9 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
                         onAuthorizeIdr={(id, payload) => runWorkspaceMutation(() => authorizeCaseIdr(token, id, payload), 'Human IDR authorization recorded.')}
                         onSubmitIdr={(id, payload) => runWorkspaceMutation(() => submitCaseIdr(token, id, payload), 'IDR submission recorded.')}
                         onRecordIdrOutcome={(id, payload) => runWorkspaceMutation(() => recordCaseIdrOutcome(token, id, payload), 'IDR determination outcome recorded.')}
+                        onSelectIdrEntity={(id, payload) => runWorkspaceMutation(() => selectCaseIdrEntity(token, id, payload), 'IDR entity selection recorded.')}
+                        onSubmitIdrEob={(id, payload) => runWorkspaceMutation(() => submitCaseIdrEob(token, id, payload), 'EOB submission recorded.')}
+                        onProcessPayment={(id, payload) => runWorkspaceMutation(() => processCrmCasePayment(token, id, payload), 'Final payment and remittance recorded.')}
                         onCloseCase={(id, notes) => runWorkspaceMutation(() => closeCrmCase(token, id, notes), 'Dispute case closed.')}
                         onReviewAction={hasPermission('workflow:review') ? handleWorkspaceReview : null}
                       />
@@ -2147,9 +2212,10 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
                     <NegotiationWorkspace
                       caseDetail={caseDetail}
                       busy={busy}
+                      initialOfferAction={requestedOfferAction}
                       onSyncHandoff={(id) => runWorkspaceMutation(() => syncCrmCaseHandoff(token, id), 'Pre-IDR handoff synchronized.')}
                       onOpenNegotiation={(id, reason) => runWorkspaceMutation(() => openCaseNegotiation(token, id, reason), 'Open negotiation initiated.')}
-                      onSubmitOffer={(id, payload) => runWorkspaceMutation(() => recordNegotiationOffer(token, id, payload), 'Negotiation offer action recorded.')}
+                      onSubmitOffer={submitNegotiationOffer}
                       onRecordCommunication={(id, payload) => runWorkspaceMutation(() => recordNegotiationCommunication(token, id, payload), 'Negotiation communication logged.')}
                       onFailNegotiation={(id, reason) => runWorkspaceMutation(() => failCaseNegotiation(token, id, reason), 'Negotiation marked failed; moved to IDR Management.')}
                       onRecordSettlement={(id, payload) => runWorkspaceMutation(() => recordCaseSettlement(token, id, payload), 'Settlement approved and recorded.')}
@@ -2157,6 +2223,9 @@ export default function ClaimLifecycleCRM({ initialToken = '', onConsumeInitialT
                       onAuthorizeIdr={(id, payload) => runWorkspaceMutation(() => authorizeCaseIdr(token, id, payload), 'Human IDR authorization recorded.')}
                       onSubmitIdr={(id, payload) => runWorkspaceMutation(() => submitCaseIdr(token, id, payload), 'IDR submission recorded.')}
                       onRecordIdrOutcome={(id, payload) => runWorkspaceMutation(() => recordCaseIdrOutcome(token, id, payload), 'IDR determination outcome recorded.')}
+                      onSelectIdrEntity={(id, payload) => runWorkspaceMutation(() => selectCaseIdrEntity(token, id, payload), 'IDR entity selection recorded.')}
+                      onSubmitIdrEob={(id, payload) => runWorkspaceMutation(() => submitCaseIdrEob(token, id, payload), 'EOB submission recorded.')}
+                      onProcessPayment={(id, payload) => runWorkspaceMutation(() => processCrmCasePayment(token, id, payload), 'Final payment and remittance recorded.')}
                       onCloseCase={(id, notes) => runWorkspaceMutation(() => closeCrmCase(token, id, notes), 'Dispute case closed.')}
                       onReviewAction={hasPermission('workflow:review') ? handleWorkspaceReview : null}
                     />

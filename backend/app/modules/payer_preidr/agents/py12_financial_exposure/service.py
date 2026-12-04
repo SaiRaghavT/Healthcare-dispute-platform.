@@ -136,6 +136,7 @@ def assess_financial_exposure(request: FinancialAssessmentRequest, config: PY12C
     status = AssessmentStatus.CONFLICT if len({e.currency for e in entries + request.financials.adjustments}) > 1 else (
         AssessmentStatus.UNKNOWN if missing or any(r.status == AssessmentStatus.UNKNOWN for r in results) else
         AssessmentStatus.NEEDS_REVIEW if reasons else AssessmentStatus.PASS)
+    conflict_codes = ["mixed_currency_inputs"] if status == AssessmentStatus.CONFLICT else []
     reasons = list(dict.fromkeys(reasons))
     governance = build_agent_configuration_governance(
         agent_id="PY-12",
@@ -151,6 +152,7 @@ def assess_financial_exposure(request: FinancialAssessmentRequest, config: PY12C
         baseline_exposure=baseline, remaining_disputed_amount=remaining, scenarios=results, calculations=traces,
         missing_information=list(dict.fromkeys(missing + [x for r in results for x in r.missing_information])),
         warnings=warnings + ["Scenario values are mathematical estimates from supplied assumptions; they do not establish legal eligibility or authorize action."],
+        conflict_codes=conflict_codes,
         human_review_required=True, human_review_reasons=reasons or ["financial_assessment_requires_human_review"],
         prediction_status=prediction_status, prediction=prediction,
         limitations=["No approved production financial rules are configured." if not active_rules else f"Applied approved financial rule(s): {', '.join(r.rule_id for r in active_rules)}.", "Prediction is unavailable unless independently approved external model output is supplied.",

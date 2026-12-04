@@ -263,7 +263,7 @@ def assess_readiness(
         if dim not in _MANDATORY_SAFETY_DIMENSIONS
     }
     as_of_date = request.assessment_timestamp.date()
-    rules = [r for r in active_rules(config)
+    rules = [r for r in active_rules(config, as_of_date)
              if r.approved_at is None or r.approved_at <= request.assessment_timestamp]
     rule = rules[0] if len(rules) == 1 else None
     dimensions: list[DimensionAssessment] = []

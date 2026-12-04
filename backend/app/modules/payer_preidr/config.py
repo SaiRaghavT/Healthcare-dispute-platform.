@@ -7,7 +7,7 @@ from pydantic import SecretStr
 class Settings(BaseSettings):
     app_name: str = "Pre-IDR Payer Engine"
     environment: str = "development"
-    database_url: str
+    database_url: str = ""
     py07_database_url: SecretStr | None = None
     py08_database_url: SecretStr | None = None
     py11_database_url: SecretStr | None = None
@@ -22,8 +22,8 @@ class Settings(BaseSettings):
     py07_jwt_verification_key: SecretStr | None = None
     py07_jwt_key_id: str | None = None
     cors_origins: str = "http://localhost:5173"
-    jwt_secret: str
-    model_config = SettingsConfigDict(env_file=Path(__file__).resolve().parents[3] / ".env", extra="ignore")
+    jwt_secret: str = ""
+    model_config = SettingsConfigDict(env_file=Path(__file__).resolve().parents[4] / ".env", extra="ignore")
 
     @property
     def allowed_origins(self) -> list[str]:

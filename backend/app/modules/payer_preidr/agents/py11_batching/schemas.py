@@ -10,6 +10,28 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+MAX_REQUEST_LINE_ITEMS = 200
+MAX_IDENTIFIER_LENGTH = 256
+
+
+def revalidate(model, value):
+    """Reconstruct mutable typed inputs, including every nested model."""
+    if isinstance(value, model):
+        value = value.model_dump(mode="python")
+    return model.model_validate(value)
+
+
+def validate_identifier(value: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > MAX_IDENTIFIER_LENGTH
+        or any(ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF for c in value)
+    ):
+        raise ValueError("invalid_identifier")
+    return value
+
+
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 

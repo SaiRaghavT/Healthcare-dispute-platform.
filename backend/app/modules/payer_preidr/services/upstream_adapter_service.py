@@ -568,7 +568,7 @@ def run_py16_for_workflow(state: Mapping[str, Any]) -> dict[str, Any]:
                 approval_id="human-review-lifecycle",
                 description="Human Pre-IDR reviewer lifecycle sign-off",
                 status=approval_state,
-                approved_by=str(reviewer or "") or None,
+                approved_by=(str(reviewer or "") or None) if approved else None,
                 approved_at=_parse_iso_datetime(decided_at) if approved and decided_at else None,
             )
         )

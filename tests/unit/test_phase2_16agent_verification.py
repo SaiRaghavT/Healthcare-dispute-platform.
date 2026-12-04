@@ -337,15 +337,12 @@ def _synthetic_py15_config(*, review_required: bool = True) -> dict:
 
 def _synthetic_py16_config(
     *,
-    require_negotiation: bool = False,
     required_dimensions: list[str] | None = None,
 ) -> dict:
-    dims = list(
-        required_dimensions
-        or ["qpa", "eligibility", "deadline", "batching", "financial", "triage", "evidence", "approval"]
-    )
-    if require_negotiation and "negotiation" not in dims:
-        dims.append("negotiation")
+    dims = list(dict.fromkeys([
+        "qpa", "eligibility", "deadline", "batching", "financial", "triage",
+        "negotiation", "evidence", "approval", *(required_dimensions or []),
+    ]))
     return {
         "ruleset_version": "py16-synthetic-p2-v1",
         "allow_test_fixtures": True,
@@ -552,8 +549,8 @@ def test_env_json_configuration_loading(monkeypatch):
     assert py11["overall_status"] == "PASS"
     assert py13["priority_status"] == "CONFIGURED"
     assert py15["strategy"] == "NEGOTIATE"
-    assert py16["overall_status"] == "READY_FOR_HUMAN_REVIEW"
-    assert py16["blockers"] == []
+    assert py16["overall_status"] == "UNKNOWN"
+    assert py16["is_submission_authorization"] is False
 
 
 def test_scenarios_1_2_3_eligibility_pathways():
@@ -748,7 +745,7 @@ def test_scenarios_12_13_14_negotiation_and_idr_readiness_blockers_vs_ready():
         readiness_config=_synthetic_py16_config(),
     )
 
-    # Scenario 14: IDR readiness without blockers (READY_FOR_NEXT_STAGE with core gate dimensions, and READY_FOR_HUMAN_REVIEW with all 8 dimensions)
+    # Scenario 14: Core upstream checks pass, but an unverified negotiation outcome keeps IDR readiness blocked.
     s_ready, _ = _full_state(
         "CLM-SCEN-14",
         qpa_input=_synthetic_py05_qpa_valid(),
@@ -776,8 +773,8 @@ def test_scenarios_12_13_14_negotiation_and_idr_readiness_blockers_vs_ready():
     assert r_blocked["idr_readiness_result"]["overall_status"] == "BLOCKED"
     assert len(r_blocked["idr_readiness_result"]["blockers"]) >= 1
 
-    assert r_ready["idr_readiness_result"]["overall_status"] == "READY_FOR_NEXT_STAGE"
-    assert r_ready["idr_readiness_result"]["blockers"] == []
+    assert r_ready["idr_readiness_result"]["overall_status"] == "BLOCKED"
+    assert r_ready["idr_readiness_result"]["blockers"]
     assert r_ready["idr_readiness_result"]["is_submission_authorization"] is False
 
 
@@ -869,4 +866,5 @@ def test_scenario_15_checkpoint_recovery_without_duplicate_agent_execution():
         assert resumed["agent_status"][aid] == "COMPLETED"
     for aid in already_completed:
         assert resumed["agent_status"][aid] == "COMPLETED"
-    assert resumed["idr_readiness_result"]["overall_status"] in ("READY_FOR_NEXT_STAGE", "READY_FOR_HUMAN_REVIEW")
+    assert resumed["idr_readiness_result"]["overall_status"] == "BLOCKED"
+    assert resumed["idr_readiness_result"]["is_submission_authorization"] is False
