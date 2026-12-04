@@ -1,4 +1,5 @@
 import os
+from collections.abc import Mapping
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -17,6 +18,14 @@ DB_CONFIG = {
     "user": os.getenv("DB_USER", "postgres"),
     "password": os.getenv("DB_PASSWORD", ""),
 }
+
+
+def validate_db_config(db_config: Mapping[str, str] | None = None) -> None:
+    config = DB_CONFIG if db_config is None else db_config
+    password = config.get("password")
+    if not isinstance(password, str) or not password.strip():
+        raise RuntimeError("Missing database configuration: DB_PASSWORD")
+
 
 # PUF ingestion configuration
 BATCH_SIZE = int(os.getenv("PUF_BATCH_SIZE", "5000"))

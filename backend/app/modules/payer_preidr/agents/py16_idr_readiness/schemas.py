@@ -1,7 +1,7 @@
 """Strict contracts for deterministic PY-16 readiness assessment."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from enum import StrEnum
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -112,6 +112,8 @@ class ReadinessRule(StrictModel):
     approval_status: Literal["draft", "pending_approval", "approved", "revoked"] = "draft"
     approved_by: str | None = None
     approved_at: datetime | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
     fixture_only: bool = False
     required_dimensions: list[Dimension] = Field(default_factory=lambda: list(Dimension))
     critical_blocker_dimensions: list[Dimension] = Field(default_factory=list)
@@ -135,6 +137,8 @@ class ReadinessRule(StrictModel):
             values = getattr(self, name)
             if len(set(values)) != len(values) or any(isinstance(v, str) and (not v.strip() or v != v.strip()) for v in values):
                 raise ValueError(f"{name} must contain unique nonblank exact values")
+        if self.effective_from and self.effective_to and self.effective_to < self.effective_from:
+            raise ValueError("effective_to must be on or after effective_from")
         if self.approval_status == "approved" and not self.fixture_only and (not self.approved_by or not self.approved_at):
             raise ValueError("approved production readiness rule needs approver and timestamp")
         return self
@@ -145,6 +149,13 @@ class PY16Config(StrictModel):
     software_version: str = "py16-1.0.0"
     rules: list[ReadinessRule] = Field(default_factory=list)
     allow_test_fixtures: bool = False
+    configuration_name: str | None = None
+    effective_date: str | None = None
+    expiration_date: str | None = None
+    approval_status: str | None = None
+    approving_authority: str | None = None
+    tenant_id: str | None = None
+    environment_scope: str | None = None
 
     @model_validator(mode="after")
     def unique_rule_ids(self):
@@ -258,3 +269,4 @@ class PY16Response(StrictModel):
     is_legal_determination: bool = False
     is_submission_authorization: bool = False
     validation_errors: list[str] = Field(default_factory=list)
+    configuration_governance: dict[str, Any] | None = None

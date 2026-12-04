@@ -170,6 +170,22 @@ class AgentName(StrEnum):
     PY11 = "PY-11"
     PY12 = "PY-12"
     PY13 = "PY-13"
+    PY14 = "PY-14"
+
+
+class SimilarDisputeContext(StrictModel):
+    status: Literal["MATCHES_FOUND", "INSUFFICIENT_DATA"] = "INSUFFICIENT_DATA"
+    match_count: int = Field(default=0, ge=0)
+    top_similarity_score: Decimal | None = None
+    historical_outcomes: list[str] = Field(default_factory=list)
+    settlement_amounts: list[Decimal] = Field(default_factory=list)
+    pattern_categories: list[str] = Field(default_factory=list)
+    recurring_issues: list[str] = Field(default_factory=list)
+    matching_attributes: list[str] = Field(default_factory=list)
+    historical_resolution_summary: str | None = None
+    similarity_rationale: str | None = None
+    review_required: bool = False
+    tenant_reference: str | None = None
 
 
 class ConditionField(StrEnum):
@@ -599,6 +615,13 @@ class PY15Config(StrictModel):
     allow_test_fixtures: bool = False
     governing_timezone: str | None = None
     software_version: str = "py15-phase1"
+    configuration_name: str | None = None
+    effective_date: str | None = None
+    expiration_date: str | None = None
+    approval_status: str | None = None
+    approving_authority: str | None = None
+    tenant_id: str | None = None
+    environment_scope: str | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -647,6 +670,7 @@ class NegotiationAssessmentRequest(StrictModel):
     py11_batching_context: BatchAssessmentResponse | None = None
     py12_financial_context: FinancialAssessmentResponse | None = None
     py13_triage_context: TriageAssessmentResponse | None = None
+    py14_similar_dispute_context: SimilarDisputeContext | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -666,6 +690,13 @@ class NegotiationAssessmentRequest(StrictModel):
                 raise ValueError(f"{field_name}.dispute_id must match dispute_id")
         if self.py05_qpa_context is not None and self.claim_number and self.py05_qpa_context.claim_number != self.claim_number:
             raise ValueError("PY-05 claim_number must match claim_number")
+        if (
+            self.py14_similar_dispute_context is not None
+            and self.tenant_reference
+            and self.py14_similar_dispute_context.tenant_reference
+            and self.py14_similar_dispute_context.tenant_reference != self.tenant_reference
+        ):
+            raise ValueError("py14_similar_dispute_context.tenant_reference must match tenant_reference")
         event_ids = [item.event_id for item in self.negotiation_history]
         if len(event_ids) != len(set(event_ids)):
             raise ValueError("negotiation event IDs must be unique")
@@ -849,6 +880,7 @@ class NegotiationAssessmentResponse(StrictModel):
     py11_batching_context: BatchAssessmentResponse | None
     financial_context: FinancialAssessmentResponse | None
     py13_triage_context: TriageAssessmentResponse | None
+    py14_similar_dispute_context: SimilarDisputeContext | None = None
     prediction_status: Literal["AVAILABLE_FROM_PY12", "UNAVAILABLE", "INVALID_UPSTREAM"]
     prediction: PredictionInput | None
     human_review_required: bool
@@ -868,6 +900,7 @@ class NegotiationAssessmentResponse(StrictModel):
     is_idr_submitted: Literal[False] = False
     payment_authorized: Literal[False] = False
     validation_errors: list[str] = Field(default_factory=list)
+    configuration_governance: dict[str, Any] | None = None
 
 
 NegotiationAssessmentRequest.model_rebuild()

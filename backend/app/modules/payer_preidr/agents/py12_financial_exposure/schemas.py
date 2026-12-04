@@ -439,6 +439,7 @@ class ScenarioResult(StrictModel):
 
 
 class FinancialAssessmentResponse(StrictModel):
+    configuration_governance: dict[str, Any] | None = None
     dispute_id: str
     assessment_id: UUID
     correlation_id: str
@@ -530,6 +531,13 @@ class FinancialRule(StrictModel):
 
 
 class PY12Config(StrictModel):
+    configuration_name: str | None = None
+    effective_date: str | None = None
+    expiration_date: str | None = None
+    approval_status: str | None = None
+    approving_authority: str | None = None
+    tenant_id: str | None = None
+    environment_scope: str | None = None
     ruleset_version: str = "py12-empty-production-v1"
     rules: list[FinancialRule] = Field(default_factory=list, max_length=MAX_RULES)
     allow_test_fixtures: bool = False

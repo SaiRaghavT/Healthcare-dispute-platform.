@@ -11,7 +11,7 @@ __pycache__/
 .venv311/
 venv/
 
-# Node.js
+# Generated frontend dependencies and build output
 node_modules/
 apps/payer-portal/dist/
 apps/payer-portal/*.tsbuildinfo
@@ -19,3 +19,20 @@ apps/payer-portal/*.tsbuildinfo
 # CMS PUF datasets
 data/cms_puf/raw/*
 data/cms_puf/processed/*
+
+# Database dumps
+*.dump
+
+# Local development keys and credentials
+.dev_keys/
+*.pem
+dev_credentials.json
+# Standalone application generated files
+apps/payer-crm/node_modules/
+apps/payer-crm/dist/
+
+apps/preidr-engine/node_modules/
+apps/preidr-engine/dist/
+
+# Browser E2E generated artifacts
+apps/payer-portal/e2e/artifacts/

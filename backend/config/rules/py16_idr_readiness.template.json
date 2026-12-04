@@ -1,0 +1,77 @@
+{
+  "agent_id": "PY-16",
+  "agent_name": "IDR Readiness",
+  "configuration_name": "Pre-IDR Escalation & Readiness Gate Governance Template",
+  "configuration_version": "2026.1-TEMPLATE",
+  "effective_date": "2026-01-01",
+  "expiration_date": null,
+  "source_reference": "45 CFR § 149.510; Internal IDR Gate Policy (pending Compliance/Legal approval)",
+  "approval_status": "PENDING_APPROVAL",
+  "approving_authority": "PENDING_COMPLIANCE_AND_LEGAL_APPROVAL",
+  "scope": "TENANT_OR_ENVIRONMENT",
+  "environment_scope": "production",
+  "env_var": "PREIDR_PY16_CONFIG_JSON",
+  "payload_key": "readiness_config",
+  "required_fields": [
+    "ruleset_version",
+    "rules[].rule_id",
+    "rules[].rule_version",
+    "rules[].source_reference",
+    "rules[].approval_status",
+    "rules[].required_dimensions",
+    "rules[].required_approval_ids"
+  ],
+  "validation_rules": [
+    "Exactly one active approved ReadinessRule permitted at evaluation time; multiple trigger CONFLICT",
+    "Approved production readiness rules require approved_by and approved_at plus valid effective dates",
+    "Missing approval or unapproved policy yields UNKNOWN/BLOCKED; never authorizes IDR submission"
+  ],
+  "pending_approval_items": [
+    "Approved critical_blocker_dimensions and mandatory human approval gate IDs",
+    "Approved required_evidence_types list per dispute pathway"
+  ],
+  "template_payload": {
+    "ruleset_version": "2026.1-TEMPLATE",
+    "configuration_name": "Pre-IDR Escalation & Readiness Gate Governance Template",
+    "effective_date": "2026-01-01",
+    "expiration_date": null,
+    "approval_status": "PENDING_APPROVAL",
+    "approving_authority": "PENDING_COMPLIANCE_AND_LEGAL_APPROVAL",
+    "allow_test_fixtures": false,
+    "rules": [
+      {
+        "rule_id": "PY16-READY-TEMPLATE-01",
+        "rule_version": "2026.1-TEMPLATE",
+        "source_reference": "Internal Pre-IDR Gate Charter (pending sign-off)",
+        "enabled": false,
+        "approval_status": "pending_approval",
+        "effective_from": "2026-01-01",
+        "effective_to": null,
+        "fixture_only": false,
+        "required_dimensions": [
+          "qpa",
+          "eligibility",
+          "deadline",
+          "batching",
+          "financial",
+          "triage",
+          "negotiation",
+          "evidence",
+          "approval"
+        ],
+        "critical_blocker_dimensions": [
+          "eligibility",
+          "deadline",
+          "qpa",
+          "evidence"
+        ],
+        "required_evidence_types": [
+          "EOB"
+        ],
+        "required_approval_ids": [
+          "human-review-lifecycle"
+        ]
+      }
+    ]
+  }
+}

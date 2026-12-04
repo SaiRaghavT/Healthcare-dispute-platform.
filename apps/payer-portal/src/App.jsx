@@ -9,6 +9,8 @@ import { markProviderCounterofferReviewed } from './services/providerNegotiation
 import { closeDispute, prepareIdrSubmission, recordIdrDetermination, recordPayment, submitIdr } from './services/idrService'
 import { getDocuments, saveDocuments } from './services/documentService'
 import { createAuditEntry, DISPUTE_STAGES, findDuplicateDisputes, getAmountInDispute, getDaysRemaining, getDisputeNextAction, getIdrReadiness, getMissingClaimReviewFields, getMissingIntakeFields } from './services/workflowService'
+import ClaimLifecycleCRM from './pages/ClaimLifecycleCRM'
+import PreIdrEngineApp from './pages/PreIdrEngineApp'
 
 const currency = new Intl.NumberFormat('en-US', {
   style: 'currency',
@@ -128,7 +130,7 @@ function CaseWorkspaceSummary({ dispute }) {
   )
 }
 
-function App() {
+export function LegacyApp() {
   const [disputes, setDisputes] = useState([])
   const [tasks, setTasks] = useState([])
   const [documents, setDocuments] = useState([])
@@ -241,7 +243,7 @@ function App() {
               <Route path="/pre-idr" element={<PreIdrPage disputes={disputes} />} />
               <Route path="/negotiation" element={<NegotiationPage disputes={disputes} updateDispute={updateDispute} />} />
               <Route path="/idr" element={<IdrPage disputes={disputes} updateDispute={updateDispute} />} />
-              <Route path="/crm" element={<CrmWorkspacePage disputes={disputes} tasks={tasks} setTasks={setTasks} setDisputes={setDisputes} />} />
+              <Route path="/crm" element={<ClaimLifecycleCRM />} />
               <Route path="/documents" element={<DocumentsPage documents={documents} setDocuments={setDocuments} disputes={disputes} setDisputes={setDisputes} />} />
               <Route path="/tasks" element={<TasksPage tasks={tasks} setTasks={setTasks} setDisputes={setDisputes} />} />
               <Route path="/communications" element={<CommunicationsPage disputes={disputes} />} />
@@ -253,6 +255,61 @@ function App() {
         </div>
       </div>
       {toast ? <div className="toast">{toast}</div> : null}
+    </BrowserRouter>
+  )
+}
+
+function PortalRoutes() {
+  const navigate = useNavigate()
+  const [handoffAuth, setHandoffAuth] = useState(null)
+
+  const handleNavigateApp = (targetApp, token) => {
+    setHandoffAuth({ app: targetApp, token })
+    navigate(targetApp === 'preidr' ? '/pre-idr' : '/crm')
+  }
+
+  const consumeInitialToken = () => setHandoffAuth(null)
+
+  return (
+    <Routes>
+      <Route
+        path="/pre-idr/*"
+        element={
+          <PreIdrEngineApp
+            initialToken={handoffAuth?.app === 'preidr' ? handoffAuth.token : ''}
+            onConsumeInitialToken={consumeInitialToken}
+            onNavigateApp={handleNavigateApp}
+          />
+        }
+      />
+      <Route
+        path="/crm/*"
+        element={
+          <ClaimLifecycleCRM
+            initialToken={handoffAuth?.app === 'crm' ? handoffAuth.token : ''}
+            onConsumeInitialToken={consumeInitialToken}
+            onNavigateApp={handleNavigateApp}
+          />
+        }
+      />
+      <Route
+        path="*"
+        element={
+          <PreIdrEngineApp
+            initialToken={handoffAuth?.app === 'preidr' ? handoffAuth.token : ''}
+            onConsumeInitialToken={consumeInitialToken}
+            onNavigateApp={handleNavigateApp}
+          />
+        }
+      />
+    </Routes>
+  )
+}
+
+function App() {
+  return (
+    <BrowserRouter>
+      <PortalRoutes />
     </BrowserRouter>
   )
 }
@@ -1497,7 +1554,7 @@ function IdrPage({ disputes, updateDispute }) {
   )
 }
 
-function CrmWorkspacePage({ disputes, tasks, setTasks, setDisputes }) {
+export function CrmWorkspacePage({ disputes, tasks, setTasks, setDisputes }) {
   const [crmParams] = useSearchParams()
   const requestedCase = crmParams.get('case')
   const defaultCase = disputes.some((item) => item.id === requestedCase) ? requestedCase : (disputes[0]?.id ?? '')

@@ -1,0 +1,60 @@
+{
+  "agent_id": "PY-12",
+  "agent_name": "Financial Exposure",
+  "configuration_name": "Payer Financial Exposure & Fee Assumption Governance Template",
+  "configuration_version": "2026.1-TEMPLATE",
+  "effective_date": "2026-01-01",
+  "expiration_date": null,
+  "source_reference": "PIDR-P-FR-027..031; CMS Federal IDR administrative & IDRE fee schedule (pending annual sign-off)",
+  "approval_status": "PENDING_APPROVAL",
+  "approving_authority": "PENDING_FINANCE_AND_COMPLIANCE_APPROVAL",
+  "scope": "TENANT_OR_ENVIRONMENT",
+  "environment_scope": "production",
+  "env_var": "PREIDR_PY12_CONFIG_JSON",
+  "payload_key": "financial_config",
+  "required_fields": [
+    "ruleset_version",
+    "decimal_places",
+    "rules[].rule_id",
+    "rules[].rule_version",
+    "rules[].currency",
+    "rules[].approval_status",
+    "rules[].source_reference",
+    "rules[].effective_from"
+  ],
+  "validation_rules": [
+    "Strict Decimal-only PY12Config validation with extra='forbid'",
+    "Three-letter ISO currency code required; amounts and rates must be finite and nonnegative",
+    "Only active APPROVED rules within effective_from..effective_to apply"
+  ],
+  "pending_approval_items": [
+    "Approved annual Federal IDR administrative fee and certified IDRE fee schedule per plan year",
+    "Approved operating/legal cost schedule and interest/penalty rule authorization"
+  ],
+  "template_payload": {
+    "ruleset_version": "2026.1-TEMPLATE",
+    "configuration_name": "Payer Financial Exposure & Fee Assumption Governance Template",
+    "effective_date": "2026-01-01",
+    "expiration_date": null,
+    "approval_status": "PENDING_APPROVAL",
+    "approving_authority": "PENDING_FINANCE_AND_COMPLIANCE_APPROVAL",
+    "allow_test_fixtures": false,
+    "decimal_places": 2,
+    "rules": [
+      {
+        "rule_id": "PY12-FEE-TEMPLATE-01",
+        "rule_version": "2026.1-TEMPLATE",
+        "name": "IDR Administrative Fee Template (Amount Pending Finance Approval)",
+        "amount": null,
+        "annual_rate": null,
+        "currency": "USD",
+        "effective_from": "2026-01-01",
+        "effective_to": null,
+        "approval_status": "pending_approval",
+        "enabled": false,
+        "source_reference": "CMS Federal IDR Fee Guidance (pending Finance approval)",
+        "fixture_only": false
+      }
+    ]
+  }
+}

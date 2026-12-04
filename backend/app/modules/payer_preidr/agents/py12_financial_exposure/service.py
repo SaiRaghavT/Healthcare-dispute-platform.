@@ -1,6 +1,7 @@
 """Auditable deterministic exposure calculations; no legal or business action decisions."""
 from __future__ import annotations
 
+from ...services.rule_configuration_service import build_agent_configuration_governance
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
 from .rules import select_rules
@@ -462,6 +463,14 @@ def assess_financial_exposure(request: FinancialAssessmentRequest, config: PY12C
     else:
         status = AssessmentStatus.PASS
 
+    governance = build_agent_configuration_governance(
+        agent_id="PY-12",
+        config_obj=config,
+        selected_rule=active_rules[0] if active_rules else None,
+        as_of=as_of,
+        has_active_rules=bool(active_rules),
+        ignored_rule_ids=ignored_rules,
+    )
     return FinancialAssessmentResponse(
         dispute_id=request.dispute_id,
         assessment_id=request.assessment_id,
@@ -492,4 +501,5 @@ def assess_financial_exposure(request: FinancialAssessmentRequest, config: PY12C
             "Prediction is unavailable unless independently approved external model output is supplied.",
             "Currency conversion, legal eligibility, deadlines, and settlement/payment authorization are outside PY-12.",
         ],
+        configuration_governance=governance,
     )

@@ -274,7 +274,9 @@ class DeadlineResult(StrictModel):
     calculated_due_date: date | None = None
     days_remaining: int | None = None
     days_overdue: int | None = None
-    day_count_basis: Literal["calendar_days"] = "calendar_days"
+    # Retain the source basis when adapting CRM deadline results. This does not
+    # authorize a calendar or recalculate any trusted deadline.
+    day_count_basis: Literal["calendar_days", "business_days"] = "calendar_days"
     calculation_explanation: str
     missing_events: list[EventType] = Field(default_factory=list)
     conflicting_events: list[EventType] = Field(default_factory=list)

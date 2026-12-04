@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ...services.rule_configuration_service import build_agent_configuration_governance
 import hashlib
 import json
 from collections import defaultdict
@@ -682,6 +683,15 @@ def _response(request, config, status, groups, unassigned, duplicates,
     else:
         status = AssessmentStatus.FAIL
 
+    governance = build_agent_configuration_governance(
+        agent_id="PY-11",
+        config_obj=config,
+        selected_rule=applied_rules[0] if applied_rules else None,
+        as_of=request.assessment_timestamp.date(),
+        has_active_rules=bool(applied_rules),
+        ignored_rule_ids=[r.rule_id for r in ignored],
+        conflict_detected=any(c.code == "overlapping_approved_rules" for c in conflicts),
+    )
     return BatchAssessmentResponse(
         dispute_id=request.dispute_id,
         assessment_id=request.assessment_id,
@@ -703,4 +713,5 @@ def _response(request, config, status, groups, unassigned, duplicates,
         ruleset_version=config.ruleset_version,
         software_version=config.software_version,
         assessment_timestamp=request.assessment_timestamp,
+        configuration_governance=governance,
     )

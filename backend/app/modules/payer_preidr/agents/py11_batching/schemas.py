@@ -359,6 +359,13 @@ class BatchingRule(StrictModel):
 
 
 class BatchingConfig(StrictModel):
+    configuration_name: str | None = None
+    effective_date: str | None = None
+    expiration_date: str | None = None
+    approval_status: str | None = None
+    approving_authority: str | None = None
+    tenant_id: str | None = None
+    environment_scope: str | None = None
     ruleset_version: str = "py11-empty-production-v1"
     rules: list[BatchingRule] = Field(default_factory=list, max_length=100)
     allow_test_fixtures: bool = False
@@ -450,6 +457,7 @@ class IncompatibilityFinding(StrictModel):
 
 
 class BatchAssessmentResponse(StrictModel):
+    configuration_governance: dict[str, Any] | None = None
     dispute_id: str
     assessment_id: UUID
     correlation_id: str

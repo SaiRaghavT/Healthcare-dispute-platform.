@@ -7,7 +7,7 @@ from pathlib import Path
 import psycopg2
 from psycopg2.extras import Json, execute_values
 
-from .config import DB_CONFIG, BATCH_SIZE, PUF_DATA_DIR
+from .config import DB_CONFIG, BATCH_SIZE, PUF_DATA_DIR, validate_db_config
 
 
 # ============================================================
@@ -417,6 +417,7 @@ def import_csv(file_path):
 
     print("SHA-256:", file_hash)
 
+    validate_db_config(DB_CONFIG)
     conn = psycopg2.connect(**DB_CONFIG)
 
     source_id = None

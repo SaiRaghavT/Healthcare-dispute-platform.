@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from enum import StrEnum
 import math
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -261,6 +261,13 @@ class TriageRule(StrictModel):
 
 
 class PY13Config(StrictModel):
+    configuration_name: str | None = None
+    effective_date: str | None = None
+    expiration_date: str | None = None
+    approval_status: str | None = None
+    approving_authority: str | None = None
+    tenant_id: str | None = None
+    environment_scope: str | None = None
     ruleset_version: str = "py13-empty-production-v1"
     rules: list[TriageRule] = Field(default_factory=list, max_length=MAX_RULES)
     allow_test_fixtures: bool = False
@@ -298,6 +305,7 @@ class RecommendedAction(StrictModel):
 
 
 class TriageAssessmentResponse(StrictModel):
+    configuration_governance: dict[str, Any] | None = None
     dispute_id: str
     assessment_id: UUID
     correlation_id: str

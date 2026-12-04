@@ -1,0 +1,35 @@
+EXPLANATION OF BENEFITS (EOB)
+
+PAYER NAME: Demo Health Insurance
+DOCUMENT TYPE: Explanation of Benefits
+CLAIM ID: DEMO-CLAIM-2026-002
+
+MEMBER INFORMATION:
+Member ID: DEMO-MEMBER-001
+Member Name: Demo Member 001
+
+PROVIDER INFORMATION:
+Provider ID: 1234567890
+Provider Name: ABC Healthcare Demo Provider
+
+CLAIM DETAILS:
+Service Date: 2026-10-15
+Claim Status: Processed
+Claim Type: Professional
+
+FINANCIAL SUMMARY:
+Billed Amount: 1000.23
+Allowed Amount: 800.12
+Paid Amount: 700.01
+Adjustments: 50.00
+Patient Responsibility: 50.11
+Amount Paid: 700.01
+
+DIAGNOSIS INFORMATION:
+Diagnosis Code: J06.9
+
+PAYMENT INFORMATION:
+Payment Status: Paid
+Payment Method: Electronic Payment
+
+This document is a synthetic Explanation of Benefits (EOB) created for software testing and demonstration purposes only.

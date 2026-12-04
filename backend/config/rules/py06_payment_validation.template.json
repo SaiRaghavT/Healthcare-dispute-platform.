@@ -1,0 +1,52 @@
+{
+  "agent_id": "PY-06",
+  "agent_name": "Payment Validation",
+  "configuration_name": "Payer Claim-Level Payment & CARC/RARC Policy Template",
+  "configuration_version": "2026.1-TEMPLATE",
+  "effective_date": "2026-01-01",
+  "expiration_date": null,
+  "source_reference": "Internal Payer Payment Integrity & X12 CARC/RARC Policy (pending Finance/Operations approval)",
+  "approval_status": "PENDING_APPROVAL",
+  "approving_authority": "PENDING_FINANCE_AND_OPERATIONS_APPROVAL",
+  "rule_origin": "PRODUCTION",
+  "required_reviewer_role": "FINANCE_AND_OPERATIONS",
+  "scope": "TENANT_OR_ENVIRONMENT",
+  "environment_scope": "production",
+  "env_var": "PREIDR_PAYMENT_RULES_JSON",
+  "payload_key": "payment_rules",
+  "required_fields": [
+    "ruleset_id",
+    "ruleset_version",
+    "effective_date",
+    "approval_status",
+    "approving_authority",
+    "source_reference",
+    "comparison_tolerance",
+    "paid_must_not_exceed_allowed",
+    "interpret_reason_codes"
+  ],
+  "validation_rules": [
+    "Strict PY06RuleConfig validation with extra='forbid'",
+    "comparison_tolerance must be finite and non-negative",
+    "paid_must_not_exceed_allowed and interpret_reason_codes require explicit Finance/Ops approval"
+  ],
+  "pending_approval_items": [
+    "Approved payment comparison tolerance and paid_must_not_exceed_allowed policy flag",
+    "Authorization to interpret X12 CARC/RARC codes automatically"
+  ],
+  "template_payload": {
+    "ruleset_id": "PY06-PAY-TEMPLATE",
+    "ruleset_version": "2026.1-TEMPLATE",
+    "configuration_name": "Payer Claim-Level Payment & CARC/RARC Policy Template",
+    "effective_date": "2026-01-01",
+    "expiration_date": null,
+    "approval_status": "PENDING_APPROVAL",
+    "approving_authority": "PENDING_FINANCE_AND_OPERATIONS_APPROVAL",
+    "rule_origin": "PRODUCTION",
+    "required_reviewer_role": "FINANCE_AND_OPERATIONS",
+    "source_reference": "Internal Payment Integrity Charter (pending Finance/Ops sign-off)",
+    "comparison_tolerance": "0.01",
+    "paid_must_not_exceed_allowed": null,
+    "interpret_reason_codes": false
+  }
+}

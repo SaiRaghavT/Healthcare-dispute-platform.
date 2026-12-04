@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 from collections import Counter
+from datetime import timezone
 from typing import Any
 
+from ...services.rule_configuration_service import (
+    build_agent_configuration_governance,
+)
 from .rules import active_rules
 from .schemas import (ApprovalStatus, CorrectiveAction, Dimension, DimensionAssessment,
                       DimensionStatus, EvidenceStatus, FindingSeverity, PY16Request,
@@ -259,8 +263,12 @@ def assess_readiness(
         dim: ref for dim, ref in (_governed_exemptions or {}).items()
         if dim not in _MANDATORY_SAFETY_DIMENSIONS
     }
-    rules = [r for r in active_rules(config)
-             if r.approved_at is None or r.approved_at <= request.assessment_timestamp]
+    # Readiness policy date windows use the canonical UTC assessment date.
+    as_of_date = request.assessment_timestamp.astimezone(timezone.utc).date()
+    rules = [
+        r for r in active_rules(config, as_of=as_of_date)
+        if r.approved_at is None or r.approved_at <= request.assessment_timestamp
+    ]
     rule = rules[0] if len(rules) == 1 else None
     dimensions: list[DimensionAssessment] = []
     findings: list[ReadinessFinding] = []
@@ -387,7 +395,7 @@ def assess_readiness(
             miss.extend(context.missing_information)
             conf.extend(getattr(context, "conflict_codes", []) or [])
             if not conf:
-                conf.extend(w for w in context.warnings if "conflict" in w.lower())
+                conf.extend(w for w in context.warnings if "conflict" in w.lower() or "reconcil" in w.lower())
             if source_status == "CONFLICT" or conf:
                 status = DimensionStatus.CONFLICT
             elif source_status == "FAIL":
@@ -603,4 +611,15 @@ def assess_readiness(
                       "rule": rule.model_dump(mode="json") if rule else None,
                       "active_rule_count": len(rules),
                       "governed_exemptions": {k.value: v for k, v in exempt_map.items() if k in applied_exempt_dims}},
-        ruleset_version=config.ruleset_version, software_version=config.software_version)
+        ruleset_version=config.ruleset_version,
+        software_version=config.software_version,
+        configuration_governance=build_agent_configuration_governance(
+            agent_id="PY-16",
+            config_obj=config,
+            selected_rule=rule,
+            as_of=as_of_date,
+            has_active_rules=len(rules) == 1,
+            ignored_rule_ids=[r.rule_id for r in config.rules if r not in rules],
+            conflict_detected=len(rules) > 1,
+        ),
+    )
