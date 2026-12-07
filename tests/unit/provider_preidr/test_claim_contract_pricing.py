@@ -118,6 +118,7 @@ def test_shows_shared_verified_rate_without_claim_linked_contract(pricing):
     assert result.candidates == []
     assert result.verified_benchmarks == [benchmark]
     assert result.benchmark_source_names == {benchmark.source_document_id: "contract.docx"}
+    assert result.line_benchmarks[0].benchmark == benchmark
     assert result.limitations == []
     assert service.list_benchmark_sources(uuid4()) == {benchmark.source_document_id: "contract.docx"}
 

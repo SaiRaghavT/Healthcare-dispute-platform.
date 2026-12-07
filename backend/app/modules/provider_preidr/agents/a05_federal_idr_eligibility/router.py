@@ -55,11 +55,12 @@ class ReviewedClaimFacts(BaseModel):
     source_document_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
-def _owned_registered_claim(db: Session, claim_id: UUID, organization_id: UUID) -> CanonicalClaim:
-    claim = db.scalar(select(CanonicalClaim).where(
+def _owned_registered_claim(db: Session, claim_id: UUID, organization_id: UUID, *, lock: bool = False) -> CanonicalClaim:
+    statement = select(CanonicalClaim).where(
         CanonicalClaim.canonical_claim_id == claim_id,
         CanonicalClaim.provider_organization_id == organization_id,
-    ))
+    )
+    claim = db.scalar(statement.with_for_update() if lock else statement)
     if claim is None:
         raise HTTPException(status_code=404, detail="Registered claim not found.")
     return claim
@@ -84,7 +85,7 @@ def assess_workspace_eligibility(
     provider: ProviderContext = Depends(get_provider_context),
     db: Session = Depends(get_db),
 ):
-    claim = _owned_registered_claim(db, claim_id, provider.organization_id)
+    claim = _owned_registered_claim(db, claim_id, provider.organization_id, lock=True)
     if not organization_membership_allows_a02(
         db, user_id=principal.user_id, provider_organization_id=provider.organization_id, action="analysis:execute",
     ):

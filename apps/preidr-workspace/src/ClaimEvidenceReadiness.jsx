@@ -45,21 +45,69 @@ const evidenceForFinding = {
   },
 };
 const canUpload = new Set(["MISSING", "INCOMPLETE", "UNREADABLE"]);
+const categoriesByEvidenceCategory = {
+  PAYMENT: ["EOB_REMITTANCE", "DENIAL_LETTER"],
+  CONTRACT: ["PAYER_CONTRACT", "PROVIDER_CONTRACT", "FEE_SCHEDULE", "CONTRACT_AMENDMENT"],
+  CLINICAL: ["CLINICAL_RECORD", "MEDICAL_NECESSITY"],
+  CORRESPONDENCE: ["DENIAL_LETTER", "APPEAL_RESPONSE", "ADDITIONAL_SUPPORTING_EVIDENCE"],
+  QPA: ["EOB_REMITTANCE", "DENIAL_LETTER", "ADDITIONAL_SUPPORTING_EVIDENCE"],
+};
+
+function uploadSpecForFinding(finding) {
+  if (evidenceForFinding[finding.requirement_code]) return evidenceForFinding[finding.requirement_code];
+  const categories = categoriesByEvidenceCategory[finding.category]
+    || ["ADDITIONAL_SUPPORTING_EVIDENCE", "EOB_REMITTANCE", "DENIAL_LETTER"];
+  return {
+    title: `Upload ${finding.title.toLowerCase()}`,
+    categories,
+    description: finding.recommended_action || finding.explanation || "Upload a supporting document for this requirement.",
+  };
+}
 
 export default function ClaimEvidenceReadiness({ claim, payer, serviceDate, request, onUploadDocument }) {
   const [stage, setStage] = useState("INITIATION");
+  const [statusFilter, setStatusFilter] = useState("ALL");
   const [assessment, setAssessment] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function check(event) {
-    event.preventDefault();
+  async function runCheck() {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
       const query = new URLSearchParams({ stage });
       const result = await request(`/evidence-readiness/assess/claim/${claim.canonical_claim_id}?${query}`, { method: "POST" });
+      setAssessment(result);
+      setStatusFilter("ALL");
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitReview(itemsToApprove) {
+    if (busy || !itemsToApprove.length) return;
+    setBusy(true);
+    setError("");
+    try {
+      const existing = (assessment?.findings || [])
+        .filter((f) => f.status === "SATISFIED" && f.automated_status === "REQUIRES_REVIEW" && !itemsToApprove.some((item) => item.requirement_code === f.requirement_code))
+        .map((f) => ({
+          requirement_code: f.requirement_code,
+          decision: "SATISFIED",
+          source_references: f.reviewed_source_references?.length ? f.reviewed_source_references : f.matched_documents || [],
+        }));
+      const nextDecisions = itemsToApprove.map((f) => ({
+        requirement_code: f.requirement_code,
+        decision: "SATISFIED",
+        source_references: f.matched_documents || [],
+      }));
+      const result = await request(`/evidence-readiness/assess/claim/${claim.canonical_claim_id}/review`, {
+        method: "POST",
+        body: { stage, decisions: [...existing, ...nextDecisions] },
+      });
       setAssessment(result);
     } catch (failure) {
       setError(failure.message);
@@ -68,67 +116,124 @@ export default function ClaimEvidenceReadiness({ claim, payer, serviceDate, requ
     }
   }
 
-  return <section className="queue-panel claim-panel" aria-labelledby="evidence-readiness-heading">
+  function check(event) {
+    event.preventDefault();
+    runCheck();
+  }
+
+  const total = assessment?.total_requirements || 0;
+  const satisfied = assessment?.satisfied_requirements || 0;
+  const pct = total > 0 ? Math.round((satisfied / total) * 100) : 0;
+
+  return <section className="queue-panel claim-panel evidence-readiness" aria-labelledby="evidence-readiness-heading">
     <div className="claim-panel-heading">
       <h2 id="evidence-readiness-heading">Evidence readiness</h2>
+      <form className="evidence-controls" onSubmit={check}>
+        <label htmlFor="evidence-stage" className="evidence-stage-label">Stage</label>
+        <select id="evidence-stage" value={stage} disabled={busy} onChange={(event) => {
+          setStage(event.target.value);
+          setAssessment(null);
+          setError("");
+        }}>
+          {Object.entries(stages).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+        </select>
+        <button className="primary-action" type="submit" disabled={busy}>
+          {busy ? "Checking…" : assessment ? "Recheck" : "Check readiness"}
+        </button>
+      </form>
     </div>
-    <dl className="claim-kpis evidence-kpis">
-      <div><dt>Claim</dt><dd>{formatClaimId(claim.external_claim_id || claim.source_claim_id) || claim.canonical_claim_id}</dd></div>
-      <div><dt>Payer</dt><dd>{payer || "Unavailable"}</dd></div>
-      <div><dt>Service date</dt><dd>{serviceDate}</dd></div>
-    </dl>
-    <form className="claim-action-form" onSubmit={check}>
-      <label htmlFor="evidence-stage">Assessment stage</label>
-      <select id="evidence-stage" value={stage} disabled={busy} onChange={(event) => {
-        setStage(event.target.value);
-        setAssessment(null);
-        setError("");
-      }}>
-        {Object.entries(stages).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-      </select>
-      <button className="primary-action" type="submit" disabled={busy}>
-        {busy ? "Checking evidence…" : assessment ? "Recheck evidence" : "Check evidence readiness"}
-      </button>
-    </form>
-    {busy && <p role="status">Checking the evidence linked to this claim…</p>}
-    {error && <p className="error" role="alert">{error}{assessment && " The previous assessment is shown below."}</p>}
-    {assessment && <div className="intake-result">
-      <p role="status"><strong>{label(assessment.readiness_status)}</strong> · {stages[assessment.stage]} · Checklist v{assessment.checklist_version}</p>
-      <p>Last checked {timestamp.format(new Date(assessment.assessed_at))}. Recheck after adding or reviewing documents.</p>
-      <dl className="claim-kpis evidence-kpis">
-        <div><dt>Satisfied</dt><dd>{assessment.satisfied_requirements}</dd></div>
-        <div><dt>Missing</dt><dd>{assessment.missing_requirements}</dd></div>
-        <div><dt>Incomplete</dt><dd>{assessment.incomplete_requirements}</dd></div>
-        <div><dt>Require review</dt><dd>{assessment.review_required_count}</dd></div>
-      </dl>
-      <h3>Evidence checklist</h3>
-      {assessment.findings.length ? <div className="queue-table" tabIndex={0} role="region" aria-label="Evidence checklist">
-        <table>
-          <thead><tr>{["Requirement", "Status", "Finding", "Next action"].map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
-          <tbody>{assessment.findings.map((finding) => {
-            const evidence = evidenceForFinding[finding.requirement_code];
-            return <tr key={finding.requirement_code}>
-            <th scope="row">{finding.title}{finding.is_mandatory && <small>Required</small>}</th>
-            <td>{label(finding.status)}</td>
-            <td>{finding.explanation}</td>
-            <td>{finding.recommended_action || "—"}
-              {evidence && canUpload.has(finding.status) && <div><button type="button" className="primary-action evidence-upload-action" disabled={busy}
-                onClick={() => onUploadDocument(evidence)}>{evidence.title}</button></div>}
-            </td>
-          </tr>;
-          })}</tbody>
-        </table>
-      </div> : <p>No checklist findings were returned.</p>}
-      {assessment.document_processing_findings.length > 0 && <>
-        <h3>Document processing findings</h3>
-        <ul>{assessment.document_processing_findings.map((finding) => <li key={finding.document_id}>
-          <strong>{finding.file_name || finding.document_id}</strong> · {label(finding.processing_status)}. {finding.explanation}
-        </li>)}</ul>
-      </>}
-      {assessment.limitations.length > 0 && <>
-        <h3>Assessment limitations</h3>
-        <ul>{assessment.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
-      </>}
+    {!assessment && !busy && !error && <p className="evidence-subtitle">Select an IDR stage and click <strong>Check readiness</strong> to see which supporting documents are ready or missing.</p>}
+    {busy && <p role="status">Checking linked documents…</p>}
+    {error && <p className="error" role="alert">{error}{assessment && " Showing previous result."}</p>}
+    {assessment && <div className="evidence-result">
+      <div className="evidence-banner" data-readiness={assessment.readiness_status}>
+        <div className="evidence-banner-top">
+          <div>
+            <span className="evidence-status-pill" data-readiness={assessment.readiness_status}>{label(assessment.readiness_status)}</span>
+            <strong className="evidence-banner-title">{satisfied} of {total} ready ({pct}%)</strong>
+          </div>
+          <div className="evidence-banner-actions">
+            <span className="evidence-banner-meta">
+              {assessment.missing_requirements > 0 && `${assessment.missing_requirements} missing`}
+              {assessment.missing_requirements > 0 && assessment.review_required_count > 0 && " · "}
+              {assessment.review_required_count > 0 && `${assessment.review_required_count} to review`}
+            </span>
+            {assessment.review_required_count > 0 && <button type="button" className="primary-action" disabled={busy}
+              onClick={() => submitReview(assessment.findings.filter((f) => f.status === "REQUIRES_REVIEW"))}>
+              {busy ? "Saving…" : `Confirm all (${assessment.review_required_count})`}
+            </button>}
+          </div>
+        </div>
+        <div className="evidence-progress" aria-hidden="true">
+          <span style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+      {assessment.findings.length ? (() => {
+        const visible = assessment.findings.filter((finding) =>
+          statusFilter === "ALL" || finding.status === statusFilter || (statusFilter === "INCOMPLETE" && finding.status === "UNREADABLE"));
+        const groups = stage === "INITIATION" ? [
+          { title: "Open Negotiation Notice", items: visible.filter((f) => f.requirement_code.startsWith("OPEN_NEGOTIATION_")) },
+          { title: "Federal IDR Initiation Notice", items: visible.filter((f) => !f.requirement_code.startsWith("OPEN_NEGOTIATION_")) },
+        ].filter((g) => g.items.length > 0) : [{ title: "Checklist", items: visible }];
+
+        return <div className="evidence-groups">
+          {groups.map((group, groupIndex) => {
+            const groupReady = group.items.filter((i) => i.status === "SATISFIED").length;
+            return <details key={group.title} className="evidence-group" open={groupIndex === 0}>
+              <summary className="evidence-group-title">
+                <span>{group.title}</span>
+                <small>{groupReady} of {group.items.length} ready</small>
+              </summary>
+              <ul className="evidence-checklist">
+                {group.items.map((finding) => {
+                  const evidence = canUpload.has(finding.status) ? uploadSpecForFinding(finding) : null;
+                  const rawRefs = finding.matched_documents?.length ? finding.matched_documents : finding.reviewed_source_references || [];
+                  const seen = new Set();
+                  const refs = rawRefs.filter((ref) => {
+                    const snippet = (ref.source_text || "").trim();
+                    if (!snippet || /^LLM_[A-Z_]+$/.test(snippet)) return false;
+                    const key = `${ref.document_id}:${ref.page_number || ""}:${snippet.slice(0, 40)}`;
+                    if (seen.has(key)) return false;
+                    seen.add(key);
+                    return true;
+                  });
+                  return <li key={finding.requirement_code} className="evidence-item" data-status={finding.status}>
+                    <div className="evidence-item-main">
+                      <details className="evidence-item-details">
+                        <summary>
+                          <strong>{finding.title}</strong>
+                          {finding.blocks_readiness && finding.status !== "SATISFIED" && <span className="evidence-tag" data-kind="blocker">Blocker</span>}
+                        </summary>
+                        <div className="evidence-item-more">
+                          <p>{finding.explanation}</p>
+                          {finding.cms_source_title && <p>
+                            <strong>Rule:</strong> {finding.cms_source_url
+                              ? <a href={finding.cms_source_url} target="_blank" rel="noreferrer">{finding.cms_source_title}{finding.cms_source_section ? ` · ${finding.cms_source_section}` : ""}</a>
+                              : `${finding.cms_source_title}${finding.cms_source_section ? ` · ${finding.cms_source_section}` : ""}`}
+                          </p>}
+                          {refs.length > 0 && <ul className="evidence-refs">
+                            {refs.map((ref, idx) => <li key={`${ref.document_id}-${idx}`}>
+                              {ref.page_number ? `Page ${ref.page_number}` : "Matched document"}
+                              {ref.source_text ? ` — “${ref.source_text.slice(0, 110)}${ref.source_text.length > 110 ? "…" : ""}”` : ""}
+                            </li>)}
+                          </ul>}
+                        </div>
+                      </details>
+                      <div className="evidence-item-right">
+                        <span className="evidence-finding-pill" data-status={finding.status}>{label(finding.status)}</span>
+                        {finding.status === "REQUIRES_REVIEW" && <button type="button" className="evidence-approve-btn" disabled={busy}
+                          onClick={() => submitReview([finding])}>Confirm</button>}
+                        {evidence && <button type="button" className="claim-upload-button" disabled={busy}
+                          onClick={() => onUploadDocument({ ...evidence, onUploaded: () => runCheck() })}>Upload</button>}
+                      </div>
+                    </div>
+                  </li>;
+                })}
+              </ul>
+            </details>;
+          })}
+        </div>;
+      })() : <p>No checklist items were returned.</p>}
     </div>}
   </section>;
 }

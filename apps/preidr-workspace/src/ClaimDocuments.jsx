@@ -19,7 +19,7 @@ const label = (value) => value?.replaceAll("_", " ").toLowerCase() || "Unavailab
 const uploadedDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
 const documentCategory = (document) => categories.find(([code]) => code === document.document_type)?.[1] || label(document.document_type);
 
-export default function ClaimDocuments({ claim, request, onOpenPricing, uploadContext, onUploadClose, onUploaded }) {
+export default function ClaimDocuments({ claim, request, onOpenPricing, uploadContext, onUploadClose, onUploaded, onContractExtracted }) {
   const [documents, setDocuments] = useState(null);
   const [contractSources, setContractSources] = useState(null);
   const [sourceError, setSourceError] = useState("");
@@ -30,6 +30,7 @@ export default function ClaimDocuments({ claim, request, onOpenPricing, uploadCo
   const [category, setCategory] = useState(fixedCategory ? categoryOptions[0][0] : "");
   const [uploadError, setUploadError] = useState("");
   const [newDocument, setNewDocument] = useState(null);
+  const [uploadedDocument, setUploadedDocument] = useState(null);
   const [processing, setProcessing] = useState({});
   const [review, setReview] = useState(null);
   const [reviewError, setReviewError] = useState("");
@@ -47,11 +48,10 @@ export default function ClaimDocuments({ claim, request, onOpenPricing, uploadCo
   }, [request, claimPath]);
 
   useEffect(() => {
-    if (uploadContext) return;
     const controller = new AbortController();
     load(controller.signal).catch((failure) => { if (!controller.signal.aborted) setError(failure.message); });
     return () => controller.abort();
-  }, [load, uploadContext]);
+  }, [load]);
 
   useEffect(() => {
     if (uploadContext) return;
@@ -80,6 +80,8 @@ export default function ClaimDocuments({ claim, request, onOpenPricing, uploadCo
     setFile(null);
     setCategory("");
     setUploadError("");
+    setUploadedDocument(null);
+    setReview(null);
     onUploadClose?.();
   }
 
@@ -96,8 +98,12 @@ export default function ClaimDocuments({ claim, request, onOpenPricing, uploadCo
     try {
       const result = await request(claimPath, { method: "POST", body });
       onUploaded?.(result);
-      closeUpload();
-      if (uploadContext) return;
+      setUploadedDocument({
+        ...result,
+        document_name: result.document_name || file.name,
+        document_type: result.document_type || category,
+        mime_type: result.mime_type || file.type || (/\.pdf$/i.test(file.name) ? "application/pdf" : ""),
+      });
       setNewDocument(result.is_duplicate ? null : result.document_id);
       setNotice(result.is_duplicate ? "This document is already linked to the claim." : "Document uploaded.");
       await load().catch((failure) => setError(failure.message));
@@ -130,12 +136,17 @@ export default function ClaimDocuments({ claim, request, onOpenPricing, uploadCo
 
   async function processDocument(document) {
     if (busy || extraction(document)?.processing_status === "PROCESSING") return;
+    setUpload(true);
     setReview(document);
     setReviewError("");
     setBusy("process");
     try {
       const { result } = await request("/document-intelligence/process/" + document.document_id, { method: "POST" });
       setProcessing((previous) => ({ ...previous, [document.document_id]: result }));
+      if (["CONTRACT_DOCUMENT", "CONTRACT", "PROVIDER_CONTRACT", "CONTRACT_AMENDMENT"].includes(document.document_type) &&
+          ["COMPLETED", "PARTIAL"].includes(result.processing_status)) {
+        onContractExtracted?.();
+      }
     } catch (failure) {
       setReviewError(failure.message);
       try {
@@ -154,8 +165,14 @@ export default function ClaimDocuments({ claim, request, onOpenPricing, uploadCo
   }
 
   const reviewedDocument = documents?.find(({ document_id }) => document_id === review?.document_id) || review;
+  const savedDocuments = documents?.filter((document) => !allowedCategories ||
+    allowedCategories.includes(document.document_type));
   const uploadedIds = new Set(documents?.map(({ document_id }) => document_id));
   const sharedSources = documents && Object.entries(contractSources || {}).filter(([id]) => !uploadedIds.has(id));
+  const uploadHeading = <div className="claim-panel-heading document-upload-heading">
+    <h2 id="document-drawer-title">{uploadContext?.title || "Upload document"}</h2>
+    <button className="text-action document-close" type="button" aria-label="Close upload drawer" onClick={closeUpload} disabled={Boolean(busy)}>×</button>
+  </div>;
 
   return <>
     {!uploadContext && <>
@@ -178,7 +195,7 @@ export default function ClaimDocuments({ claim, request, onOpenPricing, uploadCo
                   <td><span className={`claim-badge document-processing ${status.toLowerCase()}`}>{label(status)}</span></td>
                   <td><div className="document-row-actions">
                     <div>
-                      {status !== "NOT_PROCESSED" && <button className="text-action" type="button" disabled={Boolean(busy)} onClick={() => { setReviewError(""); setReview(document); }}>
+                      {status !== "NOT_PROCESSED" && <button className="text-action" type="button" disabled={Boolean(busy)} onClick={() => { setReviewError(""); setReview(document); setUpload(true); }}>
                         {status === "FAILED" ? "View failure details" : status === "PROCESSING" ? "View processing status" : "Review extraction"}
                       </button>}
                       {(status === "FAILED" || status === "PARTIAL" || status === "NOT_PROCESSED") && <button className="text-action" type="button" disabled={Boolean(busy)} onClick={() => processDocument(document)}>
@@ -212,23 +229,66 @@ export default function ClaimDocuments({ claim, request, onOpenPricing, uploadCo
         </li>)}</ul>
       </>}
     </section>}
-    {reviewedDocument && <DocumentReview key={reviewedDocument.document_id} document={reviewedDocument} category={documentCategory(reviewedDocument)}
-      result={extraction(reviewedDocument)} working={busy === "process"} error={reviewError} request={request}
-      onClose={() => setReview(null)} onRetry={() => processDocument(reviewedDocument)} onOpenPricing={onOpenPricing}/>}
     </>}
-    {upload && <dialog className="document-drawer" ref={drawer} aria-labelledby="document-drawer-title" onCancel={(event) => {
+    {upload && <dialog className={review ? "document-drawer document-upload-drawer document-extraction-drawer" : "document-drawer document-upload-drawer"} ref={drawer} aria-labelledby="document-drawer-title" onCancel={(event) => {
       event.preventDefault();
       if (!busy) closeUpload();
     }}>
-      <form className="claim-action-form document-upload" onSubmit={submit} aria-busy={busy === "upload"}>
+      {uploadedDocument || review ? <>
         <div className="document-drawer-body">
-          <div className="claim-panel-heading">
-            <h2 id="document-drawer-title">{uploadContext?.title || "Upload document"}</h2>
-            <button className="text-action document-close" type="button" aria-label="Close upload drawer" onClick={closeUpload} disabled={Boolean(busy)}>×</button>
-          </div>
+          {uploadHeading}
+          {uploadedDocument && <>
+            <p role="status">{uploadedDocument.is_duplicate ? "This file is already linked to the claim." : "Document uploaded and linked to the claim."}</p>
+            <p>{uploadedDocument.document_name}</p>
+          </>}
+          <button className="text-action" type="button" aria-expanded={Boolean(review)} aria-controls={review ? "upload-extraction" : undefined} disabled={Boolean(busy)} onClick={() => {
+            if (review) {
+              setReview(null);
+            } else if (extraction(uploadedDocument)) {
+              setReviewError("");
+              setReview(uploadedDocument);
+            } else {
+              processDocument(uploadedDocument);
+            }
+          }}>{review ? "Hide extraction" : extraction(uploadedDocument) ? "View extraction" : "Extract details"}</button>
+        </div>
+        {review && <div id="upload-extraction"><DocumentReview key={reviewedDocument.document_id} document={reviewedDocument} category={documentCategory(reviewedDocument)}
+          result={extraction(reviewedDocument)} working={busy === "process"} error={reviewError} request={request}
+          onRetry={() => processDocument(reviewedDocument)} onClose={closeUpload} onOpenPricing={onOpenPricing} /></div>}
+        <div className="document-drawer-actions">
+          <button type="button" onClick={closeUpload} disabled={Boolean(busy)}>Done</button>
+        </div>
+      </> : <form className="claim-action-form document-upload" onSubmit={submit} aria-busy={busy === "upload"}>
+        <div className="document-drawer-body">
+          {uploadHeading}
           <p>{uploadContext?.description || "Add a document to this claim for processing and evidence review."}</p>
+          {error && <div role="alert">
+            <p>{error}</p>
+            <button type="button" onClick={retryList} disabled={Boolean(busy)}>Retry saved documents</button>
+          </div>}
+          {!documents && !error && <p role="status">Loading saved documents...</p>}
+          {savedDocuments?.length > 0 && <section className="saved-documents" aria-labelledby="saved-documents-title">
+            <h3 id="saved-documents-title">Saved documents</h3>
+            <ul>{savedDocuments.map((document) => <li className="document-file-row" key={document.document_id}>
+              <div className="saved-document-info">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                  <path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6" />
+                </svg>
+                <div><strong>{document.document_name}</strong><small>{documentCategory(document)}</small></div>
+              </div>
+              <button className="saved-document-action" type="button" disabled={Boolean(busy)}
+                aria-label={`${extraction(document) ? "View extraction for" : "Extract details from"} ${document.document_name}`} onClick={() => {
+                if (!extraction(document)) {
+                  processDocument(document);
+                  return;
+                }
+                setReviewError("");
+                setReview(document);
+              }}>{extraction(document) ? "View extraction" : "Extract details"}</button>
+            </li>)}</ul>
+          </section>}
           <div className="document-field">
-            <strong>Linked claim</strong>
+              <strong className="document-field-label">Linked claim</strong>
             <div className="document-claim-context"><strong>{formatClaimId(claim.external_claim_id || claim.source_claim_id)}</strong><span className="claim-badge completed">Intake validated</span></div>
           </div>
           <div className="document-field">
@@ -254,7 +314,7 @@ export default function ClaimDocuments({ claim, request, onOpenPricing, uploadCo
             {invalidFile && <p className="error" role="alert">Choose a supported, non-empty file up to 25 MB.</p>}
           </div>
           <div className="document-field">
-            {fixedCategory ? <div><strong>Category</strong><p>{categoryOptions[0][1]}</p></div> : <>
+            {fixedCategory ? <><strong className="document-field-label">Category</strong><p className="document-category-value">{categoryOptions[0][1]}</p></> : <>
             <label htmlFor="document-type">Category <span aria-hidden="true">*</span></label>
             <select id="document-type" value={category} required disabled={Boolean(busy)} onChange={(event) => setCategory(event.target.value)}>
               <option value="" disabled>Select a category</option>
@@ -272,7 +332,7 @@ export default function ClaimDocuments({ claim, request, onOpenPricing, uploadCo
           <button type="button" onClick={closeUpload} disabled={Boolean(busy)}>Cancel</button>
           <button className="primary-action" type="submit" disabled={!file || !category || Boolean(invalidFile) || Boolean(busy)}>{busy === "upload" ? "Uploading..." : "Upload document"}</button>
         </div>
-      </form>
+      </form>}
     </dialog>}
   </>;
 }

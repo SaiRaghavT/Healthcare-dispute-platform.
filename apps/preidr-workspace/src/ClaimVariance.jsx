@@ -4,10 +4,9 @@ import { formatClaimId } from "./claimDisplay.js";
 import ClaimPricingVisual from "./ClaimPricingVisual.jsx";
 import PaymentVariance from "./PaymentVariance.jsx";
 
-const pricingTab = "Contract & Pricing";
-const varianceTab = "Payment Variance";
-const tabs = [pricingTab, varianceTab];
-
+const contractTab = "Contract & Pricing";
+const paymentTab = "Payment Variance";
+const tabs = [contractTab, paymentTab];
 const sourceTypes = ["PAYER_CONTRACT", "PROVIDER_CONTRACT", "CONTRACT_AMENDMENT", "OTHER_VERIFIED_CONTRACT"];
 
 function humanize(value) {
@@ -24,6 +23,13 @@ function matchingCodes(passage, serviceCodes) {
     const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, "i").test(passage);
   });
+}
+
+function codes(adjustments = []) {
+  return {
+    carc_codes: [...new Set(adjustments.filter((item) => item.carc).map(({ group_code, carc }) => group_code ? `${group_code}-${carc}` : String(carc)))],
+    rarc_codes: [...new Set(adjustments.flatMap(({ rarc_codes, rarc }) => [...(rarc_codes || []), rarc]).filter(Boolean))],
+  };
 }
 
 function DetailsList({ title, items }) {
@@ -116,9 +122,8 @@ function BenchmarkForm({ candidate, benchmark, confirmPayerScope, documentRun, p
   </dialog>;
 }
 
-export default function ClaimVariance({ claim, analysis, activeRemittance, payerName, providerName, serviceDate, claimLines, request, tab = pricingTab, onSelectTab, onGoToStage1, onOpenPathway, onUploadDocument, documentRevision }) {
+export default function ClaimVariance({ claim, analysis, activeRemittance, payerName, providerName, serviceDate, claimLines, request, tab, onSelectTab, onGoToStage1, onOpenDocuments, onUploadDocument, documentRevision }) {
   const [saved, setSaved] = useState(null);
-  const [paymentSaved, setPaymentSaved] = useState(null);
   const [denialSaved, setDenialSaved] = useState(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -133,10 +138,9 @@ export default function ClaimVariance({ claim, analysis, activeRemittance, payer
   const denialPath = `/carc-rarc/canonical-claims/${claim.canonical_claim_id}`;
   const candidatesPath = disputeId && `/contract-pricing/candidates?dispute_id=${disputeId}`;
   const claimPricingPath = `/contract-pricing/canonical-claims/${claim.canonical_claim_id}`;
-  const scanningClaim = !disputeId;
-  const path = tab === pricingTab ? candidatesPath || claimPricingPath + "/analyze" : null;
-  const historyPath = paymentPath && paymentPath + "/history";
-  const paymentHistory = paymentSaved?.path === historyPath ? paymentSaved : null;
+  const scanningClaim = tab === contractTab && !disputeId;
+  const path = tab === paymentTab ? paymentPath && paymentPath + "/history"
+    : candidatesPath || claimPricingPath + "/analyze";
   const current = saved?.path === path ? saved : null;
   const loading = Boolean(path && !current);
   const result = current?.data;
@@ -161,17 +165,7 @@ export default function ClaimVariance({ claim, analysis, activeRemittance, payer
   }, [path, refresh, request, scanningClaim, documentRevision]);
 
   useEffect(() => {
-    if (!historyPath) return;
-    const controller = new AbortController();
-    request(historyPath, { signal: controller.signal }).then((data) => {
-      if (!controller.signal.aborted) setPaymentSaved({ path: historyPath, data });
-    }).catch((error) => {
-      if (!controller.signal.aborted) setPaymentSaved({ path: historyPath, error: error.message });
-    });
-    return () => controller.abort();
-  }, [historyPath, refresh, request]);
-
-  useEffect(() => {
+    if (tab !== paymentTab) return;
     const controller = new AbortController();
     const latestDenialPath = denialPath + "/latest";
     request(latestDenialPath, { signal: controller.signal }).then((data) => {
@@ -182,30 +176,32 @@ export default function ClaimVariance({ claim, analysis, activeRemittance, payer
       setDenialSaved(notFound ? { path: latestDenialPath, data: null } : { path: latestDenialPath, error: error.message });
     });
     return () => controller.abort();
-  }, [denialPath, refresh, request]);
+  }, [tab, denialPath, refresh, request]);
 
   function reload() {
     setSaved(null);
-    setPaymentSaved(null);
     setDenialSaved(null);
     setRefresh((previous) => previous + 1);
   }
 
   function uploadPricing() {
     onUploadDocument({
-      title: "Upload contract or fee schedule", category: "CONTRACT_DOCUMENT",
+      title: "Upload contract or fee schedule",
+      category: "CONTRACT_DOCUMENT",
       description: "Choose the agreement or fee schedule showing the allowed rate, applicable payer and provider, and effective dates.",
     });
   }
 
   function selectTab(next) {
+    if (next === tab) return;
+    setSaved(null);
     setActionError("");
     setCandidate(null);
     onSelectTab(next);
   }
 
-  async function act(action, area = "pricing") {
-    setBusy(area);
+  async function act(action) {
+    setBusy(true);
     setActionError("");
     try {
       await action();
@@ -257,7 +253,7 @@ export default function ClaimVariance({ claim, analysis, activeRemittance, payer
   const rawDenialCodes = [
     ...(denial?.claim_level_codes || [])
       .filter((code) => !lineCodeKeys.has(`${code.code_type}:${code.code}`))
-      .map((code) => ({ scope: "Remittance", code })),
+      .map((code) => ({ scope: "Claim", code })),
     ...lineDenialCodes,
   ];
   const denialCodes = [];
@@ -273,38 +269,41 @@ export default function ClaimVariance({ claim, analysis, activeRemittance, payer
   }
 
   return <>
-    <nav className="claim-tabs" aria-label="Variance and root cause">
-      {tabs.map((name) => <button key={name} type="button" aria-pressed={tab === name}
-        disabled={Boolean(busy) || Boolean(candidate)} onClick={() => selectTab(name)}>{name}</button>)}
-    </nav>
+    <div className="variance-tab-row">
+      <nav className="claim-tabs" aria-label="Variance and root cause">
+        {tabs.map((name) => <button key={name} type="button" aria-pressed={tab === name} disabled={busy} onClick={() => selectTab(name)}>{name}</button>)}
+      </nav>
+      {tab === contractTab && <button className="claim-upload-button variance-upload" type="button" disabled={Boolean(busy) || Boolean(candidate)} onClick={uploadPricing}>Upload</button>}
+    </div>
     {actionError && !candidate && <p className="error" role="alert">{actionError}</p>}
-    <div hidden={tab !== varianceTab}>
-    {paymentHistory?.error && <p className="error" role="alert">{paymentHistory.error} <button type="button" disabled={busy} onClick={reload}>Retry</button></p>}
+    {loading && <p role="status">{scanningClaim ? "Checking linked contract documents…" : "Loading saved results…"}</p>}
+    {current?.error && <p className="error" role="alert">{current.error} <button type="button" disabled={busy} onClick={reload}>Retry</button></p>}
+
+    {tab === paymentTab && <>
       <PaymentVariance key={analysisId} analysis={analysis} analysisId={analysisId}
-        assessments={paymentHistory?.data?.items} claimLines={claimLines} loading={Boolean(historyPath && !paymentHistory)} loadFailed={Boolean(paymentHistory?.error)}
-        running={busy === "payment"} blocked={Boolean(busy)} onOpenAnalysis={onGoToStage1} onOpenPricing={() => selectTab(pricingTab)}
-        onOpenPathway={onOpenPathway}
+        assessments={result?.items} claimLines={claimLines} loading={loading} loadFailed={Boolean(current?.error)}
         pricingVerifiedAt={pricingVerifiedAt}
+        running={busy} onOpenAnalysis={onGoToStage1} onOpenPricing={() => selectTab(contractTab)}
         onRun={() => act(async () => {
           await request(paymentPath, { method: "POST", body: {} });
           reload();
-        }, "payment")} />
+        })} />
       <section className="queue-panel claim-panel" aria-label="Denial and adjustment reasons">
         <div className="claim-panel-heading">
-          <h2>Denial &amp; adjustment reasons (A04)</h2>
-          <button className="primary-action" type="button" disabled={busy || !activeRemittance} onClick={() => act(async () => {
-            await request(denialPath, { method: "POST" });
-            reload();
-          }, "denial")}>{busy === "denial" ? "Interpreting…" : denial ? "Re-interpret codes" : "Interpret CARC/RARC"}</button>
+          <h2>Denial &amp; adjustment reasons</h2>
+          <div className="claim-panel-actions">
+            <button className="claim-upload-button" type="button" disabled={busy} aria-label="Upload payer denial or appeal response" onClick={() => onUploadDocument({
+              title: "Upload payer denial or appeal response", categories: ["DENIAL_LETTER", "APPEAL_RESPONSE", "ADDITIONAL_SUPPORTING_EVIDENCE"],
+              description: "Choose the payer letter or portal notice that identifies this claim and states why the payer denied or adjusted the payment.",
+            })}>Upload</button>
+            <button className="primary-action" type="button" disabled={busy || !activeRemittance} onClick={() => act(async () => {
+              await request(denialPath, { method: "POST" });
+              reload();
+            })}>{busy ? "Interpreting…" : denial ? "Re-interpret codes" : "Interpret CARC/RARC"}</button>
+          </div>
         </div>
-        <p>{activeRemittance ? "Interpret the adjustment and remark codes from the linked remittance." : "Link an accepted remittance in Stage 1 to interpret its codes."}</p>
-        <p>If the remittance leaves the reason unclear, add the payer’s denial letter or appeal response for this claim.</p>
-        <button className="primary-action evidence-upload-action" type="button" disabled={busy} onClick={() => onUploadDocument({
-          title: "Upload payer denial or appeal response", categories: ["DENIAL_LETTER", "APPEAL_RESPONSE", "ADDITIONAL_SUPPORTING_EVIDENCE"],
-          description: "Choose the payer letter or portal notice that identifies this claim and states why the payer denied or adjusted the payment.",
-        })}>Upload payer denial or appeal response</button>
+        <p>{activeRemittance ? "Interpret the adjustment and remark codes from the linked remittance." : "Link an accepted remittance in Stage 1 to interpret its codes."} If the remittance leaves the reason unclear, upload the payer’s denial letter or appeal response for this claim.</p>
         {denialSaved?.error && <p className="error" role="alert">{denialSaved.error}</p>}
-        {denialSaved && !denialSaved.error && !denial && <p>Click <strong>Explain adjustment reasons</strong> to see why the payer reduced payment and what to submit to recover the underpayment.</p>}
         {denial && <>
           {denial.primary_disallowance_reason && <p className="denial-summary"><strong>Main reason:</strong> {denial.primary_disallowance_reason}</p>}
           {denialCodes.length ? <div className="queue-table denial-codes-table" tabIndex={0} role="region" aria-label="Adjustment and recovery steps">
@@ -339,43 +338,40 @@ export default function ClaimVariance({ claim, analysis, activeRemittance, payer
           </div> : <p>No adjustment or denial codes were recorded on this remittance.</p>}
         </>}
       </section>
-    </div>
+    </>}
 
-    {tab === pricingTab && <section className="claim-summary" aria-label="Claim details">
+    {tab === contractTab && <section className="claim-summary" aria-label="Claim details">
       <dl className="claim-kpis">
         {!scanningClaim && <div><dt>Claim</dt><dd>{formatClaimId(claim.external_claim_id || claim.source_claim_id) || claim.canonical_claim_id}</dd></div>}
         <div><dt>Payer</dt><dd>{payerName || "Unavailable"}</dd></div>
         <div><dt>Provider</dt><dd>{providerName || "Unavailable"}</dd></div>
-        <div><dt>Service date</dt><dd>{serviceDate}</dd></div>
+        <div><dt>Encounter date</dt><dd>{serviceDate}</dd></div>
       </dl>
     </section>}
-    {tab === pricingTab && <section className="queue-panel claim-panel contract-pricing" aria-label="Contract and pricing">
-      {loading && <p role="status">Checking linked pricing sources?</p>}
-      {current?.error && <p className="error" role="alert">{current.error} <button type="button" disabled={busy} onClick={reload}>Retry</button></p>}
+    {tab === contractTab && <section className="queue-panel claim-panel contract-pricing" aria-label="Contract and pricing">
       <div className="claim-panel-heading">
         <h2>Contract &amp; Pricing</h2>
-        <button className="primary-action" type="button" disabled={busy || loading || Boolean(candidate)} onClick={() => act(async () => {
+        <button className="contract-pricing-refresh" type="button" disabled={busy || loading || Boolean(candidate)} onClick={() => act(async () => {
           if (disputeId) {
             await request("/contract-pricing/analyze", { method: "POST", body: { dispute_id: disputeId } });
             reload();
           } else reload();
-        })}>{busy === "pricing" && !candidate ? "Working…" : result ? "Find pricing candidates again" : "Find pricing candidates"}</button>
+        })}>{busy && !candidate ? "Working…" : result ? "Find pricing candidates again" : "Find pricing candidates"}</button>
       </div>
-      <button className="primary-action evidence-upload-action" type="button" disabled={busy} onClick={uploadPricing}>Upload contract or fee schedule</button>
       {scanningClaim && result && <ClaimPricingVisual lineBenchmarks={lineBenchmarks} claimLines={claimLines}
-        analysis={analysis} rateRows={rateRows} verifiedBenchmarks={verifiedBenchmarks}
-        busy={busy} onReview={openCandidate} onUploadPricing={uploadPricing} />}
-      {result && !rateRows.length && !lineBenchmarks.length && !verifiedBenchmarks.length && <div className="contract-empty">
-        <h3>Pricing benchmark unavailable</h3>
-        <p>To calculate a payment variance, upload the applicable contract or fee schedule showing the expected rate for this service and date.</p>
-        <DetailsList title="Pricing search details" items={result.limitations} />
-        <button className="text-action" type="button" onClick={() => selectTab(varianceTab)}>Open Payment Variance</button>
-        <button className="text-action" type="button" onClick={onOpenPathway}>Continue to Pathway &amp; Evidence</button>
+        analysis={analysis} rateRows={rateRows} verifiedBenchmarks={verifiedBenchmarks} sourceNames={result.benchmark_source_names}
+        busy={busy} onReview={openCandidate} onOpenDocuments={onOpenDocuments} onUploadPricing={uploadPricing} />}
+      {result && !rateRows.length && !lineBenchmarks.length && <div className="queue-panel claim-panel contract-empty">
+        <h3>No rates found in the linked documents</h3>
+        <p>{result.limitations?.[0] || "Check that the contract states an amount for the service line, then search again."}</p>
+        <button className="text-action" type="button" disabled={busy} onClick={onOpenDocuments}>Go to Documents</button>
       </div>}
       {!scanningClaim && verifiedBenchmarks.length > 0 && <div className="queue-panel claim-panel contract-verified">
         {verifiedBenchmarks.map((benchmark) => <p key={benchmark.benchmark_id} role="status">
           <strong>{benchmark.expected_amount_basis?.trim().toUpperCase() === "PER_SERVICE_LINE" ? "Verified benchmark" : "Historical benchmark · unsupported amount basis"}</strong> · {benchmark.service_code} · {money(benchmark.expected_allowed_amount, benchmark.currency)} · Effective {benchmark.effective_from}
         </p>)}
+        {verifiedBenchmarks.some((benchmark) => benchmark.expected_amount_basis?.trim().toUpperCase() !== "PER_SERVICE_LINE") &&
+          <button className="text-action" type="button" onClick={uploadPricing}>Upload a whole-line contract source</button>}
       </div>}
       {!scanningClaim && rateRows.length > 0 && <div className="queue-table contract-candidates-table" tabIndex={0} role="region" aria-label="Pricing candidates">
         <table>
@@ -414,16 +410,20 @@ export default function ClaimVariance({ claim, analysis, activeRemittance, payer
         setActionError("");
       }} onVerify={(values) => act(async () => {
         if (disputeId) {
-          const response = await request("/contract-pricing/benchmarks/verify", { method: "POST", body: {
-            ...values, dispute_id: disputeId, candidate_id: candidate.candidate_id,
-          } });
+          const response = await request("/contract-pricing/benchmarks/verify", {
+            method: "POST", body: {
+              ...values, dispute_id: disputeId, candidate_id: candidate.candidate_id,
+            }
+          });
           setVerifiedBenchmark(response.benchmark);
           reload();
         } else {
-          const benchmark = await request(claimPricingPath + "/benchmarks/verify", { method: "POST", body: {
-            ...values, source_document_id: candidate.document_id, candidate_id: candidate.candidate_id,
-            ...(modifyingBenchmark ? { supersedes_version: modifyingBenchmark.benchmark_version } : {}),
-          } });
+          const benchmark = await request(claimPricingPath + "/benchmarks/verify", {
+            method: "POST", body: {
+              ...values, source_document_id: candidate.document_id, candidate_id: candidate.candidate_id,
+              ...(modifyingBenchmark ? { supersedes_version: modifyingBenchmark.benchmark_version } : {}),
+            }
+          });
           setPricingVerifiedAt((current) => Math.max(current, Date.parse(benchmark.verified_at) || 0));
           reload();
         }

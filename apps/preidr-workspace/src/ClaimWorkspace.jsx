@@ -4,9 +4,15 @@ import ClaimDocuments from "./ClaimDocuments.jsx";
 import ClaimPathway from "./ClaimPathway.jsx";
 import ClaimVariance from "./ClaimVariance.jsx";
 import { adjustmentTotal, minorDecimal, remittanceSummary } from "./remittanceBreakdown.js";
-import { claimStages } from "./workspaceRoutes.js";
 
 const api = "/api/v1/provider-preidr";
+const stages = [
+  { id: "intake", label: "1. Claim & Analysis" },
+  { id: "variance", label: "2. Variance & Root Cause" },
+  { id: "pathway", label: "3. Pathway & Evidence" },
+  { id: "financials", label: "4. Financials & Strategy" },
+  { id: "idr", label: "5. IDR Preparation" },
+];
 const tabs = ["Overview", "Remittance"];
 const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -399,14 +405,17 @@ function PayerRecord({ row, currency, serviceNames, providerName }) {
   </article>;
 }
 
-function ClaimDocumentLibrary({ claim, request, onClose, onOpenPricing, onUploaded }) {
+function ClaimDocumentLibrary({ claim, request, onClose, onOpenPricing, onUploaded, onContractExtracted }) {
   const dialog = useRef(null);
-  useEffect(() => { dialog.current.showModal(); }, []);
+  useEffect(() => {
+    if (!dialog.current.open) dialog.current.showModal();
+  }, []);
   return <dialog ref={dialog} className="document-drawer" style={{ width: "min(75rem, 100%)", maxWidth: "100%" }}
     aria-label="All claim documents" onClose={onClose}>
     <div className="document-drawer-body">
       <button className="text-action" type="button" onClick={() => dialog.current.close()}>Close claim documents</button>
-      <ClaimDocuments claim={claim} request={request} onOpenPricing={onOpenPricing} onUploaded={onUploaded} />
+      <ClaimDocuments claim={claim} request={request} onOpenPricing={onOpenPricing} onUploaded={onUploaded}
+        onContractExtracted={onContractExtracted} />
     </div>
   </dialog>;
 }
@@ -570,10 +579,10 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
   const loadingAnalysis = Boolean(claim.analysis_id && !analysis && !analysisError);
   const analysisStatus = runningAnalysis ? "Running analysis" : analysisCompleted ? "Completed"
     : analysisPendingReview ? "Not analyzed"
-    : analysis?.analysis_status ? analysis.analysis_status.replaceAll("_", " ").toLowerCase()
-      : loadingAnalysis ? "Loading saved analysis" : analysisError ? "Analysis unavailable"
-        : loading ? "Checking remittance" : detailError ? "Remittance status unavailable"
-          : ready ? "Ready for analysis" : "Awaiting remittance";
+      : analysis?.analysis_status ? analysis.analysis_status.replaceAll("_", " ").toLowerCase()
+        : loadingAnalysis ? "Loading saved analysis" : analysisError ? "Analysis unavailable"
+          : loading ? "Checking remittance" : detailError ? "Remittance status unavailable"
+            : ready ? "Ready for analysis" : "Awaiting remittance";
   const journey = [
     ["Intake validation", "Validated", "done"],
     ["Claim analysis", `A02 · ${analysisStatus}`, analysisCompleted ? "done" : "current"],
@@ -586,9 +595,10 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
     <button className="text-action" type="button" onClick={() => setShowDocuments(true)}>View all claim documents</button>
     {documentNotice && <p role="status">{documentNotice}</p>}
     <nav className="workflow-stages" aria-label="Claim workflow stages">
-      {claimStages.map((item, index) => (
-        <button key={item.id} type="button" className="workflow-stage-btn" aria-current={stage === item.id ? "step" : undefined} onClick={() => onNavigate(item.id)}>
-          {index + 1}. {item.title}
+      {stages.map((item) => (
+        <button key={item.id} type="button" className="workflow-stage-btn" aria-current={stage === item.id ? "step" : undefined}
+          onClick={() => { if (stage !== item.id) onNavigate(item.id); }}>
+          {item.label}
         </button>
       ))}
     </nav>
@@ -600,7 +610,7 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
         <h2 id="claim-summary-title">Claim details</h2>
         <Details className="claim-kpis" fields={[
           ["Total billed", billed],
-          ["Service date", date(source?.date_of_service ?? claim.date_of_service)],
+          ["Encounter date", date(source?.date_of_service ?? claim.date_of_service)],
           ["Provider organization", providerName || "Unavailable"],
           ["Payer organization", payer ?? "Loading…"],
         ]} />
@@ -631,48 +641,48 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
           </div>
           {runningAnalysis ? <p className="analysis-running" role="status"><span className="analysis-spinner" aria-hidden="true" /> A02 is running. Waiting for the backend result…</p> :
             analysisPendingReview ? <p>Run claim analysis to save a new result.</p> :
-            analysis ? <>
-              <AnalysisWorkflow analysis={analysis} currency={currency} patientResponsibility={savedPatientResponsibility}
-                step={analysisStep} onFinish={() => setAnalysisStep(analysisStepCount)} />
-              {!revealingAnalysis && (() => {
-                const fin = analysis.financial;
-                const ccy = fin?.currency ?? currency;
-                const billedNum = Number(fin?.billed_amount_effective);
-                const allowedNum = Number(fin?.allowed_amount_effective);
-                const paidNum = Number(fin?.paid_amount_effective);
-                const reduction = fin?.billed_amount_effective != null && fin?.allowed_amount_effective != null && Number.isFinite(billedNum) && Number.isFinite(allowedNum) ? money(billedNum - allowedNum, ccy) : "Unavailable";
-                const paidShare = Number.isFinite(paidNum) && Number.isFinite(allowedNum) && allowedNum > 0
-                  ? `${Math.round((paidNum / allowedNum) * 100)}% of allowed`
-                  : "Remittance payment";
-                const paidText = money(fin?.paid_amount_effective, ccy);
-                const allowedText = money(fin?.allowed_amount_effective, ccy);
-                const patientText = money(savedPatientResponsibility?.amount, savedPatientResponsibility?.currency);
-                const checksOk = analysis.consistency?.status === "PERFECT_MATCH" && analysis.remittance?.status === "BALANCED";
-                return <div className="analysis-result">
-                  <div className="analysis-result-header">
-                    <h3 className="analysis-result-title">Analysis result</h3>
-                    <span className="analysis-version-pill">{humanize(analysis.analysis_status)} · v{analysis.analysis_version}</span>
-                  </div>
-                  <ul className="analysis-checklist">
-                    <li>
-                      <span className="analysis-check-icon is-ok" aria-hidden="true">✓</span>
-                      <span>Payer paid <strong>{paidText}</strong> ({paidShare}) out of <strong>{allowedText}</strong> allowed</span>
-                    </li>
-                    <li>
-                      <span className="analysis-check-icon is-ok" aria-hidden="true">✓</span>
-                      <span>Patient share is <strong>{patientText}</strong> and the billed-to-allowed difference is <strong>{reduction}</strong></span>
-                    </li>
-                    <li>
-                      <span className={`analysis-check-icon ${checksOk ? "is-ok" : "is-warn"}`} aria-hidden="true">{checksOk ? "✓" : "!"}</span>
-                      <span>Claim checks: <strong>{humanize(analysis.consistency?.status)}</strong> &amp; <strong>{humanize(analysis.remittance?.status)}</strong></span>
-                    </li>
-                  </ul>
-                </div>;
-              })()}
-            </> : analysisError ? <p role="alert">{analysisError} <button type="button" onClick={() => {
-              setAnalysisError("");
-              setAnalysisAttempt((value) => value + 1);
-            }}>Retry loading analysis</button></p> : <p role="status">Loading saved analysis...</p>}
+              analysis ? <>
+                <AnalysisWorkflow analysis={analysis} currency={currency} patientResponsibility={savedPatientResponsibility}
+                  step={analysisStep} onFinish={() => setAnalysisStep(analysisStepCount)} />
+                {!revealingAnalysis && (() => {
+                  const fin = analysis.financial;
+                  const ccy = fin?.currency ?? currency;
+                  const billedNum = Number(fin?.billed_amount_effective);
+                  const allowedNum = Number(fin?.allowed_amount_effective);
+                  const paidNum = Number(fin?.paid_amount_effective);
+                  const reduction = fin?.billed_amount_effective != null && fin?.allowed_amount_effective != null && Number.isFinite(billedNum) && Number.isFinite(allowedNum) ? money(billedNum - allowedNum, ccy) : "Unavailable";
+                  const paidShare = Number.isFinite(paidNum) && Number.isFinite(allowedNum) && allowedNum > 0
+                    ? `${Math.round((paidNum / allowedNum) * 100)}% of allowed`
+                    : "Remittance payment";
+                  const paidText = money(fin?.paid_amount_effective, ccy);
+                  const allowedText = money(fin?.allowed_amount_effective, ccy);
+                  const patientText = money(savedPatientResponsibility?.amount, savedPatientResponsibility?.currency);
+                  const checksOk = analysis.consistency?.status === "PERFECT_MATCH" && analysis.remittance?.status === "BALANCED";
+                  return <div className="analysis-result">
+                    <div className="analysis-result-header">
+                      <h3 className="analysis-result-title">Analysis result</h3>
+                      <span className="analysis-version-pill">{humanize(analysis.analysis_status)} · v{analysis.analysis_version}</span>
+                    </div>
+                    <ul className="analysis-checklist">
+                      <li>
+                        <span className="analysis-check-icon is-ok" aria-hidden="true">✓</span>
+                        <span>Payer paid <strong>{paidText}</strong> ({paidShare}) out of <strong>{allowedText}</strong> allowed</span>
+                      </li>
+                      <li>
+                        <span className="analysis-check-icon is-ok" aria-hidden="true">✓</span>
+                        <span>Patient share is <strong>{patientText}</strong> and the billed-to-allowed difference is <strong>{reduction}</strong></span>
+                      </li>
+                      <li>
+                        <span className={`analysis-check-icon ${checksOk ? "is-ok" : "is-warn"}`} aria-hidden="true">{checksOk ? "✓" : "!"}</span>
+                        <span>Claim checks: <strong>{humanize(analysis.consistency?.status)}</strong> &amp; <strong>{humanize(analysis.remittance?.status)}</strong></span>
+                      </li>
+                    </ul>
+                  </div>;
+                })()}
+              </> : analysisError ? <p role="alert">{analysisError} <button type="button" onClick={() => {
+                setAnalysisError("");
+                setAnalysisAttempt((value) => value + 1);
+              }}>Retry loading analysis</button></p> : <p role="status">Loading saved analysis...</p>}
         </section>}
         <details className="queue-panel claim-panel billed-lines">
           <summary>Billed service lines{!loading && !detailError && " · " + lines.length + (lines.length === 1 ? " line" : " lines")}</summary>
@@ -710,7 +720,7 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
                 <p>{ready ? "Accepted remittance is available for claim analysis." : "Link a reviewed payer remittance to continue to claim analysis."}</p>
               </div>}
             <Details fields={[["Claim ID", id], ["Payer ID", claim.payer_organization_id],
-            ["Service date", date(source?.date_of_service ?? claim.date_of_service)]]} />
+            ["Encounter date", date(source?.date_of_service ?? claim.date_of_service)]]} />
             {notice && <p role="status">{notice}</p>}
           </section>}
           {!ready && <section className="queue-panel claim-panel">
@@ -735,22 +745,19 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
     {stage === "variance" && <ClaimVariance claim={claim} analysis={analysis} activeRemittance={activeRemittance} payerName={payer} claimLines={lines}
       providerName={providerName} serviceDate={date(source?.date_of_service ?? claim.date_of_service)} request={request}
       tab={tab} onSelectTab={(next) => onNavigate("variance", next)}
-      onGoToStage1={() => onNavigate("intake", "Overview")}
-      onOpenPathway={() => onNavigate("pathway")}
+      onGoToStage1={() => selectTab("Overview")} onOpenDocuments={() => setShowDocuments(true)}
       onUploadDocument={setUploadContext} documentRevision={documentRevision} />}
     <ClaimPathway claim={claim} organizationId={org} active={stage === "pathway"} claimLines={lines}
       analysisId={analysis?.analysis_id || claim.analysis_id}
-      payer={payer} serviceDate={date(source?.date_of_service ?? claim.date_of_service)}
+      payer={payer} provider={providerName} serviceDate={date(source?.date_of_service ?? claim.date_of_service)}
       request={request} onUploadDocument={setUploadContext} documentRevision={documentRevision} />
     {stage === "financials" && <section className="queue-panel claim-panel"><h2>4. Financials &amp; Strategy (A07 · A12 · A14 · A13)</h2><p className="analysis-result-note">Batching, consolidated financials, payer intelligence, and BATNA.</p></section>}
-    {stage === "idr" && <section className="queue-panel claim-panel"><h2>5. IDR Preparation (A15)</h2>
-      <p className="analysis-result-note">Draft IDR package, sign-off, and CRM export.</p>
-      <button className="text-action" type="button" onClick={() => setShowDocuments(true)}>Review linked evidence</button>
-    </section>}
+    {stage === "idr" && <section className="queue-panel claim-panel"><h2>5. IDR Preparation (A15)</h2><p className="analysis-result-note">Draft IDR package, sign-off, and CRM export.</p></section>}
     {showDocuments && <ClaimDocumentLibrary claim={claim} request={request} onClose={() => setShowDocuments(false)}
-      onOpenPricing={() => { setShowDocuments(false); onNavigate("variance"); }} onUploaded={refreshDocuments} />}
+      onOpenPricing={() => { setShowDocuments(false); onNavigate("variance"); }} onUploaded={refreshDocuments}
+      onContractExtracted={refreshDocuments} />}
     {uploadContext && <ClaimDocuments claim={claim} request={request} uploadContext={uploadContext}
-      onUploadClose={() => setUploadContext(null)} onUploaded={(document) => {
+      onUploadClose={() => setUploadContext(null)} onContractExtracted={refreshDocuments} onUploaded={(document) => {
         uploadContext.onUploaded?.(document);
         refreshDocuments();
         setDocumentNotice(document.is_duplicate ? "This file is already linked to the claim." : `${document.document_name || "Document"} uploaded and linked to the claim.`);
