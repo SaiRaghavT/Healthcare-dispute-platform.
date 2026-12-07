@@ -11,6 +11,7 @@ from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.agent imp
     EvidenceReadinessAgent,
 )
 from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas import (
+    ClaimEvidenceReadinessReviewRequest,
     EvidenceReadinessRequest,
     EvidenceReadinessReviewRequest,
     EvidenceReadinessReviewHistory,
@@ -209,5 +210,43 @@ def assess_claim_evidence_readiness(
         raise HTTPException(
             status_code=500,
             detail=f"Claim evidence readiness evaluation failed: {error}",
+        )
+
+
+@router.post(
+    "/assess/claim/{claim_id}/review",
+    response_model=EvidenceReadinessResponse,
+)
+def review_claim_evidence_readiness(
+    claim_id: str,
+    request: ClaimEvidenceReadinessReviewRequest,
+    provider: ProviderContext = Depends(get_provider_context),
+):
+    """Apply authenticated reviewer decisions to claim-level A10 candidate findings."""
+    try:
+        clean_claim_id = UUID(claim_id.strip())
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid claim ID format.")
+
+    agent = EvidenceReadinessAgent()
+    try:
+        assessment = agent.assess_claim(
+            claim_id=clean_claim_id,
+            organization_id=provider.organization_id,
+            stage=request.stage,
+            service_type=request.service_type,
+            include_optional=request.include_optional,
+        )
+        return EvidenceReadinessService.apply_human_review(
+            response=assessment,
+            decisions=request.decisions,
+            reviewer_id=provider.user_id,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Claim evidence review failed: {error}",
         )
 

@@ -22,6 +22,10 @@ from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.stat
     FEDERAL_ADMIN_FEE_AMOUNT,
     STATUTORY_RULE_VERSION,
 )
+from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.eligibility_repository import (
+    IdrEligibilityRepository,
+    compute_eligibility_input_hash,
+)
 from backend.app.modules.provider_preidr.agents.a05_federal_idr_eligibility.router import get_optional_db
 from backend.app.modules.provider_preidr.api.application import app
 from backend.app.modules.provider_preidr.services.provider_context import ProviderContext
@@ -94,6 +98,39 @@ def test_workspace_assessment_uses_claim_scope_and_preserves_review_source(monke
     assert request.notice_and_consent_given is None
     assert result.claim_version == 2 and result.evaluated_facts["reviewer_id"] == str(user_id)
     assert repository.save_determination.call_args.kwargs == {"db": db, "require_database": True}
+
+
+def test_workspace_eligibility_restores_an_earlier_service_scope(agent, sample_claim_id):
+    request = A05EligibilityRequest(
+        claim_id=sample_claim_id, organization_id=uuid4(), coverage_type=CoverageType.COMMERCIAL_SELF_INSURED,
+        network_status=NetworkStatus.OUT_OF_NETWORK, place_of_service="23",
+    )
+    result = agent.evaluate(request)
+    session = Mock()
+    repository = IdrEligibilityRepository()
+    repository._record_to_saved = Mock()
+    latest = SimpleNamespace(
+        raw_input=request.model_copy(update={"place_of_service": "21"}).model_dump(mode="json"),
+        rule_version=result.rule_version, claim_version=result.claim_version, determination_id=uuid4(),
+    )
+    latest_query = Mock()
+    latest_query.scalar_one_or_none.return_value = latest
+    persisted_query = Mock()
+    session.execute.side_effect = [latest_query, None, persisted_query]
+
+    repository.save_determination(request, result, db=session, require_database=True)
+
+    inserted = session.execute.call_args_list[1].args[0].compile().params
+    assert inserted["evaluated_facts"]["place_of_service"] == "23"
+    assert inserted["input_hash"] != compute_eligibility_input_hash(request)
+    session.commit.assert_called_once()
+
+    latest.raw_input = request.model_dump(mode="json")
+    session.reset_mock()
+    session.execute.side_effect = [latest_query]
+    repository.save_determination(request, result, db=session, require_database=True)
+    session.execute.assert_called_once()
+    session.commit.assert_called_once()
 
 
 def test_emergency_commercial_claim_is_eligible_under_federal_nsa(agent, sample_claim_id):

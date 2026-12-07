@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 
 const readable = (value) => value?.replaceAll("_", " ").toLowerCase();
 const needsReview = (field) => field.confidence != null && Number(field.confidence) < 0.5;
@@ -26,7 +26,6 @@ export default function DocumentReview({ document, category, result, working, er
     if (isWord) return field.source_context ? "Document text" : "Source location unavailable";
     return field.page_number ? `Page ${field.page_number}` : "Source location unavailable";
   };
-  const dialog = useRef(null);
   const [selected, setSelected] = useState(null);
   const [preview, setPreview] = useState({ loading: canPreview });
   const fields = result?.extracted_entities || [];
@@ -39,7 +38,6 @@ export default function DocumentReview({ document, category, result, working, er
   const processing = working || (!error && result?.processing_status === "PROCESSING");
   const reviewing = warnings.includes("LOW_CONFIDENCE_REVIEW_REQUIRED") && !contractReady;
 
-  useEffect(() => { dialog.current.showModal(); }, []);
   useEffect(() => {
     if (!canPreview) return;
     const controller = new AbortController();
@@ -62,24 +60,14 @@ export default function DocumentReview({ document, category, result, working, er
     };
   }, [canPreview, document.document_id, isWord, request]);
 
-  function close() {
-    dialog.current.close();
-    onClose();
-  }
-
-  return <dialog className="document-review" ref={dialog} aria-labelledby="document-review-title" onCancel={(event) => {
-    event.preventDefault();
-    close();
-  }}>
+  return <section className="document-review-inline" aria-labelledby="document-review-title">
     <header className="document-review-header">
       <div className="claim-panel-heading">
         <h2 id="document-review-title">Review document</h2>
-        <button className="text-action document-close" type="button" onClick={close} aria-label="Close document review">×</button>
       </div>
       <div className="document-review-meta">
         <strong>{document.document_name}</strong>
         <span className="claim-badge">{category}</span>
-        <span>A09 · Document processing and extraction</span>
         <span role="status" className={reviewing || failed || partial ? "claim-badge review-warning" : "claim-badge"}>
           {processing ? "Processing…" : failed ? "Extraction failed" : partial ? "Partial extraction" : reviewing ? "Review needed" : result ? "Extraction complete" : "Extraction unavailable"}
         </span>
@@ -114,14 +102,23 @@ export default function DocumentReview({ document, category, result, working, er
           </p>}
           {!contractReady && warnings.length > 0 && <h4>Processing warnings</h4>}
           {!contractReady && warnings.length > 0 && <ul className="document-review-warnings">{warnings.map((warning) => <li key={warning}>{readable(warning)}</li>)}</ul>}
+          {fields.length > 0 ? <ul className="document-extracted-fields" aria-label="Extracted fields">
+            {fields.map((entry, index) => <li key={index}>
+              <button type="button" aria-pressed={field === entry} onClick={() => setSelected(index)}>
+                <span className="document-extracted-name">{readable(entry.field_name)}</span>
+                <strong>{entry.extracted_value || "No value extracted"}</strong>
+                <small>{sourceLabel(entry)}{needsReview(entry) && " · Low confidence"}</small>
+              </button>
+            </li>)}
+          </ul> : <p>{result ? "No structured fields were extracted." : "No extraction results are available."}</p>}
           {highlights.length > 0 && <div className="document-contract-highlights">
             <h4>Contract highlights</h4>
             <ul>{highlights.map((line) => <li key={line}>{line}</li>)}</ul>
           </div>}
-          {isContract && <>
+          {isContract && onOpenPricing && <>
             <p>Review and verify rates and other pricing terms in Contract &amp; Pricing.</p>
             <button className="text-action" type="button" onClick={() => {
-              close();
+              onClose();
               onOpenPricing();
             }}>Open Contract &amp; Pricing</button>
           </>}
@@ -133,7 +130,6 @@ export default function DocumentReview({ document, category, result, working, er
         setSelected(null);
         onRetry();
       }}>Retry processing</button>}
-      <button className="primary-action" type="button" onClick={close}>Close</button>
     </footer>
-  </dialog>;
+  </section>;
 }

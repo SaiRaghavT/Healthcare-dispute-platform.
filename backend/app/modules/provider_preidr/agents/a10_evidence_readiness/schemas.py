@@ -208,6 +208,22 @@ class EvidenceReadinessReviewRequest(EvidenceReadinessBaseSchema):
         return self
 
 
+class ClaimEvidenceReadinessReviewRequest(EvidenceReadinessBaseSchema):
+    """Claim-scoped reviewer decisions for A10 candidates."""
+
+    stage: EvidenceStage = EvidenceStage.INITIATION
+    service_type: str | None = None
+    include_optional: bool = True
+    decisions: list[EvidenceRequirementReview] = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def validate_unique_decisions(self):
+        codes = [decision.requirement_code for decision in self.decisions]
+        if len(codes) != len(set(codes)):
+            raise ValueError("Each requirement can be reviewed only once per request.")
+        return self
+
+
 # ============================================================
 # CHECKLIST REQUIREMENT
 # ============================================================

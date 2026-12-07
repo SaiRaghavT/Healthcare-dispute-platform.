@@ -14,7 +14,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -108,8 +108,9 @@ class IdrEligibilityRepository:
         """
         Persist a statutory eligibility determination with deduplication and tenant isolation.
         
-        If an identical determination already exists for this tenant and claim,
-        the existing record is returned without duplicating rows.
+        Reviewed workspace saves reuse an identical latest result. Returning to
+        previously reviewed facts appends a new result so reloads show the latest review.
+        The workspace caller holds the canonical claim row lock.
         """
         session = db or self._db
         if require_database and session is None:
@@ -133,6 +134,26 @@ class IdrEligibilityRepository:
         if session:
             try:
                 raw_input_data = request.model_dump(mode="json")
+                if require_database:
+                    record = IdrEligibilityDeterminationRecord
+                    latest = session.execute(
+                        select(record).where(
+                            record.provider_organization_id == org_id,
+                            record.claim_id == claim_id,
+                        ).order_by(desc(record.created_at), desc(record.determination_id)).limit(1)
+                    ).scalar_one_or_none()
+                    if latest is not None:
+                        if (
+                            latest.raw_input == raw_input_data
+                            and latest.claim_version == result.claim_version
+                            and latest.rule_version == result.rule_version
+                        ):
+                            saved = self._record_to_saved(latest)
+                            session.commit()
+                            return saved
+                        input_hash = hashlib.sha256(
+                            f"{latest.determination_id}:{input_hash}".encode("utf-8")
+                        ).hexdigest()
                 regime_str = (
                     result.statutory_regime.value
                     if hasattr(result.statutory_regime, "value")
@@ -176,6 +197,8 @@ class IdrEligibilityRepository:
                     )
                     .on_conflict_do_nothing(constraint="uq_a05_determination_tenant_claim_input")
                 )
+                if require_database:
+                    stmt = stmt.values(created_at=func.clock_timestamp())
                 session.execute(stmt)
                 session.commit()
 
@@ -255,7 +278,7 @@ class IdrEligibilityRepository:
                         IdrEligibilityDeterminationRecord.provider_organization_id == organization_id,
                         IdrEligibilityDeterminationRecord.claim_id == claim_id,
                     )
-                    .order_by(desc(IdrEligibilityDeterminationRecord.created_at))
+                    .order_by(desc(IdrEligibilityDeterminationRecord.created_at), desc(IdrEligibilityDeterminationRecord.determination_id))
                 ).scalars().first()
                 if row:
                     return self._record_to_saved(row)

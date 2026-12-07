@@ -42,7 +42,7 @@ function RateSources({ rows, benchmarks, busy, onReview }) {
   })}</ul>;
 }
 
-function LineContext({ line, rows, benchmarks, busy, onReview, onUploadPricing }) {
+function LineContext({ line, rows, benchmarks, sourceNames, busy, onReview, onOpenDocuments, onUploadPricing }) {
   const heading = useRef(null);
   const code = [line.service_code, ...line.modifiers].filter(Boolean).join("-");
   const benchmark = line.benchmark;
@@ -63,18 +63,19 @@ function LineContext({ line, rows, benchmarks, busy, onReview, onUploadPricing }
       <h4>Rate sources</h4>
       {rows.length > 0 && <RateSources rows={rows} benchmarks={benchmarks} busy={busy} onReview={onReview} />}
       {benchmark && !linkedSource && <div>
-        <strong>Verified rate source{benchmark.source_page ? ` · Page ${benchmark.source_page}` : ""}</strong>
+        <strong>{sourceNames[benchmark.source_document_id] || "Verified rate source"}{benchmark.source_page ? ` · Page ${benchmark.source_page}` : ""}</strong>
         <blockquote className="contract-quote">{benchmark.source_text || "Source excerpt unavailable."}</blockquote>
       </div>}
       {!benchmark && rows.length === 0 && <>
         <p>No rate excerpt is linked to this service line.</p>
-        <button type="button" className="primary-action evidence-upload-action" disabled={busy} onClick={onUploadPricing}>Upload contract or fee schedule</button>
+        <button type="button" className="claim-upload-button evidence-upload-action" disabled={busy} onClick={onUploadPricing}>Upload</button>
+        <button type="button" className="text-action" disabled={busy} onClick={onOpenDocuments}>Open Documents</button>
       </>}
     </section>
   </section>;
 }
 
-export default function ClaimPricingVisual({ lineBenchmarks, claimLines, analysis, rateRows, verifiedBenchmarks, busy, onReview, onUploadPricing }) {
+export default function ClaimPricingVisual({ lineBenchmarks, claimLines, analysis, rateRows, verifiedBenchmarks, sourceNames = {}, busy, onReview, onOpenDocuments, onUploadPricing }) {
   const [selectedLine, setSelectedLine] = useState(null);
   const hasCurrentAnalysis = analysis?.analysis_status === "COMPLETED" && !analysis.review_status;
   const financial = hasCurrentAnalysis ? analysis.financial : null;
@@ -108,6 +109,9 @@ export default function ClaimPricingVisual({ lineBenchmarks, claimLines, analysi
       <div className="claim-kpis pricing-card-grid">
         {lines.map((line) => {
           const max = scaleByCurrency.get(line.currency);
+          const pendingAmounts = [...new Set(rateRows.filter(({ item, codes }) =>
+            item.review_status === "PENDING_REVIEW" && codes.includes(line.service_code)
+          ).map(({ item }) => item.candidate_value))];
           return <button key={line.key} type="button" className="claim-kpi-card pricing-line-card"
             aria-expanded={selected?.key === line.key} aria-controls={selected?.key === line.key ? "pricing-line-context" : undefined}
             onClick={() => setSelectedLine((current) => current === line.key ? null : line.key)}>
@@ -116,13 +120,17 @@ export default function ClaimPricingVisual({ lineBenchmarks, claimLines, analysi
               <span className={`claim-badge pricing-card-status${line.benchmark ? " completed" : " contract-status pending_review"}`}>{line.benchmark ? "Rate verified" : line.status}</span>
             </span>
             <strong className="claim-kpi-value">{line.title}</strong>
-            <AmountBar label="Contract rate" value={line.expected} currency={line.currency} max={max} tone="contract" />
+            {pendingAmounts.length > 0 && <span className="pricing-amount-label">
+              <span className="claim-kpi-label">Extracted · Needs review</span>
+              <strong>{pendingAmounts.join(" / ")}</strong>
+            </span>}
+            <AmountBar label="Verified contract rate" value={line.expected} currency={line.currency} max={max} tone="contract" />
             <AmountBar label="Payer allowed" value={line.allowed} currency={line.currency} max={max} tone="payer" />
           </button>;
         })}
       </div>
       {selected && <LineContext line={selected} rows={selectedRows} benchmarks={benchmarks}
-        busy={busy} onReview={onReview} onUploadPricing={onUploadPricing} />}
+        sourceNames={sourceNames} busy={busy} onReview={onReview} onOpenDocuments={onOpenDocuments} onUploadPricing={onUploadPricing} />}
     </section>}
     {unmatchedRows.length > 0 && <details className="contract-references">
       <summary>Other extracted rates ({unmatchedRows.length})</summary>
