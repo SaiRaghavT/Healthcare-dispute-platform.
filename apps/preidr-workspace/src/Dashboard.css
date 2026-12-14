@@ -1,0 +1,331 @@
+.preidr-triage {
+  gap: 1.25rem;
+  font-family: system-ui, sans-serif;
+}
+
+.dashboard-intro {
+  margin: 0;
+  color: var(--dim);
+}
+
+.preidr-triage .dash-headlines {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .85rem;
+}
+
+.preidr-triage .dash-kpi,
+.preidr-triage .dash-panel {
+  box-shadow: none;
+  border-radius: .7rem;
+}
+
+.preidr-triage .dash-kpi {
+  padding: 1rem 1.15rem;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.preidr-triage .dash-kpi strong {
+  font-size: clamp(1.35rem, 2vw, 2rem);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.preidr-triage .dash-kpi-top {
+  color: var(--dim);
+  font-weight: 600;
+}
+
+.preidr-triage button.dash-kpi:not(:disabled):hover {
+  border-color: var(--accent);
+}
+
+.preidr-triage .dashboard-claims {
+  gap: 0;
+  padding: 0;
+}
+
+.dashboard-claims > .dash-panel-head,
+.dashboard-claims > .preidr-triage-filters,
+.dashboard-claims > .preidr-triage-pagination,
+.dashboard-claims > .dash-empty {
+  padding: .95rem 1.15rem;
+}
+
+.dashboard-claims > .dash-panel-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .6rem 1rem;
+}
+
+.preidr-triage button.dashboard-open-queue {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.5rem;
+  padding: .45rem .8rem;
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  background: var(--tint);
+  color: var(--accent);
+  font: inherit;
+  font-size: .875rem;
+  font-weight: 650;
+  box-shadow: none;
+}
+
+.preidr-triage button.dashboard-open-queue:hover {
+  border-color: var(--accent);
+}
+
+.preidr-triage .preidr-triage-filters {
+  align-items: end;
+  gap: .75rem;
+  margin: 0 1.15rem 1rem;
+  padding: .85rem;
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  background: var(--bg);
+}
+
+.preidr-triage-filters label {
+  display: grid;
+  gap: .35rem;
+  flex: 1 1 10rem;
+  min-width: 0;
+  font-size: .8rem;
+  font-weight: 600;
+}
+
+.preidr-triage-filters .dashboard-search {
+  position: relative;
+  flex: 2 1 17rem;
+}
+
+.preidr-triage .preidr-triage-filters :is(select, input) {
+  width: 100%;
+  max-width: none;
+  min-height: 2.65rem;
+  padding-inline: .75rem;
+  border-radius: .45rem;
+  font-size: .875rem;
+  font-weight: 400;
+}
+
+.preidr-triage .dashboard-search input {
+  padding-inline-start: 2rem;
+}
+
+.dashboard-search::before,
+.dashboard-search::after {
+  position: absolute;
+  inset-inline-start: .75rem;
+  color: var(--dim);
+  content: "";
+  pointer-events: none;
+}
+
+.dashboard-search::before {
+  bottom: 1.15rem;
+  width: .55rem;
+  height: .55rem;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+
+.dashboard-search::after {
+  bottom: 1rem;
+  margin-inline-start: .55rem;
+  width: .35rem;
+  border-top: 1.5px solid currentColor;
+  rotate: 45deg;
+}
+
+.preidr-triage button.dashboard-clear {
+  min-height: 2.65rem;
+  padding: 0 .65rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+  font-size: .85rem;
+  text-decoration: none;
+}
+
+.preidr-triage button.dashboard-clear:hover {
+  text-decoration: underline;
+}
+
+.preidr-triage .queue-table {
+  border-radius: 0;
+  font-size: .85rem;
+}
+
+.preidr-triage .queue-table :is(td, th) {
+  padding: .8rem .85rem;
+}
+
+.dashboard-claims table {
+  min-width: 50rem;
+}
+
+.dashboard-claims th[scope="row"] {
+  white-space: nowrap;
+}
+
+.dashboard-claims button.dashboard-claim-id {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  box-shadow: none;
+}
+
+.dashboard-claims button.dashboard-claim-id:hover {
+  text-decoration: underline;
+}
+
+.dashboard-deadline {
+  display: grid;
+  gap: .25rem;
+}
+
+.dashboard-deadline-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .3rem .65rem;
+}
+
+.dashboard-deadline-heading time {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dashboard-deadline-status {
+  padding: .15rem .45rem;
+  border-radius: .3rem;
+  background: var(--tint);
+  color: var(--ink);
+  font-size: .72rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.dashboard-deadline-status[data-due-today="true"] {
+  background: #fff2dd;
+  color: #784408;
+}
+
+.dashboard-deadline-note {
+  color: var(--dim);
+  font-size: .78rem;
+}
+
+.preidr-triage .preidr-triage-action {
+  border-color: var(--line);
+}
+
+.preidr-triage .preidr-triage-action:hover {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+
+.preidr-triage .preidr-triage-pagination {
+  border-top: 1px solid var(--line);
+  font-size: .85rem;
+}
+
+.dashboard-underpayment h3 {
+  margin: .25rem 0;
+  color: var(--dim);
+  font-size: .85rem;
+}
+
+.dashboard-underpayment-list {
+  display: grid;
+  gap: .35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dashboard-registered-payers {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+}
+
+.preidr-triage .dashboard-underpayment-list button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  text-align: start;
+  gap: .3rem .75rem;
+  width: 100%;
+  padding: .65rem .8rem;
+  background: var(--surface);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.preidr-triage .dashboard-underpayment-list button:is(:hover, [aria-pressed="true"]):not(:disabled) {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+
+.dashboard-underpayment-list small,
+.dashboard-underpayment-filter {
+  color: var(--dim);
+}
+
+.dashboard-weekly-analysis .dash-panel-head {
+  flex-wrap: wrap;
+}
+
+.dashboard-weekly-comparison {
+  display: flex;
+  align-items: baseline;
+  gap: .75rem;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-weekly-comparison strong {
+  color: var(--ink);
+  font-size: 2rem;
+  line-height: 1;
+}
+
+.dashboard-underpayment-track {
+  grid-column: 1 / -1;
+  display: block;
+  height: .35rem;
+  border-radius: 1rem;
+  background: var(--line);
+}
+
+.dashboard-underpayment-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.dashboard-underpayment-filter {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: .85rem;
+}
+
+@media (max-width: 62rem) {
+  .preidr-triage .dash-headlines {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 40rem) {
+  .preidr-triage .preidr-triage-filters {
+    margin-inline: .75rem;
+  }
+}

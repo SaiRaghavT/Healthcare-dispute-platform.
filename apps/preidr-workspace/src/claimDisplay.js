@@ -17,3 +17,19 @@ export function formatClaimId(value) {
   }
   return value;
 }
+
+export function formatPayerRef(value) {
+  if (!value) return value;
+  return String(value)
+    .replace(/DEMOGOLDEN[-_]?/gi, "")
+    .replace(/DEMO[-_]?SYNTHETIC[-_]?GOLDEN[-_]?/gi, "")
+    .replace(/--+/g, "-");
+}
+
+export function formatDocName(value) {
+  if (!value) return value;
+  return String(value).replace(
+    /DEMO[_-]SYNTHETIC[_-]GOLDEN[_-](\d+)[_-]?/gi,
+    (_, num) => `MHC5-CLM-${String(num).padStart(6, "0")}-`
+  );
+}

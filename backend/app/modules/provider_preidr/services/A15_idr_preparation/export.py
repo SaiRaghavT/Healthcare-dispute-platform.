@@ -66,11 +66,13 @@ def build_idr_export(
             _write_member(archive, "review-sign-off.json", utc_approval.model_dump_json(indent=2))
             _write_member(archive, "case-summary.txt", _case_summary(saved))
             index = []
+            claim_ids = tuple(item.reference.claim_id for item in manifest.batch_claims) or (manifest.claim_id,)
             for number, exhibit in enumerate(manifest.verified_exhibits, start=1):
                 reference = exhibit.reference
                 contents, mime_type = read_verified_exhibit(
                     db, reference=reference, storage=storage, organization_id=authorized_organization_id,
                     claim_id=manifest.claim_id, dispute_id=manifest.dispute_id,
+                    claim_ids=claim_ids,
                 )
                 extension = EXHIBIT_EXTENSIONS.get(mime_type, ".bin")
                 path = f"exhibits/{number:02d}-{reference.document_id}-v{reference.document_version}{extension}"
@@ -109,12 +111,21 @@ def _write_member(archive: ZipFile, path: str, contents: bytes | str) -> None:
 
 def _case_summary(saved: SavedIdrPackage) -> str:
     manifest = saved.draft.manifest
-    financials = manifest.claim_financials
+    claims = manifest.batch_claims or (manifest.claim_financials,)
+    billed = sum(item.billed for item in claims)
+    allowed = sum(item.allowed for item in claims)
+    paid = sum(item.paid for item in claims)
+    underpayment = sum(item.potential_underpayment for item in claims)
+    claim_line = (
+        f"Batch ({len(claims)} claims): {', '.join(str(item.reference.claim_id) for item in claims)}"
+        if len(claims) > 1
+        else f"Claim {manifest.claim_id}"
+    )
     return "\n".join((
         "Federal IDR case summary for Provider CRM",
         f"Package {saved.package_id}, version {saved.version}",
         f"Dispute {manifest.dispute_id}" if manifest.dispute_id else "Pre-IDR Draft (no dispute linked)",
-        f"Claim {manifest.claim_id}",
+        claim_line,
         "",
         f"Filing window {manifest.filing_window_start} through {manifest.filing_window_end}",
         f"Filing window checked on {manifest.filing_window_checked_on}",
@@ -122,10 +133,10 @@ def _case_summary(saved: SavedIdrPackage) -> str:
         f"A06 deadline assessment {manifest.inputs.deadline_assessment_id}",
         f"A12 financial consolidation {manifest.inputs.consolidation_id}, version {manifest.inputs.consolidation_version}",
         "",
-        f"Billed amount {manifest.currency} {financials.billed}",
-        f"Allowed amount {manifest.currency} {financials.allowed}",
-        f"Paid amount {manifest.currency} {financials.paid}",
-        f"Potential underpayment {manifest.currency} {financials.potential_underpayment}",
+        f"Billed amount {manifest.currency} {billed}",
+        f"Allowed amount {manifest.currency} {allowed}",
+        f"Paid amount {manifest.currency} {paid}",
+        f"Potential underpayment {manifest.currency} {underpayment}",
         "",
         f"Verified exhibits {len(manifest.verified_exhibits)}",
         f"Manifest SHA-256 {saved.manifest_sha256}",

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { formatClaimId } from "./claimDisplay.js";
 
 const stages = {
@@ -71,6 +71,52 @@ export default function ClaimEvidenceReadiness({ claim, payer, serviceDate, requ
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const storageKey = claim?.canonical_claim_id
+    ? `preidr:a10:claim:${claim.canonical_claim_id}`
+    : null;
+
+  useEffect(() => {
+    const claimId = claim?.canonical_claim_id;
+    if (!claimId) return;
+    if (storageKey) {
+      try {
+        const raw = sessionStorage.getItem(storageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && (!parsed.stage || parsed.stage === stage)) {
+            setAssessment(parsed);
+            return;
+          }
+        }
+      } catch {
+        // ignore storage parse errors
+      }
+    }
+    const controller = new AbortController();
+    request(`/evidence-readiness/canonical-claims/${claimId}/latest`, {
+      signal: controller.signal,
+    })
+      .then((latest) => {
+        if (controller.signal.aborted || !latest) return;
+        if (!latest.stage || latest.stage === stage) {
+          setAssessment(latest);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [claim?.canonical_claim_id, stage, storageKey, request]);
+
+  function saveAssessment(result) {
+    setAssessment(result);
+    if (storageKey && result) {
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify(result));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  }
+
   async function runCheck() {
     if (busy) return;
     setBusy(true);
@@ -78,7 +124,7 @@ export default function ClaimEvidenceReadiness({ claim, payer, serviceDate, requ
     try {
       const query = new URLSearchParams({ stage });
       const result = await request(`/evidence-readiness/assess/claim/${claim.canonical_claim_id}?${query}`, { method: "POST" });
-      setAssessment(result);
+      saveAssessment(result);
       setStatusFilter("ALL");
     } catch (failure) {
       setError(failure.message);
@@ -108,7 +154,7 @@ export default function ClaimEvidenceReadiness({ claim, payer, serviceDate, requ
         method: "POST",
         body: { stage, decisions: [...existing, ...nextDecisions] },
       });
-      setAssessment(result);
+      saveAssessment(result);
     } catch (failure) {
       setError(failure.message);
     } finally {

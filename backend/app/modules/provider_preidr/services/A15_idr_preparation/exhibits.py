@@ -20,24 +20,39 @@ def read_verified_exhibit(
     db: Session, *, reference: ExhibitReference, storage: LocalDocumentStorage,
     organization_id: UUID, claim_id: UUID, dispute_id: UUID | None,
     reviewed_at: datetime | None = None,
+    claim_ids: tuple[UUID, ...] | None = None,
 ) -> tuple[bytes, str | None]:
     label = f"Exhibit {reference.document_id} version {reference.document_version}"
+    scoped_ids = tuple(dict.fromkeys(claim_ids)) if claim_ids else (claim_id,)
     dispute_clause = "d.dispute_id = :dispute_id" if dispute_id is not None else "d.dispute_id IS NULL"
+    params: dict[str, object] = {
+        "document_id": reference.document_id,
+        "version": reference.document_version,
+        "organization_id": organization_id,
+        "dispute_id": dispute_id,
+    }
+    if len(scoped_ids) == 1:
+        claim_clause = "v.metadata->>'claim_id' = :claim_id"
+        params["claim_id"] = str(scoped_ids[0])
+    else:
+        placeholders = []
+        for idx, cid in enumerate(scoped_ids):
+            key = f"claim_id_{idx}"
+            placeholders.append(f":{key}")
+            params[key] = str(cid)
+        claim_clause = f"v.metadata->>'claim_id' IN ({', '.join(placeholders)})"
     row = db.execute(text(f"""
         SELECT v.storage_uri, v.content_sha256, v.file_size_bytes, v.mime_type, v.created_at
         FROM public.document_version AS v
         JOIN public.document AS d ON d.document_id = v.document_id
         WHERE d.document_id = :document_id AND v.version_number = :version
           AND d.organization_id = :organization_id AND {dispute_clause}
-          AND v.metadata->>'claim_id' = :claim_id
+          AND {claim_clause}
           AND NOT EXISTS (
               SELECT 1 FROM public.document_version AS newer
               WHERE newer.document_id = v.document_id AND newer.version_number > v.version_number
           )
-    """), {
-        "document_id": reference.document_id, "version": reference.document_version,
-        "organization_id": organization_id, "dispute_id": dispute_id, "claim_id": str(claim_id),
-    }).one_or_none()
+    """), params).one_or_none()
     if row is None:
         raise ExhibitVerificationError(f"{label} is unavailable for this claim and dispute.")
     if reviewed_at is not None and (row.created_at is None or row.created_at > reviewed_at):
@@ -60,6 +75,7 @@ def verify_exhibits(
     db: Session, *, references: tuple[ExhibitReference, ...],
     organization_id: UUID, claim_id: UUID, dispute_id: UUID | None,
     review_dates: dict[UUID, datetime] | None = None,
+    claim_ids: tuple[UUID, ...] | None = None,
 ) -> tuple[tuple[VerifiedIdrExhibit, ...], tuple[str, ...]]:
     if not references:
         return (), ("Select the exact document versions to include as exhibits.",)
@@ -72,6 +88,7 @@ def verify_exhibits(
                 db, reference=reference, storage=storage, organization_id=organization_id,
                 claim_id=claim_id, dispute_id=dispute_id,
                 reviewed_at=(review_dates or {}).get(reference.document_id),
+                claim_ids=claim_ids,
             )
         except ExhibitVerificationError as exc:
             deficiencies.append(str(exc))

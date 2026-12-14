@@ -54,6 +54,7 @@ class IdrPackageManifest(PreparationModel):
     inputs: PrepareIdrPackageRequest
     currency: str
     claim_financials: ClaimFinancials
+    batch_claims: tuple[ClaimFinancials, ...] = ()
     eligibility_rule_version: str
     deadline_rule_version: str
     filing_window_start: date

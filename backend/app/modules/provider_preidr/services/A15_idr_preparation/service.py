@@ -52,14 +52,15 @@ def prepare_idr_draft(
         raise IdrPreparationBlocked("The requested A12 result version is unavailable for this organization.")
     if saved.version != request.consolidation_version:
         raise IdrPreparationBlocked("Select the latest A12 result version for this consolidation.")
-    if len(saved.result.claims) != 1:
-        raise IdrPreparationBlocked("A15 draft preparation currently requires one canonical claim.")
+    if not saved.result.claims:
+        raise IdrPreparationBlocked("The selected A12 consolidation contains no claims.")
     freshness = check_consolidation_freshness(db, saved=saved, authorized_organization_id=authorized_organization_id)
     if freshness.status != "CURRENT":
         reasons = ". ".join(dict.fromkeys(issue.detail.rstrip(".") for issue in freshness.issues))
         raise IdrPreparationBlocked(f"The stored A12 result is stale. {reasons}.")
-    (financials,) = saved.result.claims
+    financials = saved.result.claims[0]
     claim_id = financials.reference.claim_id
+    claim_ids = tuple(item.reference.claim_id for item in saved.result.claims)
     try:
         window = verify_federal_idr_window(
             db, request=request, organization_id=authorized_organization_id, claim_id=claim_id,
@@ -139,7 +140,7 @@ def prepare_idr_draft(
     verified_exhibits, exhibit_deficiencies = verify_exhibits(
         db, references=request.exhibits, organization_id=authorized_organization_id,
         claim_id=claim_id, dispute_id=request.dispute_id,
-        review_dates=review_dates,
+        review_dates=review_dates, claim_ids=claim_ids,
     )
     deficiencies.extend(exhibit_deficiencies)
     included = {item.reference.document_id for item in verified_exhibits}
@@ -149,6 +150,7 @@ def prepare_idr_draft(
         manifest=IdrPackageManifest(
             organization_id=authorized_organization_id, claim_id=claim_id, dispute_id=request.dispute_id,
             inputs=request, currency=saved.result.currency, claim_financials=financials,
+            batch_claims=tuple(saved.result.claims),
             eligibility_rule_version=window["eligibility_rule_version"],
             deadline_rule_version=window["deadline_rule_version"],
             filing_window_start=window["filing_window_start"], filing_window_end=window["filing_window_end"],

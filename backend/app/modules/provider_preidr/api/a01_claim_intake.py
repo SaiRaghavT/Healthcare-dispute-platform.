@@ -504,12 +504,158 @@ def get_organization_dashboard_summary(
     ready_claim_ids = accepted_canonical_remittance_claim_ids(
         db, registered_claim_ids, source_type="CANONICAL_CLAIM",
     )
+    first_completed_analyses = None
+    if "analysis:view" in principal.permissions:
+        first_completed_analyses = []
+        if registered_claim_ids:
+            completion_rows = db.execute(text("""
+                SELECT canonical_claim_id, MIN(created_at) AS completed_at
+                FROM public.canonical_claim_analysis
+                WHERE canonical_claim_id = ANY(:claim_ids)
+                  AND result->>'analysis_status' = 'COMPLETED'
+                GROUP BY canonical_claim_id
+                HAVING MIN(created_at) >= now() - interval '15 days'
+            """), {"claim_ids": registered_claim_ids}).mappings().all()
+            first_completed_analyses = [
+                {"claim_id": str(row["canonical_claim_id"]), "completed_at": row["completed_at"].isoformat()}
+                for row in completion_rows
+            ]
+
+    potential_underpayment_by_currency = []
+    from backend.app.modules.provider_preidr.services.auth_audit.organization_membership_authorization import (
+        organization_membership_allows_a03,
+    )
+
+    can_view_payer_underpayment = (
+        "underpayment:view" in principal.permissions
+        and organization_membership_allows_a03(
+            db, user_id=principal.user_id, provider_organization_id=provider_id,
+            action="underpayment:view",
+        )
+    )
+    potential_underpayment_by_payer = [] if can_view_payer_underpayment else None
+    unverified_underpayment_claim_ids: list[str] = []
+    if registered_claim_ids:
+        up_rows = db.execute(text("""
+            SELECT ua.currency,
+                   SUM(ua.total_potential_underpayment) AS amount,
+                   COUNT(DISTINCT cca.canonical_claim_id) AS claim_count
+            FROM public.underpayment_assessment ua
+            JOIN public.canonical_claim_analysis cca
+              ON cca.analysis_id = ua.canonical_analysis_id
+            WHERE ua.provider_organization_id = :org_id
+              AND ua.is_latest = TRUE
+              AND ua.assessment_status = 'COMPLETED'
+              AND ua.currency IS NOT NULL
+              AND ua.total_potential_underpayment IS NOT NULL
+              AND cca.canonical_claim_id = ANY(:claim_ids)
+            GROUP BY ua.currency
+            ORDER BY ua.currency
+        """), {"org_id": str(provider_id), "claim_ids": list(registered_claim_ids)}).mappings().all()
+        potential_underpayment_by_currency = [
+            {
+                "currency": row["currency"],
+                "amount": str(row["amount"]),
+                "claim_count": int(row["claim_count"]),
+            }
+            for row in up_rows
+        ]
+    if registered_claim_ids and can_view_payer_underpayment:
+        payer_underpayment_rows = db.execute(text("""
+            WITH latest_analysis AS (
+                SELECT DISTINCT ON (canonical_claim_id) canonical_claim_id, analysis_id
+                FROM public.canonical_claim_analysis
+                WHERE canonical_claim_id = ANY(:claim_ids)
+                ORDER BY canonical_claim_id, analysis_version DESC
+            )
+            SELECT ci.payer_organization_id AS payer_id,
+                   payer.organization_name AS payer_name,
+                   COALESCE(ua.currency, 'USD') AS currency,
+                   COALESCE(SUM(ua.total_potential_underpayment), 0) AS amount,
+                   array_agg(DISTINCT cc.canonical_claim_id) AS claim_ids
+            FROM public.canonical_claim cc
+            JOIN public.claim_intake ci ON ci.intake_id = cc.intake_id
+              AND ci.provider_organization_id = cc.provider_organization_id
+            JOIN public.organization payer ON payer.organization_id = ci.payer_organization_id
+            LEFT JOIN latest_analysis a ON a.canonical_claim_id = cc.canonical_claim_id
+            LEFT JOIN public.underpayment_assessment ua
+              ON ua.canonical_analysis_id = a.analysis_id
+             AND ua.provider_organization_id = :org_id
+             AND ua.is_latest = TRUE
+             AND ua.assessment_status = 'COMPLETED'
+             AND ua.currency IS NOT NULL
+             AND ua.total_potential_underpayment IS NOT NULL
+            WHERE cc.canonical_claim_id = ANY(:claim_ids)
+              AND cc.provider_organization_id = :org_id
+            GROUP BY ci.payer_organization_id, payer.organization_name, COALESCE(ua.currency, 'USD')
+            ORDER BY currency, amount DESC, payer.organization_name, ci.payer_organization_id
+        """), {"org_id": provider_id, "claim_ids": registered_claim_ids}).mappings().all()
+        potential_underpayment_by_payer = [
+            {
+                "payer_id": str(row["payer_id"]),
+                "payer_name": row["payer_name"],
+                "currency": row["currency"],
+                "amount": str(row["amount"]),
+                "claim_ids": [str(claim_id) for claim_id in row["claim_ids"]],
+            }
+            for row in payer_underpayment_rows
+        ]
+    if registered_claim_ids:
+        unverified_underpayment_claim_ids = [
+            str(cid)
+            for cid in db.execute(text("""
+                SELECT DISTINCT cca.canonical_claim_id
+                FROM public.underpayment_assessment ua
+                JOIN public.canonical_claim_analysis cca
+                  ON cca.analysis_id = ua.canonical_analysis_id
+                WHERE ua.provider_organization_id = :org_id
+                  AND ua.is_latest = TRUE
+                  AND ua.assessment_status <> 'COMPLETED'
+                  AND cca.canonical_claim_id = ANY(:claim_ids)
+            """), {"org_id": str(provider_id), "claim_ids": list(registered_claim_ids)}).scalars().all()
+        ]
+
+    handoff_rows = db.execute(text("""
+        SELECT DISTINCT ON (p.package_id) p.draft
+        FROM public.idr_packages p
+        JOIN public.idr_package_signoffs s
+          ON s.organization_id = p.organization_id
+         AND s.package_id = p.package_id
+         AND s.version = p.version
+        LEFT JOIN public.idr_package_handoffs h
+          ON h.organization_id = p.organization_id
+         AND h.package_id = p.package_id
+         AND h.version = p.version
+        WHERE p.organization_id = :org_id
+          AND h.package_id IS NULL
+        ORDER BY p.package_id, p.version DESC
+    """), {"org_id": str(provider_id)}).scalars().all()
+    ready_for_handoff_claim_ids: list[str] = []
+    seen_handoff: set[str] = set()
+    for draft in handoff_rows:
+        manifest = (draft or {}).get("manifest") or {}
+        batch_claims = manifest.get("batch_claims") or []
+        cids = [
+            (item.get("reference") or {}).get("claim_id")
+            for item in batch_claims
+            if (item.get("reference") or {}).get("claim_id")
+        ] or ([manifest.get("claim_id")] if manifest.get("claim_id") else [])
+        for cid in cids:
+            cid_str = str(cid)
+            if cid_str not in seen_handoff:
+                seen_handoff.add(cid_str)
+                ready_for_handoff_claim_ids.append(cid_str)
 
     return {
+        "first_completed_analyses": first_completed_analyses,
         "registered_claim_summary": {
             "total": len(registered_claim_ids),
             "with_accepted_remittance": len(ready_claim_ids),
         },
+        "potential_underpayment_by_currency": potential_underpayment_by_currency,
+        "potential_underpayment_by_payer": potential_underpayment_by_payer,
+        "unverified_underpayment_claim_ids": unverified_underpayment_claim_ids,
+        "ready_for_handoff_claim_ids": ready_for_handoff_claim_ids,
         "claim_inventory": {
             "total": sum(source_counts.values()),
             "staged": source_counts.get("STAGED", 0),

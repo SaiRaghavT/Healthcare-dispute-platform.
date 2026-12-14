@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { formatClaimId } from "./claimDisplay.js";
+import { formatClaimId, formatPayerRef } from "./claimDisplay.js";
 import ClaimDocuments from "./ClaimDocuments.jsx";
 import ClaimFinancialsStrategy from "./ClaimFinancialsStrategy.jsx";
 import ClaimIdrPreparation from "./ClaimIdrPreparation.jsx";
@@ -60,7 +60,14 @@ const snapshotDateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium
 const analysisStepCount = 4;
 const analysisStepDelay = 1800;
 
-function AnalysisWorkflow({ analysis, currency, patientResponsibility, step, onFinish }) {
+function verifyAnalysisClaim(analysis, canonicalClaimId) {
+  const snapshotClaimId = analysis?.source_snapshot?.claim?.canonical_claim_id;
+  if (snapshotClaimId && snapshotClaimId !== canonicalClaimId) {
+    throw new Error("The analysis returned belongs to a different claim. Its results could not be displayed.");
+  }
+}
+
+function AnalysisWorkflow({ analysis, claimLabel, currency, patientResponsibility, step, onFinish }) {
   const { financial, financial_evidence: evidence, source_snapshot: snapshot, consistency, remittance } = analysis;
   const records = evidence?.accepted_adjudication_ids ?? [];
   const matches = evidence?.service_line_matches ?? [];
@@ -78,21 +85,16 @@ function AnalysisWorkflow({ analysis, currency, patientResponsibility, step, onF
     {
       title: "Load the saved claim",
       content: snapshotClaim ? <Details fields={[
-        ["Claim", formatClaimId(snapshotClaim.source_claim_id) || "Registered claim"],
+        ["Claim", claimLabel || "Registered claim"],
         ["Submitted service lines", snapshot?.lines?.length],
       ]} /> : <p>Claim snapshot details are unavailable for this result.</p>,
     },
     {
       title: "Use accepted payer remittance",
-      content: <>
-        <Details fields={[
-          ["Accepted payer records", records.length || "Unavailable"],
-          ["Remittance lines matched", matches.length ? `${matches.filter(({ status }) => status === "MATCHED").length} of ${matches.length}` : "Unavailable"],
-        ]} />
-        {records.length > 0 && <ul className="analysis-records" aria-label="Adjudication references">
-          {records.map(record => <li key={record}>{record}</li>)}
-        </ul>}
-      </>,
+      content: <Details fields={[
+        ["Accepted payer records", records.length || "Unavailable"],
+        ["Remittance lines matched", matches.length ? `${matches.filter(({ status }) => status === "MATCHED").length} of ${matches.length}` : "Unavailable"],
+      ]} />,
     },
     {
       title: "Calculate the amounts",
@@ -300,7 +302,7 @@ function PayerRecord({ row, currency, serviceNames, providerName }) {
   return <article className="payer-record">
     <header className="claim-panel-heading era-header">
       <div><h2>Remittance overview</h2>
-        <p>Payer reference: <strong>{evidence.payer_claim_control_number || "Not reported"}</strong></p>
+        <p>Payer reference: <strong>{formatPayerRef(evidence.payer_claim_control_number) || "Not reported"}</strong></p>
       </div>
       <span className={row.active_for_payment ? "claim-badge completed" : "claim-badge"}>{row.active_for_payment ? "Active for payment" : "Inactive"}</span>
     </header>
@@ -309,10 +311,10 @@ function PayerRecord({ row, currency, serviceNames, providerName }) {
         <h3>Claim information</h3>
         <p className="era-note">Check the claim number, payer, and dates.</p>
         <Details fields={[
-          ["Claim number", evidence.provider_claim_identifier],
+          ["Claim number", formatClaimId(evidence.provider_claim_identifier)],
           ["Payment status", claimStatusNames[statusCode] ? `${claimStatusNames[statusCode]} (${statusCode})` : statusCode || (row.active_for_payment ? "Paid · Active remittance" : humanize(row.review_status))],
           ["Claim / Insurance type", claimTypeNames[evidence.claim_filing_indicator_code] ? `${claimTypeNames[evidence.claim_filing_indicator_code]} (${evidence.claim_filing_indicator_code})` : evidence.claim_filing_indicator_code],
-          ["Insurance company (Payer)", evidence.payer_identifier?.name || evidence.payer_identifier?.identifier],
+          ["Insurance company (Payer)", evidence.payer_identifier?.name?.replace(/\s*\[DEMO\s*\/\s*SYNTHETIC\]\s*$/i, "").trim() || evidence.payer_identifier?.identifier],
           ["Hospital / Provider", evidence.provider_identifier?.name || providerName || evidence.provider_identifier?.identifier],
           ["Service / Statement dates", reportedDates(evidence.dates)],
           ["Payer remarks", remarks(evidence.rarcs)],
@@ -415,9 +417,8 @@ function ClaimDocumentLibrary({ claim, request, onClose, onOpenPricing, onUpload
   return <dialog ref={dialog} className="document-drawer" style={{ width: "min(75rem, 100%)", maxWidth: "100%" }}
     aria-label="All claim documents" onClose={onClose}>
     <div className="document-drawer-body">
-      <button className="text-action" type="button" onClick={() => dialog.current.close()}>Close claim documents</button>
       <ClaimDocuments claim={claim} request={request} onOpenPricing={onOpenPricing} onUploaded={onUploaded}
-        onContractExtracted={onContractExtracted} />
+        onContractExtracted={onContractExtracted} onClose={() => dialog.current.close()} />
     </div>
   </dialog>;
 }
@@ -440,6 +441,7 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
   const [analysisError, setAnalysisError] = useState("");
   const [analysisAttempt, setAnalysisAttempt] = useState(0);
   const [analysisStep, setAnalysisStep] = useState(analysisStepCount);
+  const [showAnalysisDetails, setShowAnalysisDetails] = useState(false);
   const id = formatClaimId(claim.external_claim_id || claim.source_claim_id);
   const org = claim.provider_organization_id;
   const claimPath = "/organizations/" + org + "/canonical-claims/" + claim.canonical_claim_id;
@@ -496,12 +498,13 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
     request(claimPath + "/analysis/history", { signal: controller.signal }).then(({ items }) => {
       const saved = items.find(({ analysis_id }) => analysis_id === claim.analysis_id);
       if (!saved) throw new Error("The saved analysis could not be found.");
+      verifyAnalysisClaim(saved, claim.canonical_claim_id);
       if (!controller.signal.aborted) setAnalysis(saved);
     }).catch((failure) => {
       if (!controller.signal.aborted) setAnalysisError(failure.message);
     });
     return () => controller.abort();
-  }, [analysisAttempt, claim.analysis_id, claimPath, request]);
+  }, [analysisAttempt, claim.analysis_id, claim.canonical_claim_id, claimPath, request]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -572,8 +575,12 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
   const revealingAnalysis = analysisStep < analysisStepCount;
   const runningAnalysis = busy === "analysis";
   const runAnalysisButton = <button className="primary-action" type="button" disabled={Boolean(busy) || revealingAnalysis} onClick={() => runAction("analysis", async () => {
+    setShowAnalysisDetails(false);
     const result = await request(claimPath + "/analysis", { method: "POST" });
+    verifyAnalysisClaim(result, claim.canonical_claim_id);
     setAnalysis(result);
+    setAnalysisError("");
+    setShowAnalysisDetails(result?.analysis_status === "COMPLETED");
     setAnalysisStep(result?.analysis_status === "COMPLETED" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
       ? 0 : analysisStepCount);
   })}>{runningAnalysis ? "Running analysis..." : revealingAnalysis ? "Reviewing result..." : "Run claim analysis"}</button>;
@@ -644,9 +651,9 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
           {runningAnalysis ? <p className="analysis-running" role="status"><span className="analysis-spinner" aria-hidden="true" /> A02 is running. Waiting for the backend result…</p> :
             analysisPendingReview ? <p>Run claim analysis to save a new result.</p> :
               analysis ? <>
-                <AnalysisWorkflow analysis={analysis} currency={currency} patientResponsibility={savedPatientResponsibility}
-                  step={analysisStep} onFinish={() => setAnalysisStep(analysisStepCount)} />
-                {!revealingAnalysis && (() => {
+                {showAnalysisDetails && <AnalysisWorkflow analysis={analysis} claimLabel={id} currency={currency} patientResponsibility={savedPatientResponsibility}
+                  step={analysisStep} onFinish={() => setAnalysisStep(analysisStepCount)} />}
+                {showAnalysisDetails && !revealingAnalysis && (() => {
                   const fin = analysis.financial;
                   const ccy = fin?.currency ?? currency;
                   const billedNum = Number(fin?.billed_amount_effective);
@@ -754,7 +761,8 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
       payer={payer} provider={providerName} serviceDate={date(source?.date_of_service ?? claim.date_of_service)}
       request={request} onUploadDocument={setUploadContext} documentRevision={documentRevision} />
     {stage === "financials" && <ClaimFinancialsStrategy key={claim.canonical_claim_id} claim={claim} analysis={analysis} organizationId={org} payer={payer} request={request} />}
-    {stage === "idr" && <ClaimIdrPreparation key={claim.canonical_claim_id} claim={claim} request={request} />}
+    {stage === "idr" && <ClaimIdrPreparation key={claim.canonical_claim_id} claim={claim} organizationId={org} request={request}
+      onUploadDocument={setUploadContext} documentRevision={documentRevision} />}
     {showDocuments && <ClaimDocumentLibrary claim={claim} request={request} onClose={() => setShowDocuments(false)}
       onOpenPricing={() => { setShowDocuments(false); onNavigate("variance"); }} onUploaded={refreshDocuments}
       onContractExtracted={refreshDocuments} />}

@@ -11,10 +11,11 @@ import "./style.css";
 const auth = "/api/v1/auth";
 const productName = "Pre IDR Engine";
 const storySteps = [
-  ["recovery", "Improve net recovery", "Focus on cases worth pursuing after fees and costs."],
-  ["clock", "Resolve earlier", "Negotiate with complete evidence and a clear offer range."],
-  ["evidence", "Reduce invalid filing", "Check pathway, timing and batching first."],
-  ["payment", "Convert outcomes to cash", "Track every award through to payment."],
+  ["claims", "Claim & Analysis", "Ingest claims, link remittances, and assess underpayments."],
+  ["recovery", "Variance & Root Cause", "Review contract benchmarks and CARC/RARC denial codes."],
+  ["deadlines", "Pathway & Evidence", "Verify Federal IDR eligibility, deadlines, and readiness."],
+  ["payment", "Financials & Strategy", "Batch claims, model recovery, and set negotiation BATNA."],
+  ["evidence", "IDR Preparation", "Lock verified exhibits and export signed submission ZIPs."],
 ];
 const pageTitles = { dashboard: "Pre-IDR Dashboard", queue: "Claims Queue", intake: "Import claim", claim: "Claim Workspace", notFound: "Page not found" };
 const stageIcons = { variance: "recovery", pathway: "deadlines", financials: "payment", idr: "evidence" };
@@ -239,14 +240,14 @@ function App() {
 
   if (user) return <div className="workspace">
     <aside className="workspace-sidebar">
-      <div className="workspace-brand"><Icon name="brand" />{productName}</div>
+      <div className="workspace-brand">{productName}</div>
       <nav aria-label="Workspace">
-        <button type="button" aria-current={page === "dashboard" ? "page" : undefined} onClick={() => navigate({ page: "dashboard" })}><Icon name="home" />Dashboard</button>
-        <button type="button" aria-current={page === "queue" || page === "intake" || (page === "claim" && claimStage === "intake") ? "page" : undefined} onClick={() => navigate({ page: "queue" })}><Icon name="claims" />Claims Queue</button>
+        <button type="button" aria-current={page === "dashboard" ? "page" : undefined} onClick={() => navigate({ page: "dashboard" })}>Dashboard</button>
+        <button type="button" aria-current={page === "queue" || page === "intake" || (page === "claim" && claimStage === "intake") ? "page" : undefined} onClick={() => navigate({ page: "queue" })}>Claims Queue</button>
         {claimStages.filter(({ id }) => id !== "intake").map(({ id, title }) => <button key={id} type="button"
           aria-current={claimStage === id ? "page" : undefined}
           onClick={() => navigate(currentClaim ? { page: "claim", claimId, stage: id } : { page: "stage", stage: id })}>
-          <Icon name={stageIcons[id]} /><span>{title}</span>
+          <span>{title}</span>
         </button>)}
       </nav>
     </aside>
@@ -303,6 +304,7 @@ function App() {
   return <div className="login">
     <aside className="login-story" aria-label={"About " + productName}>
       <div className="login-story-content">
+        <p className="login-pill">Federal No Surprises Act · Provider Workspace</p>
         <p className="login-product">{productName}</p>
         <p className="login-lede">Underpayment recovery, negotiation and dispute readiness for providers.</p>
         <ul className="login-steps">
