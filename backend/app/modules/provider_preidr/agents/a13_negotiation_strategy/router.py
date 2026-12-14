@@ -35,7 +35,8 @@ def _read(db: Session, provider: ProviderContext, strategy_id: UUID, version: in
     strategy = get_strategy(db, organization_id=provider.organization_id, strategy_id=strategy_id, version=version)
     if strategy is None:
         raise HTTPException(status_code=404, detail="Negotiation strategy version not found.")
-    require_active_dispute_party(dispute_id=strategy.dispute_id, organization_id=provider.organization_id)
+    if strategy.dispute_id is not None:
+        require_active_dispute_party(dispute_id=strategy.dispute_id, organization_id=provider.organization_id)
     return strategy
 
 
@@ -45,7 +46,8 @@ def _create(
 ) -> NegotiationStrategy:
     if previous is not None and request.dispute_id != previous.dispute_id:
         raise HTTPException(status_code=409, detail="A strategy revision must retain the original dispute.")
-    require_active_dispute_party(dispute_id=request.dispute_id, organization_id=provider.organization_id)
+    if request.dispute_id is not None:
+        require_active_dispute_party(dispute_id=request.dispute_id, organization_id=provider.organization_id)
     try:
         saved = run_negotiation_strategy(
             db, request=request, organization_id=provider.organization_id,

@@ -130,8 +130,16 @@ def registered_claims(
         ready = accepted_canonical_remittance_claim_ids(
             db, [row["canonical_claim_id"] for row in rows], source_type="CANONICAL_CLAIM",
         )
+    payer_ids = list({row["payer_organization_id"] for row in rows if row.get("payer_organization_id")})
+    payer_names = {}
+    if payer_ids:
+        org_rows = db.execute(
+            text("SELECT organization_id::text AS id, organization_name FROM public.organization WHERE organization_id::text = ANY(:ids)"),
+            {"ids": payer_ids},
+        ).mappings().all()
+        payer_names = {org["id"]: org["organization_name"] for org in org_rows if org.get("organization_name")}
     return {"total": total, "items": [
-        {**row, "a02_ready": row["canonical_claim_id"] in ready} for row in rows
+        {**row, "payer_name": payer_names.get(row.get("payer_organization_id")), "a02_ready": row["canonical_claim_id"] in ready} for row in rows
     ]}
 
 

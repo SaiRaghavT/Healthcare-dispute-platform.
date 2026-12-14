@@ -234,7 +234,11 @@ def record_evidence_event(
         raise HTTPException(status_code=422, detail="Relief facts must match the approval evidence and event date.")
     if event.event_date > date.today():
         raise HTTPException(status_code=422, detail="An observed event cannot be in the future.")
-    if (event.event_type in EVENT_INPUT_FIELDS or event.event_type.startswith("PRIOR_") or event.relief_facts) and event.dispute_id is None:
+    if (
+        (event.event_type in EVENT_INPUT_FIELDS and event.event_type != "OPEN_NEGOTIATION_NOTICE_SENT")
+        or event.event_type.startswith("PRIOR_")
+        or event.relief_facts
+    ) and event.dispute_id is None:
         raise HTTPException(status_code=422, detail="A dispute is required for procedural events.")
     if event.dispute_id:
         require_active_dispute_party(dispute_id=event.dispute_id, organization_id=provider.organization_id)

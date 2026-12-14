@@ -1,0 +1,29 @@
+%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj
+4 0 obj << /Length 802 >> stream
+BT /F1 11 Tf
+1 0 0 1 40 740 Tm (PAYER CONTRACT FEE SCHEDULE - APEX HEALTH PLAN 27) Tj
+1 0 0 1 40 720 Tm (Provider: Metro Health Center 5) Tj
+1 0 0 1 40 700 Tm (Claim Reference: MHC5-CLM-000002 | Effective Period: 2026-01-01 through 2026-12-31) Tj
+1 0 0 1 40 680 Tm (Amount Basis: Complete service line | Currency: USD) Tj
+1 0 0 1 40 660 Tm (--------------------------------------------------------------------------------) Tj
+1 0 0 1 40 640 Tm (CPT 99285 - Emergency department visit, high severity: Expected Allowed Amount $950.00 per service line.) Tj
+1 0 0 1 40 620 Tm (CPT 71046 - Radiologic examination, chest; 2 views: Expected Allowed Amount $255.00 per service line.) Tj
+1 0 0 1 40 600 Tm (CPT 64483 - Transforaminal epidural injection: Expected Allowed Amount $1200.00 per service line.) Tj
+ET
+endstream endobj
+5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000001094 00000 n 
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+1164
+%%EOF

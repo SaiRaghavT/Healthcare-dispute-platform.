@@ -23,7 +23,7 @@ class VerifiedIdrExhibit(PreparationModel):
 
 
 class PrepareIdrPackageRequest(PreparationModel):
-    dispute_id: UUID
+    dispute_id: UUID | None = None
     consolidation_id: UUID
     consolidation_version: int = Field(ge=1)
     eligibility_determination_id: UUID
@@ -50,7 +50,7 @@ class IdrPackageManifest(PreparationModel):
     schema_version: Literal["1.0"] = "1.0"
     organization_id: UUID
     claim_id: UUID
-    dispute_id: UUID
+    dispute_id: UUID | None = None
     inputs: PrepareIdrPackageRequest
     currency: str
     claim_financials: ClaimFinancials

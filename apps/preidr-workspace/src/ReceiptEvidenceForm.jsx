@@ -24,7 +24,7 @@ export default function ReceiptEvidenceForm({ claimId, disputeId, request, onUpl
     const controller = new AbortController();
     const { signal } = controller;
     request("/documents/claim/" + claimId, { signal }).then(({ documents: items }) => {
-      if (!signal.aborted) setDocuments(items.filter((item) => milestone ? item.dispute_id === disputeId : !item.dispute_id || item.dispute_id === disputeId));
+      if (!signal.aborted) setDocuments(items.filter((item) => milestone && disputeId ? item.dispute_id === disputeId : !item.dispute_id || item.dispute_id === disputeId));
     }).catch((failure) => {
       if (!signal.aborted) setError(failure.message);
     });
@@ -97,7 +97,9 @@ export default function ReceiptEvidenceForm({ claimId, disputeId, request, onUpl
         </select></label>}
         <label>{milestone ? "Milestone" : "Receipt event"} <select name="event_type" required defaultValue="">
           <option value="">{milestone ? "Select the event" : "Select what was received"}</option>
-          {milestone ? Object.entries(milestoneTypes).map(([value, title]) => <option key={value} value={value}>{title}</option>) : <>
+          {milestone ? (disputeId
+            ? Object.entries(milestoneTypes).map(([value, title]) => <option key={value} value={value}>{title}</option>)
+            : <option value="OPEN_NEGOTIATION_NOTICE_SENT">{milestoneTypes.OPEN_NEGOTIATION_NOTICE_SENT}</option>) : <>
             <option value="INITIAL_PAYMENT_RECEIVED">Initial payment received</option>
             <option value="DENIAL_NOTICE_RECEIVED">Denial notice received</option>
           </>}

@@ -51,7 +51,7 @@ class NegotiationFinancialComparison(StrategyModel):
 
 
 class FederalIdrComparisonRequest(NegotiationStrategyRequest):
-    dispute_id: UUID
+    dispute_id: UUID | None = None
     eligibility_determination_id: UUID
     deadline_assessment_id: UUID
     alternative_outcome_costs: AlternativeOutcomeCosts
@@ -59,7 +59,7 @@ class FederalIdrComparisonRequest(NegotiationStrategyRequest):
 
 class FederalIdrComparison(StrategyModel):
     claim_id: UUID
-    dispute_id: UUID
+    dispute_id: UUID | None = None
     eligibility_determination_id: UUID
     deadline_assessment_id: UUID
     eligibility_rule_version: str
@@ -98,7 +98,7 @@ class NegotiationStrategy(StrategyModel):
     version: int
     organization_id: UUID
     claim_id: UUID
-    dispute_id: UUID
+    dispute_id: UUID | None = None
     created_by: UUID
     created_at: datetime
     currency: str
