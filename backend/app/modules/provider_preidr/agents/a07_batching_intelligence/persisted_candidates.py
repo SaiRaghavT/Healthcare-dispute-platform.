@@ -29,6 +29,22 @@ from .schemas import (
 )
 
 
+_CODE_SYSTEM_ALIASES = {
+    "cpt": "CPT",
+    "http://www.ama-assn.org/go/cpt": "CPT",
+    "https://www.ama-assn.org/go/cpt": "CPT",
+    "hcpcs": "HCPCS",
+    "http://www.cms.gov/medicare/coding/hcpcsreleasecodesets": "HCPCS",
+    "https://www.cms.gov/medicare/coding/hcpcsreleasecodesets": "HCPCS",
+}
+
+
+def _normalize_code_system(value: str | None) -> str:
+    """Normalize intake short names and FHIR code-system URIs for comparison."""
+    key = (value or "").strip().lower()
+    return _CODE_SYSTEM_ALIASES.get(key, key.upper())
+
+
 class CandidateUnresolved(ValueError):
     """An authorized candidate lacks usable evidence."""
 
@@ -273,7 +289,8 @@ def resolve_candidate(
             persisted = intake_lines.get(line.line_number)
             if (line.line_number in seen or not persisted or not line.service_code or not line.service_code_system
                 or not line.service_date or persisted.service_code != line.service_code
-                or persisted.service_date != line.service_date or persisted.service_code_system != line.service_code_system):
+                or persisted.service_date != line.service_date
+                or _normalize_code_system(persisted.service_code_system) != _normalize_code_system(line.service_code_system)):
                 raise CandidateUnresolved("A canonical service line is missing or differs from its persisted intake line.")
             modifiers = []
             for modifier in line.modifier_concepts:

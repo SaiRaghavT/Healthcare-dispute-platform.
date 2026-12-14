@@ -624,6 +624,33 @@
   line-height: 1.2;
 }
 
+.deadlines-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: .65rem;
+}
+
+.deadline-notice-date {
+  display: grid;
+  gap: .2rem;
+}
+
+.deadline-notice-date span {
+  color: var(--dim);
+  font-size: .78rem;
+  font-weight: 600;
+}
+
+.deadline-notice-date input {
+  width: auto;
+  padding: .42rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--surface);
+  font: inherit;
+}
+
 .deadlines-banner-stake {
   margin-top: .25rem;
   font-size: .85rem;
@@ -1530,4 +1557,337 @@
 .evidence-approve-btn:hover:not(:disabled) {
   background: #16794c;
   color: white;
+}
+
+.batching-panel {
+  display: grid;
+  gap: 1rem;
+}
+
+.batching-selector {
+  display: grid;
+  gap: .65rem;
+  padding: .85rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--bg);
+}
+
+.batching-selector-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+}
+
+.batching-selector-head input {
+  width: auto;
+  min-width: 15rem;
+  padding: .38rem .7rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--surface);
+  font: inherit;
+}
+
+.batching-selector-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem .75rem;
+}
+
+.evidence-tag[data-kind="suggested"] {
+  background: #e4f5ec;
+  color: #16794c;
+}
+
+.batching-suggestion-box {
+  padding: .55rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  background: var(--bg);
+}
+
+.batching-suggestion-box small {
+  display: block;
+  margin-bottom: .15rem;
+  color: var(--accent);
+  font-size: .75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.batching-candidates {
+  display: grid;
+  gap: .4rem;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+.batching-candidate {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .5rem .7rem;
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.batching-candidate[data-selected="true"] {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+
+.batching-candidate input[type="checkbox"] {
+  width: auto;
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.batching-candidate span:first-of-type {
+  display: grid;
+  flex: 1;
+}
+
+.batching-candidate small {
+  color: var(--dim);
+}
+
+.batching-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+}
+
+.batching-results {
+  display: grid;
+  gap: .85rem;
+}
+
+.batching-card {
+  display: grid;
+  gap: .65rem;
+  padding: .9rem 1rem;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--accent);
+  border-radius: .75rem;
+  background: var(--surface);
+}
+
+.batching-card[data-status="ELIGIBLE"] {
+  border-left-color: #16794c;
+}
+
+.batching-card[data-status="INELIGIBLE"],
+.batching-card[data-status="BLOCKED"] {
+  border-left-color: #b42318;
+}
+
+.batching-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.batching-card-head > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .45rem;
+}
+
+.evidence-finding-pill[data-batch-status="ELIGIBLE"],
+.evidence-status-pill[data-batch-review="APPROVED"] {
+  background: #e4f5ec;
+  color: #16794c;
+}
+
+.evidence-finding-pill[data-batch-status="INELIGIBLE"],
+.evidence-finding-pill[data-batch-status="BLOCKED"],
+.evidence-status-pill[data-batch-review="REJECTED"] {
+  background: #fdecea;
+  color: #b42318;
+}
+
+.evidence-finding-pill[data-batch-status="UNRESOLVED"],
+.evidence-finding-pill[data-batch-status="PENDING_REVIEW"],
+.evidence-status-pill[data-batch-review="PENDING"],
+.evidence-status-pill[data-batch-review="REGENERATION_REQUESTED"] {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.batching-explanation {
+  margin: 0;
+  color: var(--dim);
+}
+
+.batching-issues,
+.batching-checks {
+  margin: 0;
+  padding-left: 1.15rem;
+  font-size: .88rem;
+}
+
+.batching-issues {
+  color: #b42318;
+}
+
+.batching-checks li[data-passed="true"] strong {
+  color: #16794c;
+}
+
+.batching-checks li[data-passed="false"] strong {
+  color: #b42318;
+}
+
+.batching-review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem;
+  padding: .75rem;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  background: var(--bg);
+}
+
+.batching-review input {
+  flex: 1 1 14rem;
+  padding: .42rem .7rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--surface);
+  font: inherit;
+}
+
+.batching-review-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.consolidation-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: .75rem 1rem;
+  padding: .85rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--bg);
+}
+
+.consolidation-form label {
+  display: grid;
+  gap: .25rem;
+  min-width: 11rem;
+}
+
+.consolidation-form label span {
+  color: var(--dim);
+  font-size: .82rem;
+  font-weight: 600;
+}
+
+.consolidation-form input {
+  padding: .42rem .65rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--surface);
+  font: inherit;
+}
+
+.evidence-status-pill[data-freshness="CURRENT"] {
+  background: #e4f5ec;
+  color: #16794c;
+}
+
+.evidence-status-pill[data-freshness="STALE"] {
+  background: #fef3c7;
+  color: #92400e;
+}
+.ns-form.ns-assumptions {
+  display: grid;
+  gap: 1rem;
+  padding: clamp(.85rem, 2vw, 1.35rem);
+}
+
+.ns-assumptions .ns-assumption-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ns-assumption-group legend {
+  margin-bottom: .7rem;
+  padding: 0;
+  font-weight: 700;
+}
+
+.ns-assumptions .ns-form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: .8rem;
+}
+
+.ns-assumptions .ns-form-grid small,
+.ns-assumption-group p {
+  color: var(--dim);
+  font-size: .83rem;
+  line-height: 1.4;
+}
+
+.ns-advanced-assumptions {
+  padding: .8rem;
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  background: var(--surface);
+}
+
+.ns-advanced-assumptions summary {
+  color: var(--accent);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ns-advanced-assumptions[open] > .ns-assumption-group {
+  margin-top: .9rem;
+}
+
+.ns-cost-option {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  margin-bottom: .55rem;
+}
+
+.ns-assumptions .ns-form-footer {
+  justify-content: flex-end;
+}
+
+.ns-probability output {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.ns-assumptions .ns-probability > span {
+  display: flex;
+  justify-content: space-between;
+  gap: .5rem;
+}
+
+.ns-assumptions .ns-probability input {
+  width: 100%;
+  padding-inline: 0;
+  accent-color: var(--accent);
 }

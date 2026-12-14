@@ -21,7 +21,7 @@ class FilingWindow(TypedDict):
 
 class FilingWindowReference(Protocol):
     @property
-    def dispute_id(self) -> UUID: ...
+    def dispute_id(self) -> UUID | None: ...
 
     @property
     def eligibility_determination_id(self) -> UUID: ...
@@ -60,14 +60,18 @@ def verify_federal_idr_window(
         "claim": claim_id, "org": organization_id, "dispute": request.dispute_id,
         "eligibility": request.eligibility_determination_id, "deadline": request.deadline_assessment_id,
     }
-    eligibility = db.execute(text("""
+    dispute_intake_clause = "intake.linked_dispute_id = :dispute" if request.dispute_id is not None else "intake.linked_dispute_id IS NULL"
+    dispute_deadline_clause = "d.inputs->>'dispute_id' = CAST(:dispute AS text)" if request.dispute_id is not None else "d.inputs->>'dispute_id' IS NULL"
+    dispute_newer_clause = "newer.inputs->>'dispute_id' = d.inputs->>'dispute_id'" if request.dispute_id is not None else "newer.inputs->>'dispute_id' IS NULL"
+    scope_clause = "event.scope_key IN ('claim', CAST(:dispute AS text))" if request.dispute_id is not None else "event.scope_key = 'claim'"
+    eligibility = db.execute(text(f"""
         SELECT e.rule_version
         FROM public.idr_eligibility_determinations AS e
         JOIN public.canonical_claim AS cc ON cc.canonical_claim_id = e.claim_id
         JOIN public.claim_intake AS intake ON intake.intake_id = cc.intake_id
         WHERE e.determination_id = :eligibility
           AND e.claim_id = :claim AND e.provider_organization_id = :org
-          AND cc.provider_organization_id = :org AND intake.linked_dispute_id = :dispute
+          AND cc.provider_organization_id = :org AND {dispute_intake_clause}
           AND e.claim_version = cc.registration_version
           AND e.is_eligible AND e.status = 'ELIGIBLE' AND e.statutory_regime = 'FEDERAL_NSA'
           AND e.missing_evidence_required = '[]'::jsonb
@@ -80,23 +84,23 @@ def verify_federal_idr_window(
     if not eligibility:
         raise NegotiationStrategyBlocked("A current, eligible Federal A05 determination for this claim and dispute is required.")
 
-    row = db.execute(text("""
+    row = db.execute(text(f"""
         SELECT d.result, d.inputs, CAST(CURRENT_TIMESTAMP AT TIME ZONE 'America/New_York' AS date) AS checked_on
         FROM public.a06_deadline_assessment AS d
         JOIN public.canonical_claim AS cc ON cc.canonical_claim_id = d.canonical_claim_id
         WHERE d.assessment_id = :deadline AND d.canonical_claim_id = :claim
           AND cc.provider_organization_id = :org
-          AND d.inputs->>'dispute_id' = CAST(:dispute AS text)
+          AND {dispute_deadline_clause}
           AND NOT EXISTS (
               SELECT 1 FROM public.a06_deadline_assessment AS newer
               WHERE newer.canonical_claim_id = d.canonical_claim_id
-                AND newer.inputs->>'dispute_id' = d.inputs->>'dispute_id'
+                AND {dispute_newer_clause}
                 AND newer.assessment_id <> d.assessment_id AND newer.created_at >= d.created_at
           )
           AND NOT EXISTS (
               SELECT 1 FROM public.a06_deadline_event AS event
               WHERE event.canonical_claim_id = d.canonical_claim_id
-                AND event.scope_key IN ('claim', CAST(:dispute AS text))
+                AND {scope_clause}
                 AND (event.created_at > d.created_at OR event.event_type IN (
                     'IDR_INITIATION_SUBMITTED', 'PAYMENT_DETERMINATION_ISSUED',
                     'PAYMENT_COMPLETED', 'DISPUTE_WITHDRAWN', 'DISPUTE_SETTLED'

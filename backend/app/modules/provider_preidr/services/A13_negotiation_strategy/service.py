@@ -109,8 +109,8 @@ def compare_federal_idr(
     from .federal_idr import verify_federal_idr_window
 
     result = _current_financial_result(db, request, authorized_organization_id)
-    if len(result.claims) != 1:
-        raise NegotiationStrategyBlocked("Federal IDR comparison currently requires one canonical claim.")
+    if not result.claims:
+        raise NegotiationStrategyBlocked("Federal IDR comparison requires at least one canonical claim.")
     claim_id = result.claims[0].reference.claim_id
     verified = verify_federal_idr_window(
         db, request=request, organization_id=authorized_organization_id, claim_id=claim_id,

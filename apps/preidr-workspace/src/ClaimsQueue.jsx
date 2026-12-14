@@ -125,13 +125,13 @@ export default function ClaimsQueue({ user, providerId, onSessionExpired, onRegi
             : <>
               <div className="queue-table" tabIndex={0} role="region" aria-label="Validated claims">
                 <table>
-                  <thead><tr><th scope="col">Claim ID</th><th scope="col">Payer ID</th><th scope="col">Encounter date</th>{canAnalyze && <th scope="col">Claim analysis (A02)</th>}<th scope="col">Actions</th></tr></thead>
+                  <thead><tr><th scope="col">Claim ID</th><th scope="col">Payer</th><th scope="col">Encounter date</th>{canAnalyze && <th scope="col">Claim analysis (A02)</th>}<th scope="col">Actions</th></tr></thead>
                   <tbody>{result.items.map((claim) => {
                     const claimId = formatClaimId(claim.external_claim_id || claim.source_claim_id);
                     const status = claim.analysis_status || "NOT_ANALYZED";
                     return <tr key={claim.canonical_claim_id}>
                       <th scope="row">{claimId}</th>
-                      <td className="payer-id">{claim.payer_organization_id || "Unavailable"}</td>
+                      <td>{claim.payer_name || claim.payer_organization_id || "Unavailable"}</td>
                       <td>{claim.date_of_service ? dateFormat.format(new Date(claim.date_of_service)) : "Unavailable"}</td>
                       {canAnalyze && <td><span className={"claim-badge " + status.toLowerCase()}>{statuses[status] || "Unavailable"}</span></td>}
                       <td><button className="text-action" type="button" onClick={() => onOpen(claim)} aria-label={"Open claim " + claimId}>Open claim</button></td>

@@ -113,7 +113,7 @@ def _case_summary(saved: SavedIdrPackage) -> str:
     return "\n".join((
         "Federal IDR case summary for Provider CRM",
         f"Package {saved.package_id}, version {saved.version}",
-        f"Dispute {manifest.dispute_id}",
+        f"Dispute {manifest.dispute_id}" if manifest.dispute_id else "Pre-IDR Draft (no dispute linked)",
         f"Claim {manifest.claim_id}",
         "",
         f"Filing window {manifest.filing_window_start} through {manifest.filing_window_end}",

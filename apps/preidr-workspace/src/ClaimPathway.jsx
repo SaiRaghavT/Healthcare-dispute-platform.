@@ -437,7 +437,9 @@ function Deadlines({ eligibility, evidence, result, loading, running, claimId, d
   const [recording, setRecording] = useState(null);
   const [selectedStage, setSelectedStage] = useState(null);
   const [hoveredStage, setHoveredStage] = useState(null);
+  const [noticeSentDate, setNoticeSentDate] = useState(() => new Date().toISOString().slice(0, 10));
   const receipt = evidence?.facts?.remittance_date;
+  const negotiationSent = evidence?.facts?.open_negotiation_notice_date;
   const milestones = result?.milestones || [];
   const federal = isFederalPathway(eligibility);
   const receiptChanged = Boolean(result?.receipt_evidence_ref && result.receipt_evidence_ref !== receipt?.event_id);
@@ -487,9 +489,16 @@ function Deadlines({ eligibility, evidence, result, loading, running, claimId, d
       </div>
       {!loading && !running && evidence && !receipt && <button type="button" className="primary-action" onClick={() => setRecording("receipt")}>Record receipt</button>}
       {!loading && !running && receipt && !federal && <button type="button" className="primary-action" onClick={onOpenEligibility}>Review eligibility</button>}
-      {receipt && federal && <button type="button" className="primary-action" disabled={loading || running} onClick={() => onRun(receipt)}>
-        {running ? "Calculating…" : result ? "Recalculate deadlines" : "Calculate deadlines"}
-      </button>}
+      {receipt && federal && <div className="deadlines-banner-actions">
+        {!negotiationSent && <label className="deadline-notice-date">
+          <span>Notice sent (optional)</span>
+          <input type="date" value={noticeSentDate} max={new Date().toISOString().slice(0, 10)} disabled={loading || running}
+            onChange={(event) => setNoticeSentDate(event.target.value)} />
+        </label>}
+        <button type="button" className="primary-action" disabled={loading || running} onClick={() => onRun(receipt, noticeSentDate || null)}>
+          {running ? "Calculating…" : result ? "Recalculate deadlines" : "Calculate deadlines"}
+        </button>
+      </div>}
     </section>
     <div className="deadlines-columns">
       {milestones.length > 0 && <DeadlineDial milestones={milestones} selected={selected} hovered={hoveredStage} asOf={result.as_of_date} onSelect={setSelectedStage} onHover={setHoveredStage} />}
@@ -674,11 +683,43 @@ export default function ClaimPathway({ claim, organizationId, active, analysisId
         setEligibility(saved.result);
       })} /></div>
     {tab === tabs[1] && <Deadlines result={deadline} eligibility={eligibility} evidence={evidence} loading={loading} running={busy}
-      claimId={id} disputeId={disputeId} request={request} needsRecalculation={deadlineEvidenceChanged} onReceiptRecorded={() => {
-        setDeadlineEvidenceChanged(true);
-        setRefresh((value) => value + 1);
-      }}
-      onUploadDocument={onUploadDocument} documentRevision={documentRevision} onOpenEligibility={() => selectTab(tabs[0])} onRun={(receipt) => run(async () => {
+      claimId={id} disputeId={disputeId} request={request} needsRecalculation={deadlineEvidenceChanged} onReceiptRecorded={() => run(async () => {
+        const query = disputeId ? "?dispute_id=" + encodeURIComponent(disputeId) : "";
+        const reviewed = await request(deadlinePath + "/evidence" + query);
+        setEvidence(reviewed);
+        const receipt = reviewed?.facts?.remittance_date;
+        if (receipt && isFederalPathway(eligibility)) {
+          const saved = await request("/deadline-intelligence/assessments?require_reviewed_receipt=true", {
+            method: "POST",
+            body: {
+              claim_id: id, organization_id: organizationId, dispute_id: disputeId || null,
+              remittance_date: receipt.event_date, receipt_evidence_ref: receipt.event_id,
+              statutory_regime: eligibility.statutory_regime, state_of_service: eligibility.evaluated_facts?.state_of_service,
+            },
+          });
+          setDeadline(saved.result);
+          setDeadlineEvidenceChanged(false);
+        } else {
+          setDeadlineEvidenceChanged(true);
+        }
+      })}
+      onUploadDocument={onUploadDocument} documentRevision={documentRevision} onOpenEligibility={() => selectTab(tabs[0])} onRun={(receipt, noticeSentDate) => run(async () => {
+        if (noticeSentDate && !evidence?.facts?.open_negotiation_notice_date) {
+          await request(`/deadline-intelligence/claims/${id}/events`, {
+            method: "POST",
+            body: {
+              event_type: "OPEN_NEGOTIATION_NOTICE_SENT",
+              event_date: noticeSentDate,
+              dispute_id: disputeId || null,
+              document_id: receipt.document_id,
+              document_version: receipt.document_version,
+              document_sha256: receipt.document_sha256,
+              source_reference: receipt.source_reference,
+            },
+          });
+          const query = disputeId ? "?dispute_id=" + encodeURIComponent(disputeId) : "";
+          setEvidence(await request(deadlinePath + "/evidence" + query));
+        }
         const saved = await request("/deadline-intelligence/assessments?require_reviewed_receipt=true", {
           method: "POST",
           body: {

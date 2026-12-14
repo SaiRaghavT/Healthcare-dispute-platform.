@@ -40,7 +40,8 @@ def _save(
     db: Session, request: PrepareIdrPackageRequest, provider: ProviderContext,
     package_id: UUID, version: int, expected_claim_id: UUID | None = None,
 ) -> SavedIdrPackage:
-    require_active_dispute_party(dispute_id=request.dispute_id, organization_id=provider.organization_id)
+    if request.dispute_id is not None:
+        require_active_dispute_party(dispute_id=request.dispute_id, organization_id=provider.organization_id)
     try:
         saved = save_idr_draft(
             db, request=request, organization_id=provider.organization_id, created_by=provider.user_id,
@@ -56,9 +57,10 @@ def _read(db: Session, provider: ProviderContext, package_id: UUID, version: int
     saved = get_package(db, organization_id=provider.organization_id, package_id=package_id, version=version)
     if saved is None:
         raise HTTPException(status_code=404, detail="IDR package version not found.")
-    require_active_dispute_party(
-        dispute_id=saved.draft.manifest.dispute_id, organization_id=provider.organization_id,
-    )
+    if saved.draft.manifest.dispute_id is not None:
+        require_active_dispute_party(
+            dispute_id=saved.draft.manifest.dispute_id, organization_id=provider.organization_id,
+        )
     return saved
 
 

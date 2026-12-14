@@ -1,0 +1,52 @@
+%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj
+4 0 obj << /Length 906 >> stream
+BT
+/F1 12 Tf
+50 750 Td
+(REMITTANCE ADVICE & OPEN NEGOTIATION NOTICE - MHC5-CLM-000003) Tj
+/F1 10 Tf
+0 -24 Td
+(Provider: Metro Health Center 5) Tj
+0 -16 Td
+(Payer: Apex Health Plan 27) Tj
+0 -16 Td
+(Claim ID: MHC5-CLM-000003 | Service Date: 2026-11-10) Tj
+0 -16 Td
+(Initial Payment / Remittance Receipt Date: 2026-10-19) Tj
+0 -16 Td
+(Open Negotiation Notice Sent Date: 2026-10-26) Tj
+0 -16 Td
+(---------------------------------------------------------------------) Tj
+0 -16 Td
+(Service Line 1: CPT 64483 - Transforaminal epidural injection) Tj
+0 -16 Td
+(Billed Amount: $975.00 USD) Tj
+0 -16 Td
+(Payer Allowed Amount: $380.00 USD) Tj
+0 -16 Td
+(Payer Paid Amount: $304.00 USD | Patient Cost Sharing: $76.00 USD) Tj
+0 -16 Td
+(Adjustment Codes: CARC 2, CARC 45 | RARC N115) Tj
+0 -16 Td
+(Contracted / Expected Allowed Amount: $1,200.00 USD) Tj
+0 -16 Td
+(Disputed Underpayment Variance: $820.00 USD) Tj
+0 -16 Td
+ET
+endstream endobj
+5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000001198 00000 n 
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+1268
+%%EOF

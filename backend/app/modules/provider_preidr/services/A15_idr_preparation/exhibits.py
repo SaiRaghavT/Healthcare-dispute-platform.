@@ -18,16 +18,17 @@ class ExhibitVerificationError(ValueError):
 
 def read_verified_exhibit(
     db: Session, *, reference: ExhibitReference, storage: LocalDocumentStorage,
-    organization_id: UUID, claim_id: UUID, dispute_id: UUID,
+    organization_id: UUID, claim_id: UUID, dispute_id: UUID | None,
     reviewed_at: datetime | None = None,
 ) -> tuple[bytes, str | None]:
     label = f"Exhibit {reference.document_id} version {reference.document_version}"
-    row = db.execute(text("""
+    dispute_clause = "d.dispute_id = :dispute_id" if dispute_id is not None else "d.dispute_id IS NULL"
+    row = db.execute(text(f"""
         SELECT v.storage_uri, v.content_sha256, v.file_size_bytes, v.mime_type, v.created_at
         FROM public.document_version AS v
         JOIN public.document AS d ON d.document_id = v.document_id
         WHERE d.document_id = :document_id AND v.version_number = :version
-          AND d.organization_id = :organization_id AND d.dispute_id = :dispute_id
+          AND d.organization_id = :organization_id AND {dispute_clause}
           AND v.metadata->>'claim_id' = :claim_id
           AND NOT EXISTS (
               SELECT 1 FROM public.document_version AS newer
@@ -57,7 +58,7 @@ def read_verified_exhibit(
 
 def verify_exhibits(
     db: Session, *, references: tuple[ExhibitReference, ...],
-    organization_id: UUID, claim_id: UUID, dispute_id: UUID,
+    organization_id: UUID, claim_id: UUID, dispute_id: UUID | None,
     review_dates: dict[UUID, datetime] | None = None,
 ) -> tuple[tuple[VerifiedIdrExhibit, ...], tuple[str, ...]]:
     if not references:

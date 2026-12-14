@@ -22,7 +22,7 @@ class NegotiationStrategyRecord(Base):
     )
     strategy_id: Mapped[UUID] = mapped_column(primary_key=True)
     version: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
-    dispute_id: Mapped[UUID] = mapped_column(ForeignKey("public.dispute_case.dispute_id", ondelete="RESTRICT"))
+    dispute_id: Mapped[UUID | None] = mapped_column(ForeignKey("public.dispute_case.dispute_id", ondelete="RESTRICT"), nullable=True)
     created_by: Mapped[UUID] = mapped_column(ForeignKey("public.app_user.user_id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     summary: Mapped[dict] = mapped_column(JSONB)

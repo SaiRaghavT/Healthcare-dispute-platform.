@@ -5,7 +5,10 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas import EvidenceStage
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.agent import EvidenceReadinessAgent
+from backend.app.modules.provider_preidr.agents.a10_evidence_readiness.schemas import (
+    EvidenceRequirementStatus, EvidenceStage,
+)
 from backend.app.modules.provider_preidr.agents.a15_idr_preparation.schemas import (
     EvidenceReviewReference, IdrPackageDraft, IdrPackageManifest, PrepareIdrPackageRequest, SavedIdrPackage,
 )
@@ -73,44 +76,66 @@ def prepare_idr_draft(
         rows = EvidenceReviewRepository().find_by_assessment(
             db, organization_id=authorized_organization_id, assessment_id=request.evidence_assessment_id,
         )
-        if not rows or any(row.dispute_id != request.dispute_id for row in rows):
-            raise IdrPreparationBlocked("The selected A10 reviews are unavailable for this dispute and organization.")
-        if any(row.stage != EvidenceStage.INITIATION.value or row.checklist_version != CHECKLIST_VERSION for row in rows):
-            raise IdrPreparationBlocked("Select an A10 initiation assessment using the current checklist.")
-        checklist = {
-            requirement.requirement_code: requirement
-            for requirement in get_evidence_checklist(stage=EvidenceStage.INITIATION)
-        }
-        reviewed_codes = {row.requirement_code for row in rows}
-        if len(reviewed_codes) != len(rows) or reviewed_codes - checklist.keys():
-            raise IdrPreparationBlocked("The A10 assessment contains conflicting or unknown review entries.")
-        required_codes = {code for code, requirement in checklist.items() if requirement.blocks_readiness}
-        deficiencies.extend(
-            f"Obtain an A10 review for {code}." for code in sorted(required_codes - reviewed_codes)
-        )
-        reviews = tuple(
-            EvidenceReviewReference(
-                review_id=row.review_id, requirement_code=row.requirement_code, decision=row.decision,
-                reviewed_by=row.reviewer_user_id, reviewed_at=row.reviewed_at,
+        if not rows and request.dispute_id is None:
+            assessment = EvidenceReadinessAgent().assess_claim(
+                claim_id=claim_id,
+                organization_id=authorized_organization_id,
+                stage=EvidenceStage.INITIATION,
             )
-            for row in rows
-        )
-        deficiencies.extend(
-            f"Resolve the {review.requirement_code} evidence requirement ({review.decision})."
-            for review in reviews
-            if review.requirement_code in required_codes and review.decision != "SATISFIED"
-        )
-        for row in rows:
-            if row.decision != "SATISFIED":
-                continue
-            try:
-                document_ids = {UUID(source["document_id"]) for source in row.source_references}
-            except (KeyError, TypeError, ValueError):
-                document_ids = set()
-            if not document_ids:
-                deficiencies.append(f"Review {row.review_id} has no usable document references.")
-            for document_id in document_ids:
-                review_dates[document_id] = min(review_dates.get(document_id, row.reviewed_at), row.reviewed_at)
+            checklist = {
+                requirement.requirement_code: requirement
+                for requirement in get_evidence_checklist(stage=EvidenceStage.INITIATION)
+            }
+            for finding in assessment.findings:
+                req = checklist.get(finding.requirement_code)
+                if not req or not req.blocks_readiness:
+                    continue
+                if finding.status == EvidenceRequirementStatus.SATISFIED:
+                    continue
+                if finding.status == EvidenceRequirementStatus.REQUIRES_REVIEW and finding.matched_documents:
+                    continue
+                deficiencies.append(
+                    f"Resolve the {finding.requirement_code} evidence requirement ({finding.status.value})."
+                )
+        elif not rows or any(row.dispute_id != request.dispute_id for row in rows):
+            raise IdrPreparationBlocked("The selected A10 reviews are unavailable for this dispute and organization.")
+        else:
+            if any(row.stage != EvidenceStage.INITIATION.value or row.checklist_version != CHECKLIST_VERSION for row in rows):
+                raise IdrPreparationBlocked("Select an A10 initiation assessment using the current checklist.")
+            checklist = {
+                requirement.requirement_code: requirement
+                for requirement in get_evidence_checklist(stage=EvidenceStage.INITIATION)
+            }
+            reviewed_codes = {row.requirement_code for row in rows}
+            if len(reviewed_codes) != len(rows) or reviewed_codes - checklist.keys():
+                raise IdrPreparationBlocked("The A10 assessment contains conflicting or unknown review entries.")
+            required_codes = {code for code, requirement in checklist.items() if requirement.blocks_readiness}
+            deficiencies.extend(
+                f"Obtain an A10 review for {code}." for code in sorted(required_codes - reviewed_codes)
+            )
+            reviews = tuple(
+                EvidenceReviewReference(
+                    review_id=row.review_id, requirement_code=row.requirement_code, decision=row.decision,
+                    reviewed_by=row.reviewer_user_id, reviewed_at=row.reviewed_at,
+                )
+                for row in rows
+            )
+            deficiencies.extend(
+                f"Resolve the {review.requirement_code} evidence requirement ({review.decision})."
+                for review in reviews
+                if review.requirement_code in required_codes and review.decision != "SATISFIED"
+            )
+            for row in rows:
+                if row.decision != "SATISFIED":
+                    continue
+                try:
+                    document_ids = {UUID(source["document_id"]) for source in row.source_references}
+                except (KeyError, TypeError, ValueError):
+                    document_ids = set()
+                if not document_ids:
+                    deficiencies.append(f"Review {row.review_id} has no usable document references.")
+                for document_id in document_ids:
+                    review_dates[document_id] = min(review_dates.get(document_id, row.reviewed_at), row.reviewed_at)
     verified_exhibits, exhibit_deficiencies = verify_exhibits(
         db, references=request.exhibits, organization_id=authorized_organization_id,
         claim_id=claim_id, dispute_id=request.dispute_id,

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatClaimId } from "./claimDisplay.js";
 import ClaimDocuments from "./ClaimDocuments.jsx";
+import ClaimFinancialsStrategy from "./ClaimFinancialsStrategy.jsx";
+import ClaimIdrPreparation from "./ClaimIdrPreparation.jsx";
 import ClaimPathway from "./ClaimPathway.jsx";
 import ClaimVariance from "./ClaimVariance.jsx";
 import { adjustmentTotal, minorDecimal, remittanceSummary } from "./remittanceBreakdown.js";
@@ -747,12 +749,12 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
       tab={tab} onSelectTab={(next) => onNavigate("variance", next)}
       onGoToStage1={() => selectTab("Overview")} onOpenDocuments={() => setShowDocuments(true)}
       onUploadDocument={setUploadContext} documentRevision={documentRevision} />}
-    <ClaimPathway claim={claim} organizationId={org} active={stage === "pathway"} claimLines={lines}
+    <ClaimPathway key={claim.canonical_claim_id} claim={claim} organizationId={org} active={stage === "pathway"} claimLines={lines}
       analysisId={analysis?.analysis_id || claim.analysis_id}
       payer={payer} provider={providerName} serviceDate={date(source?.date_of_service ?? claim.date_of_service)}
       request={request} onUploadDocument={setUploadContext} documentRevision={documentRevision} />
-    {stage === "financials" && <section className="queue-panel claim-panel"><h2>4. Financials &amp; Strategy (A07 · A12 · A14 · A13)</h2><p className="analysis-result-note">Batching, consolidated financials, payer intelligence, and BATNA.</p></section>}
-    {stage === "idr" && <section className="queue-panel claim-panel"><h2>5. IDR Preparation (A15)</h2><p className="analysis-result-note">Draft IDR package, sign-off, and CRM export.</p></section>}
+    {stage === "financials" && <ClaimFinancialsStrategy key={claim.canonical_claim_id} claim={claim} analysis={analysis} organizationId={org} payer={payer} request={request} />}
+    {stage === "idr" && <ClaimIdrPreparation key={claim.canonical_claim_id} claim={claim} request={request} />}
     {showDocuments && <ClaimDocumentLibrary claim={claim} request={request} onClose={() => setShowDocuments(false)}
       onOpenPricing={() => { setShowDocuments(false); onNavigate("variance"); }} onUploaded={refreshDocuments}
       onContractExtracted={refreshDocuments} />}

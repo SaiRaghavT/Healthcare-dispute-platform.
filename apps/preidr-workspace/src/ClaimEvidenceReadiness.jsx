@@ -177,9 +177,10 @@ export default function ClaimEvidenceReadiness({ claim, payer, serviceDate, requ
         ].filter((g) => g.items.length > 0) : [{ title: "Checklist", items: visible }];
 
         return <div className="evidence-groups">
-          {groups.map((group, groupIndex) => {
+          {groups.map((group) => {
             const groupReady = group.items.filter((i) => i.status === "SATISFIED").length;
-            return <details key={group.title} className="evidence-group" open={groupIndex === 0}>
+            const hasPending = groupReady < group.items.length;
+            return <details key={group.title} className="evidence-group" open={hasPending && group.title === groups[0].title ? true : undefined}>
               <summary className="evidence-group-title">
                 <span>{group.title}</span>
                 <small>{groupReady} of {group.items.length} ready</small>
@@ -202,7 +203,6 @@ export default function ClaimEvidenceReadiness({ claim, payer, serviceDate, requ
                       <details className="evidence-item-details">
                         <summary>
                           <strong>{finding.title}</strong>
-                          {finding.blocks_readiness && finding.status !== "SATISFIED" && <span className="evidence-tag" data-kind="blocker">Blocker</span>}
                         </summary>
                         <div className="evidence-item-more">
                           <p>{finding.explanation}</p>
