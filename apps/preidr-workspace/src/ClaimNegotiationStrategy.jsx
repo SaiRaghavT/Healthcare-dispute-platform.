@@ -32,7 +32,7 @@ export default function ClaimNegotiationStrategy({ claim, analysis, organization
   const [costSuccess, setCostSuccess] = useState("");
   const [costFail, setCostFail] = useState("");
 
-  const [upstream, setUpstream] = useState({ a12: null, a05: null, a06: null, a04: null, a10: null, a14: null });
+  const [upstream, setUpstream] = useState({ a12: null, a05: null, a06: null, a04: null, a10: null });
   const [saved, setSaved] = useState(null);
   const [confidential, setConfidential] = useState(null);
   const [showFloor, setShowFloor] = useState(false);
@@ -42,7 +42,6 @@ export default function ClaimNegotiationStrategy({ claim, analysis, organization
 
   const [batchId, setBatchId] = useState(null);
   const currentId = claim.canonical_claim_id;
-  const payerId = claim.payer_organization_id;
   const disputeId = claim.linked_dispute_id;
   const currency = analysis?.financial?.currency || "USD";
   const strategyKey = batchId ? `preidr:a13:batch:${batchId}` : (currentId ? `preidr:a13:${currentId}` : null);
@@ -110,14 +109,6 @@ export default function ClaimNegotiationStrategy({ claim, analysis, organization
     setLoading(true);
     setError("");
 
-    let a14Ref = null;
-    try {
-      const rawA14 = payerId ? sessionStorage.getItem(`preidr:a14:${organizationId}:${payerId}`) : null;
-      if (rawA14) a14Ref = JSON.parse(rawA14);
-    } catch {
-      a14Ref = null;
-    }
-
     const loadCurrentA12 = async () => {
       const batchHistory = await request("/batching", { signal }).catch(() => []);
       const foundBatch = findClaimBatch(batchHistory, currentId)?.batch || null;
@@ -156,7 +147,7 @@ export default function ClaimNegotiationStrategy({ claim, analysis, organization
         request(`/evidence-readiness/canonical-claims/${anchorClaimId}/latest`, { signal }).catch(() => null),
       ]);
       if (signal.aborted) return;
-      setUpstream({ a12, a05, a06, a04, a10, a14: a14Ref });
+      setUpstream({ a12, a05, a06, a04, a10 });
       if (a12?.result?.total_underpayment_exposure && !proposedSettlement) {
         const expectedGross = a12.result.scenario_projections?.expected?.gross_projected_recovery;
         const rawVal = Number(expectedGross || a12.result.total_underpayment_exposure);
@@ -167,7 +158,7 @@ export default function ClaimNegotiationStrategy({ claim, analysis, organization
     });
 
     return () => controller.abort();
-  }, [currentId, organizationId, payerId, request]);
+  }, [currentId, organizationId, request]);
 
   useEffect(() => {
     setSaved(null);
@@ -233,9 +224,6 @@ export default function ClaimNegotiationStrategy({ claim, analysis, organization
         target_fraction: targetFraction.trim() || "0.85",
         a04_assessment_id: includeA04 ? (upstream.a04?.assessment_id || null) : null,
         a10_assessment_id: upstream.a10?.assessment_id || null,
-        a14_profile: upstream.a14?.profile_id && upstream.a14?.version
-          ? { profile_id: upstream.a14.profile_id, version: upstream.a14.version }
-          : null,
       };
       const path = saved
         ? `/negotiation-strategy/runs/${saved.strategy_id}/versions`

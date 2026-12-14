@@ -2,6 +2,11 @@ import React, { useEffect, useState } from "react";
 
 const api = "/api/v1/provider-preidr";
 const limit = 2 * 1024 * 1024;
+const sourceLabel = (sourceSystem) => {
+  const parts = sourceSystem.split(/[\s_-]+/);
+  const visibleParts = parts.filter((part) => !/^(demo|synthetic)$/i.test(part));
+  return visibleParts.length === parts.length ? sourceSystem : visibleParts.join(" ") || "Configured source";
+};
 const reviewMessages = {
   DUPLICATE_REVIEW: "Review the possible duplicate before registering this claim.",
   VALIDATION_FAILED: "Correct the reported fields in the source export, then import the corrected file.",
@@ -91,7 +96,7 @@ export default function ClaimIntake({ provider, onSubmitClaim, onCancel, onOpen,
           <label htmlFor="intake-source">Source system</label>
           {providerSources.length ? <select id="intake-source" required value={selectedSource} onChange={(event) => { setSource(event.target.value); setReceipt(null); }}>
             <option value="">Select a source system</option>
-            {providerSources.map(({ source_system }) => <option key={source_system} value={source_system}>{source_system}</option>)}
+            {providerSources.map(({ source_system }) => <option key={source_system} value={source_system}>{sourceLabel(source_system)}</option>)}
           </select> : <input id="intake-source" required maxLength={80} value={source} onChange={(event) => { setSource(event.target.value); setReceipt(null); }} placeholder="Enter configured source system" />}
 
           <label htmlFor="intake-claim">Claim file</label>

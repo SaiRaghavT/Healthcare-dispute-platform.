@@ -125,6 +125,7 @@ function BenchmarkForm({ candidate, benchmark, confirmPayerScope, documentRun, p
 export default function ClaimVariance({ claim, analysis, activeRemittance, payerName, providerName, serviceDate, claimLines, request, tab, onSelectTab, onGoToStage1, onOpenDocuments, onUploadDocument, documentRevision }) {
   const [saved, setSaved] = useState(null);
   const [denialSaved, setDenialSaved] = useState(null);
+  const [underpaymentRevealed, setUnderpaymentRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [candidate, setCandidate] = useState(null);
@@ -281,11 +282,12 @@ export default function ClaimVariance({ claim, analysis, activeRemittance, payer
 
     {tab === paymentTab && <>
       <PaymentVariance key={analysisId} analysis={analysis} analysisId={analysisId}
-        assessments={result?.items} claimLines={claimLines} loading={loading} loadFailed={Boolean(current?.error)}
+        assessments={underpaymentRevealed ? result?.items : []} claimLines={claimLines} loading={loading} loadFailed={Boolean(current?.error)}
         pricingVerifiedAt={pricingVerifiedAt}
         running={busy} onOpenAnalysis={onGoToStage1} onOpenPricing={() => selectTab(contractTab)}
         onRun={() => act(async () => {
           await request(paymentPath, { method: "POST", body: {} });
+          setUnderpaymentRevealed(true);
           reload();
         })} />
       <section className="queue-panel claim-panel" aria-label="Denial and adjustment reasons">

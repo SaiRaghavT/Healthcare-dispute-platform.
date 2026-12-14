@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { formatDocName } from "./claimDisplay.js";
 import { formatClaimId } from "./claimDisplay.js";
 import DocumentReview from "./DocumentReview.jsx";
 import { openContractSource } from "./openContractSource.js";
@@ -19,7 +20,7 @@ const label = (value) => value?.replaceAll("_", " ").toLowerCase() || "Unavailab
 const uploadedDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
 const documentCategory = (document) => categories.find(([code]) => code === document.document_type)?.[1] || label(document.document_type);
 
-export default function ClaimDocuments({ claim, request, onOpenPricing, uploadContext, onUploadClose, onUploaded, onContractExtracted }) {
+export default function ClaimDocuments({ claim, request, onOpenPricing, uploadContext, onUploadClose, onUploaded, onContractExtracted, onClose }) {
   const [documents, setDocuments] = useState(null);
   const [contractSources, setContractSources] = useState(null);
   const [sourceError, setSourceError] = useState("");
@@ -178,7 +179,10 @@ export default function ClaimDocuments({ claim, request, onOpenPricing, uploadCo
     {!uploadContext && <>
     <section className="queue-panel claim-panel document-list">
       <div className="claim-panel-heading"><div><h2>Claim documents</h2><p>Manage documents and review extracted values for this claim.</p></div>
-        <button className="primary-action" type="button" onClick={() => setUpload(true)} disabled={Boolean(busy)}>Upload document</button>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+          <button className="primary-action" type="button" onClick={() => setUpload(true)} disabled={Boolean(busy)}>Upload document</button>
+          {onClose && <button className="text-action document-close" type="button" aria-label="Close claim documents" onClick={onClose}>×</button>}
+        </div>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
@@ -190,7 +194,7 @@ export default function ClaimDocuments({ claim, request, onOpenPricing, uploadCo
                 const result = extraction(document);
                 const status = result?.processing_status || "NOT_PROCESSED";
                 return <tr key={document.document_id} className={document.document_id === newDocument ? "document-new" : undefined}>
-                  <th scope="row">{document.document_name}</th><td>{documentCategory(document)}</td>
+                  <th scope="row">{formatDocName(document.document_name)}</th><td>{documentCategory(document)}</td>
                   <td>{document.created_at ? uploadedDate.format(new Date(document.created_at)) : "Unavailable"}</td>
                   <td><span className={`claim-badge document-processing ${status.toLowerCase()}`}>{label(status)}</span></td>
                   <td><div className="document-row-actions">

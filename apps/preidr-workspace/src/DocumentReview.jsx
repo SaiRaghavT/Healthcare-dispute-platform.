@@ -11,7 +11,8 @@ function contractHighlights(preview) {
   return [...new Set([
     ...rates.slice(0, 3),
     lines.find((line) => /^payer\s*:/i.test(line)),
-    lines.find((line) => /^(?:demo )?provider\s*:/i.test(line)),
+    lines.find((line) => /^(?:(?:demo|synthetic)\s+)*provider\s*:/i.test(line))
+      ?.replace(/^(?:(?:demo|synthetic)\s+)+(?=provider\s*:)/i, ""),
     lines.find((line) => /^(?:effective|end|expiration) date\b/i.test(line)),
     lines.find((line) => /^amount basis\s*:/i.test(line)),
     lines.find((line) => /^applicability\s*:/i.test(line)),

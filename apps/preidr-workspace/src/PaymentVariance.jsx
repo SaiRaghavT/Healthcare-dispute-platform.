@@ -72,10 +72,12 @@ export default function PaymentVariance({
           {!loading && !running && !loadFailed && <p>{analysisId
             ? "Run the underpayment check when the contract rate is ready for comparison."
             : "Run Claim Analysis in Stage 1 to save the claim and remittance amounts."}</p>}
-          {analysisId && !loading && !running && !loadFailed && <button type="button" className="text-action" onClick={onOpenPricing}>Review contract pricing</button>}
         </>}
         {running && <p role="status">Checking the saved analysis for potential underpayment…</p>}
-        {!running && <div>
+        {!running && <div className="payment-outcome-actions">
+          {!selected && analysisId && !loading && !loadFailed && (
+            <button type="button" className="text-action" onClick={onOpenPricing}>Review contract pricing</button>
+          )}
           <button type="button" className="text-action" onClick={onOpenPathway}>Continue to Pathway &amp; Evidence</button>
         </div>}
       </section>
