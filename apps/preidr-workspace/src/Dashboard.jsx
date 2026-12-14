@@ -1,159 +1,216 @@
-import React, { useEffect, useMemo, useState } from "react";
+﻿import React, { useEffect, useState } from "react";
 import { formatClaimId } from "./claimDisplay.js";
 
-function formatMoney(reported) {
-  if (!reported || reported.amount == null) return "—";
-  const amount = Number(reported.amount);
-  const currency = reported.currency || "USD";
-  if (!Number.isFinite(amount)) return "—";
-  return new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
+const api = "/api/v1/provider-preidr";
+const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
+
+function displayDate(value) {
+  return value ? dateFormat.format(new Date(value)) : "—";
+}
+
+function money(value, currency) {
+  if (value == null || !currency) return "—";
+  return new Intl.NumberFormat("en-US", {
+    style: "currency", currency, maximumFractionDigits: 0,
+  }).format(value);
+}
+
+function claimAction(claim, deadline) {
+  if (!claim.a02_ready) return { stage: "Intake", blocker: "Remittance needed", action: "Review remittance", route: "intake", tab: "Remittance" };
+  if (!claim.analysis_status || claim.analysis_status === "NOT_ANALYZED") return { stage: "Analysis", blocker: "Analysis needed", action: "Assess claim", route: "intake" };
+  if (claim.analysis_status !== "COMPLETED") return { stage: "Analysis", blocker: "Analysis needs review", action: "Review analysis", route: "intake" };
+  return deadline
+    ? { stage: "Deadline review", blocker: null, action: "Review deadline", route: "pathway", tab: "Deadlines" }
+    : { stage: "Pathway review", blocker: "Deadline unverified", action: "Review eligibility", route: "pathway" };
 }
 
 export default function Dashboard({ providerId, onSessionExpired, onOpenQueue, onOpenClaim }) {
   const [data, setData] = useState(null);
-  const [claims, setClaims] = useState([]);
+  const [claims, setClaims] = useState(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [search, setSearch] = useState("");
+  const [payer, setPayer] = useState("");
+  const [stage, setStage] = useState("");
+  const [blocker, setBlocker] = useState("");
+  const [deadlineFilter, setDeadlineFilter] = useState("");
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(6);
 
   useEffect(() => {
     const controller = new AbortController();
-    const sumUrl = "/api/v1/provider-preidr/organizations/" + encodeURIComponent(providerId) + "/dashboard-summary";
-    const claimsUrl = `/api/v1/provider-preidr/registered-claims?provider_organization_id=${encodeURIComponent(providerId)}&limit=50&offset=0`;
-    Promise.all([
-      fetch(sumUrl, { signal: controller.signal, cache: "no-store" }),
-      fetch(claimsUrl, { signal: controller.signal, cache: "no-store" }),
-    ])
-      .then(async ([sumRes, claimsRes]) => {
-        if (controller.signal.aborted) return;
-        if (sumRes.status === 401 || claimsRes.status === 401) return onSessionExpired();
-        if (!sumRes.ok) throw new Error();
-        const json = await sumRes.json();
-        const claimsJson = claimsRes.ok ? await claimsRes.json() : { items: [] };
-        if (!json.registered_claim_summary) throw new Error();
-        if (!controller.signal.aborted) {
-          setData(json);
-          setClaims(claimsJson.items || []);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setError("Could not load the dashboard summary.");
-      });
+    const id = encodeURIComponent(providerId);
+    async function read(path) {
+      const response = await fetch(api + path, { signal: controller.signal, cache: "no-store" });
+      if (response.status === 401 && !controller.signal.aborted) onSessionExpired();
+      if (!response.ok) throw new Error("Could not load dashboard data.");
+      return response.json();
+    }
+    async function loadClaims() {
+      const records = [];
+      let offset = 0;
+      while (!controller.signal.aborted) {
+        const result = await read(`/registered-claims?provider_organization_id=${id}&limit=100&offset=${offset}`);
+        records.push(...result.items);
+        offset += result.items.length;
+        if (!result.items.length || offset >= result.total) break;
+      }
+      return records;
+    }
+    Promise.allSettled([read(`/organizations/${id}/dashboard-summary`), loadClaims()]).then(([summary, queue]) => {
+      if (controller.signal.aborted) return;
+      setData(summary.status === "fulfilled" ? summary.value : null);
+      setClaims(queue.status === "fulfilled" ? queue.value : null);
+      const failures = [
+        summary.status === "rejected" && "the dashboard summary",
+        queue.status === "rejected" && "the claims queue",
+      ].filter(Boolean);
+      setError(failures.length ? "Could not load " + failures.join(" or ") + "." : "");
+    });
     return () => controller.abort();
   }, [providerId, onSessionExpired, attempt]);
 
-  const summary = data?.registered_claim_summary;
   const metrics = data?.metrics;
-  const payers = data?.payer_breakdown?.length ? data.payer_breakdown : (data?.claim_inventory?.payers || []);
-  const totalClaims = summary?.total ?? 0;
-  const readyCount = summary?.with_accepted_remittance ?? 0;
-  const needsAction = Math.max(0, totalClaims - readyCount);
-  const allowedVal = Number(metrics?.total_allowed?.amount) || 0;
-  const paidVal = Number(metrics?.total_paid?.amount) || 0;
-  const paidShare = allowedVal > 0 ? `${Math.round((paidVal / allowedVal) * 100)}% of allowed` : "Payer payments";
-  const maxPayerCount = Math.max(...payers.map((p) => p.claim_count ?? p.count ?? 0), 1);
+  const coverage = metrics?.deadline_coverage;
+  const deadlines = coverage?.deadlines ?? [];
+  const deadlinesByClaim = new Map(deadlines.map((deadline) => [deadline.claim_id, deadline]));
+  const payerNames = new Map((data?.claim_inventory?.payers ?? []).map(({ id, name }) => [id, name]));
+  const rows = (claims ?? []).map((claim) => {
+    const deadline = deadlinesByClaim.get(claim.canonical_claim_id);
+    return {
+      claim, deadline,
+      id: formatClaimId(claim.external_claim_id || claim.source_claim_id) || claim.canonical_claim_id,
+      payer: claim.payer_name || payerNames.get(claim.payer_organization_id) || claim.payer_organization_id || "Unavailable",
+      ...claimAction(claim, deadline),
+    };
+  });
+  const query = search.trim().toLowerCase();
+  const filtered = rows.filter((row) =>
+    (!query || [row.id, row.payer, row.stage, row.blocker].some((value) => value?.toLowerCase().includes(query)))
+    && (!payer || row.payer === payer)
+    && (!stage || row.stage === stage)
+    && (!blocker || row.blocker === blocker)
+    && (!deadlineFilter || (deadlineFilter === "approaching"
+      ? row.deadline?.business_days_remaining >= 0 && row.deadline.business_days_remaining <= 7
+      : Boolean(coverage && !row.deadline))),
+  ).sort((left, right) => (left.deadline?.date ?? "9999").localeCompare(right.deadline?.date ?? "9999"));
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const currentPage = Math.min(page, pageCount - 1);
+  const firstRow = currentPage * pageSize;
+  const loading = !data && !claims && !error;
+  const payerSummary = data?.payer_breakdown ?? [];
+  const upcoming = deadlines.filter(({ business_days_remaining }) => business_days_remaining >= 0).slice(0, 4);
+  const missing = coverage ? coverage.unavailable_count + coverage.stale_count : null;
 
-  const attentionRows = useMemo(() => {
-    return claims
-      .filter((c) => !c.a02_ready || c.analysis_status !== "COMPLETED")
-      .slice(0, 5)
-      .map((c) => {
-        const hasRem = Boolean(c.a02_ready);
-        return {
-          claim: c,
-          id: formatClaimId(c.external_claim_id || c.source_claim_id),
-          action: hasRem ? "Run claim analysis (A02)" : "Link remittance",
-          status: hasRem ? "Ready for analysis" : "Needs remittance",
-          tone: hasRem ? "is-blue" : "is-amber",
-        };
-      });
-  }, [claims]);
+  function changeFilter(setter, value) {
+    setter(value);
+    setPage(0);
+  }
 
-  return (
-    <div className="dash-root">
-      {error && (
-        <p className="error" role="alert">
-          {error} <button type="button" onClick={() => { setError(""); setAttempt((v) => v + 1); }}>Retry</button>
-        </p>
-      )}
-      <section className="dash-headlines" aria-label="Dashboard KPIs">
-        <article className="dash-kpi">
-          <span className="dash-kpi-top">Total claims</span>
-          <strong>{summary ? totalClaims : "—"}</strong>
-          <small>Registered in queue</small>
-        </article>
-        <article className="dash-kpi">
-          <span className="dash-kpi-top">Total billed</span>
-          <strong>{formatMoney(metrics?.total_billed)}</strong>
-          <small>Submitted charges</small>
-        </article>
-        <article className="dash-kpi">
-          <span className="dash-kpi-top">Payer paid</span>
-          <strong>{formatMoney(metrics?.total_paid)}</strong>
-          <small>{paidShare}</small>
-        </article>
-        <article className="dash-kpi">
-          <span className="dash-kpi-top">Potential recovery</span>
-          <strong>{formatMoney(metrics?.total_allowed_shortfall)}</strong>
-          <small>Allowed shortfall</small>
-        </article>
-        <article className="dash-kpi">
-          <span className="dash-kpi-top">Needs action</span>
-          <strong>{summary ? needsAction : "—"}</strong>
-          <small>{readyCount} with accepted remittance</small>
-        </article>
+  function filterSelect(label, value, setter, options) {
+    return <select aria-label={label} value={value} onChange={(event) => changeFilter(setter, event.target.value)}>
+      <option value="">{label}: All</option>
+      {options.map((option) => <option key={option} value={option}>{option}</option>)}
+    </select>;
+  }
+
+  return <div className="dash-root preidr-triage">
+    <div className="preidr-triage-header">
+      <button className="primary-action" type="button" onClick={onOpenQueue}>Open Claims Queue</button>
+    </div>
+    {error && <p className="error" role="alert">{error} <button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry</button></p>}
+    {loading && <p role="status">Loading dashboard…</p>}
+    <section className="dash-headlines" aria-label="Claims requiring attention">
+      {[
+        ["Verified deadlines approaching", coverage?.approaching_count, "Next 7 business days", "approaching"],
+        ["Deadline evidence missing", missing, "Includes stale or unverified dates", "unverified"],
+        ["Blocking evidence gaps", null, "Review in the claim workspace"],
+        ["Packages awaiting sign-off", null, "Organization count unavailable"],
+      ].map(([title, count, note, filter]) => {
+        const content = <><span className="dash-kpi-top">{title}</span><strong>{count ?? "—"}</strong><small>{note}</small></>;
+        return filter
+          ? <button className="dash-kpi" type="button" key={title} disabled={!coverage || !claims}
+              aria-pressed={deadlineFilter === filter} onClick={() => changeFilter(setDeadlineFilter, deadlineFilter === filter ? "" : filter)}>{content}</button>
+          : <article className="dash-kpi" key={title}>{content}</article>;
+      })}
+    </section>
+    <div className="preidr-triage-grid">
+      <section className="dash-panel">
+        <header className="dash-panel-head">
+          <div><h2>Claims Requiring Attention</h2><small>Claims with upcoming deadlines, blockers, or next actions</small></div>
+          {claims && <span className="dash-badge is-blue" role="status">{filtered.length} claims</span>}
+        </header>
+        <div className="preidr-triage-filters">
+          <input type="search" aria-label="Search claims" placeholder="Search by claim ID, payer, or blocker" value={search}
+            onChange={(event) => changeFilter(setSearch, event.target.value)} />
+          {filterSelect("Payer", payer, setPayer, [...new Set(rows.map((row) => row.payer))].sort())}
+          {filterSelect("Stage", stage, setStage, ["Intake", "Analysis", "Deadline review", "Pathway review"])}
+          {filterSelect("Blocker", blocker, setBlocker, ["Remittance needed", "Analysis needed", "Analysis needs review", "Deadline unverified"])}
+          <select aria-label="Deadline" value={deadlineFilter} onChange={(event) => changeFilter(setDeadlineFilter, event.target.value)}>
+            <option value="">Deadline: All</option><option value="approaching">Next 7 business days</option><option value="unverified">Unverified</option>
+          </select>
+        </div>
+        {filtered.length > 0 ? <>
+          <div className="queue-table" role="region" aria-label="Claims requiring attention" tabIndex={0}>
+            <table>
+              <thead><tr>{["Claim ID", "Payer", "Service date", "Current stage", "Next deadline", "Primary blocker", "Next action"].map((title) =>
+                <th key={title} scope="col">{title}</th>)}</tr></thead>
+              <tbody>{filtered.slice(firstRow, firstRow + pageSize).map((row) => <tr key={row.claim.canonical_claim_id}>
+                <th scope="row"><button type="button" className="preidr-triage-link" onClick={() => onOpenClaim(row.claim)}>{row.id}</button></th>
+                <td>{row.payer}</td>
+                <td>{displayDate(row.claim.date_of_service)}</td>
+                <td><span className="dash-badge is-blue">{row.stage}</span></td>
+                <td>{row.deadline ? <>{displayDate(row.deadline.date)}<small className="preidr-deadline-name">{row.deadline.name}</small></>
+                  : coverage ? <span className="dash-badge is-amber">Unverified</span> : "Unavailable"}</td>
+                <td>{row.blocker ?? "—"}</td>
+                <td><button type="button" className="preidr-triage-action" onClick={() => onOpenClaim(row.claim, row.route, row.tab)}>{row.action}</button></td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+          <div className="preidr-triage-pagination">
+            <span>{firstRow + 1}–{Math.min(firstRow + pageSize, filtered.length)} of {filtered.length} claims</span>
+            <label>Rows per page <select value={pageSize} onChange={(event) => changeFilter(setPageSize, Number(event.target.value))}>
+              {[6, 12, 24].map((size) => <option key={size}>{size}</option>)}</select></label>
+            <button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button>
+            <button type="button" disabled={currentPage + 1 >= pageCount} onClick={() => setPage(currentPage + 1)}>Next</button>
+          </div>
+        </> : claims && <p className="dash-empty">{claims.length ? "No claims match these filters." : "No registered claims."}</p>}
       </section>
-
-      <section className="dash-grid" aria-label="Dashboard details">
-        <article className="dash-panel">
-          <header className="dash-panel-head">
-            <div><h3>Needs attention</h3><small>Claims waiting on remittance or analysis</small></div>
-            <button type="button" className="text-action" onClick={onOpenQueue}>Open Claims Queue</button>
-          </header>
-          {attentionRows.length === 0 ? (
-            <p className="dash-empty">All registered claims have an accepted remittance and completed A02 analysis.</p>
-          ) : (
-            <ul className="dash-worklist">
-              {attentionRows.map((item) => (
-                <li key={item.claim.canonical_claim_id}>
-                  <button type="button" className="dash-work-row" onClick={() => onOpenClaim?.(item.claim)}>
-                    <span className="dash-avatar" aria-hidden="true">{(item.id || "C").slice(0, 2).toUpperCase()}</span>
-                    <span className="dash-work-main">
-                      <strong>{item.id}</strong>
-                      <small>{item.action}{item.claim.billed_amount != null ? ` · ${formatMoney({ amount: item.claim.billed_amount, currency: item.claim.currency })}` : ""}</small>
-                    </span>
-                    <span className={`dash-badge ${item.tone}`}>{item.status}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </article>
-
-        <article className="dash-panel">
-          <header className="dash-panel-head">
-            <div><h3>By insurance company</h3><small>Claims and unpaid gap per insurer</small></div>
-            <span className="dash-badge is-blue">{payers.length} {payers.length === 1 ? "insurer" : "insurers"}</span>
-          </header>
-          {payers.length === 0 ? (
-            <p className="dash-empty">No insurance company breakdown available yet.</p>
-          ) : (
-            <div className="queue-table" tabIndex={0} role="region" aria-label="Claims by insurance company">
-              <table>
-                <thead><tr><th scope="col">Insurance company</th><th scope="col">Claims</th><th scope="col" className="era-number">Unpaid gap</th></tr></thead>
-                <tbody>{payers.slice(0, 6).map((p) => {
-                  const count = p.claim_count ?? p.count ?? 0;
-                  const name = p.payer_name || p.name || p.id || "Unknown";
-                  return <tr key={p.id || name}>
-                    <th scope="row">{name}</th>
-                    <td>{count}</td>
-                    <td className="era-number">{formatMoney(p.total_allowed_shortfall)}</td>
-                  </tr>;
-                })}</tbody>
-              </table>
-            </div>
-          )}
-        </article>
+      <section className="dash-panel preidr-deadlines">
+        <header className="dash-panel-head"><div><h2>Upcoming Deadlines</h2><small>Next milestones with reviewed evidence</small></div></header>
+        {coverage ? <>
+          <h3 className="dash-badge is-green">Verified deadlines</h3>
+          {upcoming.length ? <ul className="preidr-deadline-list">{upcoming.map((deadline) => {
+            const claim = rows.find((row) => row.claim.canonical_claim_id === deadline.claim_id)?.claim;
+            return <li key={deadline.claim_id}><strong>{displayDate(deadline.date)}</strong><div>{deadline.name}<br />
+              {claim ? <button type="button" className="preidr-triage-link" onClick={() => onOpenClaim(claim, "pathway", "Deadlines")}>{formatClaimId(deadline.claim_label)}</button>
+                : formatClaimId(deadline.claim_label)}</div></li>;
+          })}</ul> : <p className="dash-empty">No upcoming verified deadlines.</p>}
+          <h3 className="dash-badge is-amber">Needs verification ({missing})</h3>
+          {missing > 0 && claims && <button className="preidr-triage-link" type="button" onClick={() => changeFilter(setDeadlineFilter, "unverified")}>View claims with unverified deadlines</button>}
+        </> : !loading && <p className="dash-empty">Deadline information is unavailable.</p>}
       </section>
     </div>
-  );
+    <div className="dash-grid">
+      <section className="dash-panel">
+        <header className="dash-panel-head"><div><h2>Financial Summary</h2><small>Organization totals{metrics?.currency && ` · ${metrics.currency}`}</small></div></header>
+        <dl className="preidr-financial-summary">
+          {[
+            ["Registered claims", data?.registered_claim_summary?.total],
+            ["Total billed", money(metrics?.total_billed, metrics?.currency)],
+            ["Payer paid", money(metrics?.total_paid, metrics?.currency)],
+            ["Allowed-to-paid gap", money(metrics?.total_allowed_shortfall, metrics?.currency)],
+          ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? "—"}</dd></div>)}
+        </dl>
+      </section>
+      <section className="dash-panel">
+        <header className="dash-panel-head"><div><h2>Payer Summary</h2><small>Claims and allowed-to-paid gap by payer</small></div></header>
+        {payerSummary.length ? <div className="queue-table" role="region" aria-label="Payer summary" tabIndex={0}><table>
+          <thead><tr><th scope="col">Payer</th><th scope="col">Claims</th><th scope="col">Allowed-to-paid gap</th></tr></thead>
+          <tbody>{payerSummary.slice(0, 6).map((item, index) => <tr key={index}><th scope="row">{item.payer_name}</th>
+            <td>{item.claim_count}</td><td>{money(item.total_allowed_shortfall, item.currency)}</td></tr>)}</tbody>
+        </table></div> : !loading && <p className="dash-empty">{data ? "No payer breakdown available." : "Payer summary is unavailable."}</p>}
+      </section>
+    </div>
+  </div>;
 }

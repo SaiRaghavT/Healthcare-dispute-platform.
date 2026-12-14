@@ -6968,3 +6968,137 @@ label {
     animation: cf-fill-x .65s cubic-bezier(.22, 1, .36, 1) .2s both;
   }
 }
+
+/* Pre-IDR dashboard work queue */
+.preidr-triage-header {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.preidr-triage .dash-kpi {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.preidr-triage .dash-kpi[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+
+.preidr-triage-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
+  gap: 1rem;
+}
+
+.preidr-triage .dash-panel {
+  min-width: 0;
+}
+
+.preidr-triage .dash-panel-head h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.preidr-triage-filters,
+.preidr-triage-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+
+.preidr-triage-filters input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.preidr-triage-filters select {
+  max-width: 12rem;
+}
+
+.preidr-triage-filters input,
+.preidr-triage select,
+.preidr-triage-pagination button,
+.preidr-triage-action {
+  padding: .3rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.preidr-triage-action {
+  border-color: var(--accent);
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.preidr-triage-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.preidr-triage-pagination > span {
+  margin-inline-end: auto;
+}
+
+.preidr-deadline-name {
+  display: block;
+  color: var(--dim);
+}
+
+.preidr-deadlines > h3 {
+  border-radius: .35rem;
+  margin: 0;
+  padding: .4rem .6rem;
+}
+
+.preidr-deadline-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.preidr-deadline-list li {
+  display: grid;
+  grid-template-columns: minmax(6rem, auto) 1fr;
+  align-items: center;
+  gap: .65rem;
+  padding: .6rem .25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.preidr-financial-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  margin: 0;
+}
+
+.preidr-financial-summary > div {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: .35rem;
+  padding: .65rem;
+  border-inline-start: 1px solid var(--line);
+}
+
+.preidr-financial-summary dd {
+  margin: 0;
+  font-weight: 700;
+  font-size: 1.2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 76rem) {
+  .preidr-triage-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

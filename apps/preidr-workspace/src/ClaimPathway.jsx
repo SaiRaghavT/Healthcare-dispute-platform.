@@ -572,8 +572,8 @@ function Deadlines({ eligibility, evidence, result, loading, running, claimId, d
   </section>;
 }
 
-export default function ClaimPathway({ claim, organizationId, active, analysisId, claimLines, payer, provider, serviceDate, request, onUploadDocument, documentRevision }) {
-  const [tab, setTab] = useState(tabs[0]);
+export default function ClaimPathway({ claim, organizationId, active, analysisId, claimLines, payer, provider, serviceDate, request, onUploadDocument, documentRevision, initialTab }) {
+  const [tab, setTab] = useState(() => tabs.includes(initialTab) ? initialTab : tabs[0]);
   const [eligibility, setEligibility] = useState(null);
   const [eligibilityLoadFailed, setEligibilityLoadFailed] = useState(false);
   const [payment, setPayment] = useState(null);
@@ -588,7 +588,7 @@ export default function ClaimPathway({ claim, organizationId, active, analysisId
   const id = claim.canonical_claim_id;
   const eligibilityPath = `/federal-idr/canonical-claims/${id}`;
   const deadlinePath = `/deadline-intelligence/claims/${id}`;
-  const disputeId = claim.dispute_id;
+  const disputeId = claim.linked_dispute_id ?? claim.dispute_id;
 
   useEffect(() => {
     if (!active || tab !== tabs[0]) return;

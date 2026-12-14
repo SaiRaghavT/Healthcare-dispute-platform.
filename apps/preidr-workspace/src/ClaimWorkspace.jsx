@@ -749,7 +749,7 @@ export default function ClaimWorkspace({ claim, providerName, csrfToken, onSessi
       tab={tab} onSelectTab={(next) => onNavigate("variance", next)}
       onGoToStage1={() => selectTab("Overview")} onOpenDocuments={() => setShowDocuments(true)}
       onUploadDocument={setUploadContext} documentRevision={documentRevision} />}
-    <ClaimPathway key={claim.canonical_claim_id} claim={claim} organizationId={org} active={stage === "pathway"} claimLines={lines}
+    <ClaimPathway key={claim.canonical_claim_id} claim={claim} organizationId={org} active={stage === "pathway"} claimLines={lines} initialTab={tab}
       analysisId={analysis?.analysis_id || claim.analysis_id}
       payer={payer} provider={providerName} serviceDate={date(source?.date_of_service ?? claim.date_of_service)}
       request={request} onUploadDocument={setUploadContext} documentRevision={documentRevision} />
