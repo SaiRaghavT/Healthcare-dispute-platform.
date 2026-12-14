@@ -1,7 +1,7 @@
 # Standardized local development startup for Healthcare-dispute-platform
 # Standard ports:
 #   - OIDC Dev Server : http://127.0.0.1:8081
-#   - FastAPI Backend : http://127.0.0.1:8010
+#   - FastAPI Backend : http://127.0.0.1:8000
 #   - Pre-IDR Engine  : http://localhost:5174
 #   - Payer CRM       : http://localhost:5175
 
@@ -36,14 +36,14 @@ if (-not (Test-PortListening 8081)) {
 }
 Wait-HttpReady 'http://127.0.0.1:8081/health' 'OIDC Dev Server'
 
-if (-not (Test-PortListening 8010)) {
+if (-not (Test-PortListening 8000)) {
     $env:APP_ENV = 'development'
-    Start-Process -FilePath $PythonExe -ArgumentList '-m', 'uvicorn', 'backend.app.main:app', '--host', '127.0.0.1', '--port', '8010' -WorkingDirectory $RootDir
-    Write-Host 'Started FastAPI Backend on http://127.0.0.1:8010'
+    Start-Process -FilePath $PythonExe -ArgumentList '-m', 'uvicorn', 'backend.app.main:app', '--host', '127.0.0.1', '--port', '8000' -WorkingDirectory $RootDir
+    Write-Host 'Started FastAPI Backend on http://127.0.0.1:8000'
 } else {
-    Write-Host 'FastAPI Backend already listening on port 8010'
+    Write-Host 'FastAPI Backend already listening on port 8000'
 }
-Wait-HttpReady 'http://127.0.0.1:8010/health' 'FastAPI Backend'
+Wait-HttpReady 'http://127.0.0.1:8000/health' 'FastAPI Backend'
 
 if (-not (Test-PortListening 5174)) {
     Start-Process -FilePath 'npm.cmd' -ArgumentList 'run', 'dev' -WorkingDirectory (Join-Path $RootDir 'apps\preidr-engine')

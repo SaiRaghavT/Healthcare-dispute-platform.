@@ -28,8 +28,8 @@ const APP_INFO = {
 }
 
 const DEFAULT_FORM_STATE = {
-  preidr: { username: 'preidr_admin', password: '', showPassword: false },
-  crm: { username: 'crm_admin', password: '', showPassword: false },
+  preidr: { username: 'admin@gmail.com', password: '', showPassword: false },
+  crm: { username: 'admin@gmail.com', password: '', showPassword: false },
 }
 
 export default function SplitLoginScreen({

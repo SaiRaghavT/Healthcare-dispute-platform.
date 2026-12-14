@@ -11,6 +11,179 @@
   line-height: 1.45;
 }
 
+.lc-shell.preidr-compact .lc-brand {
+  height: 3.1rem;
+  align-items: center;
+  border-bottom: 1px solid rgba(255,255,255,.12);
+  padding: 0 0.35rem 0.8rem;
+}
+
+.lc-shell.preidr-compact .lc-brand strong {
+  color: #fff;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 17px;
+}
+
+.lc-shell.preidr-compact .lc-sidebar nav {
+  margin-top: 1.25rem;
+}
+
+.lc-shell.preidr-compact .lc-sidebar nav button {
+  min-height: 3rem;
+  display: flex;
+  align-items: center;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.lc-shell.preidr-compact .lc-topbar {
+  min-height: 3.8rem;
+  justify-content: space-between;
+}
+
+.lc-shell.preidr-compact .lc-topbar h1 {
+  display: none;
+}
+
+.lc-shell.preidr-compact .lc-top-actions {
+  margin-left: auto;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.lc-shell.preidr-compact .lc-content {
+  padding-top: 1.45rem;
+}
+
+.preidr-page-title {
+  margin: 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 38px;
+  line-height: 1.05;
+  color: #111a2e;
+}
+
+.preidr-tenant {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 16px;
+  font-weight: 700;
+  color: #17366f;
+  margin-right: 0.25rem;
+}
+
+.preidr-dashboard-subtitle {
+  margin: -0.35rem 0 -0.15rem;
+  color: #536171;
+  font-size: 16px;
+}
+
+.lc-shell.preidr-compact .preidr-kpi {
+  min-height: 8.7rem;
+  border: 1px solid #dce3ec;
+  box-shadow: 0 1px 3px rgba(24,45,80,.06);
+}
+
+.lc-shell.preidr-compact .preidr-kpi strong {
+  color: #9d4a13;
+  font-size: 31px;
+}
+
+.lc-shell.preidr-compact .lc-metrics.preidr-metrics-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.preidr-attention-panel {
+  margin-top: 0.15rem;
+}
+
+.preidr-filter-grid {
+  display: grid;
+  grid-template-columns: 1.4fr .9fr .9fr;
+  gap: 0.8rem;
+  align-items: end;
+  padding: 0.75rem;
+  margin-bottom: 1rem;
+  background: #f7f9fb;
+  border: 1px solid #edf0f4;
+  border-radius: 0.55rem;
+}
+
+.preidr-filter-grid label {
+  display: grid;
+  gap: 0.45rem;
+  font-weight: 700;
+  color: #26364b;
+}
+
+.preidr-filter-grid input,
+.preidr-filter-grid select {
+  height: 2.55rem;
+  border: 1px solid #d6dde6;
+  border-radius: 0.45rem;
+  background: #fff;
+  padding: 0 .75rem;
+}
+
+.preidr-due {
+  display: inline-block;
+  margin: .15rem 0;
+  padding: .08rem .38rem;
+  border-radius: .25rem;
+  background: #fff0dd;
+  color: #9a4a14;
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.preidr-claims-panel {
+  padding: 1.25rem;
+}
+
+.preidr-claims-filter {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr 1.45fr auto auto;
+  align-items: end;
+  gap: .7rem;
+  margin-bottom: 1rem;
+  padding: .75rem;
+  border: 1px solid #edf0f4;
+  border-radius: .55rem;
+  background: #f7f9fb;
+}
+
+.preidr-claims-filter label {
+  display: grid;
+  gap: .35rem;
+  font-weight: 700;
+  color: #26364b;
+}
+
+.preidr-claims-filter label:nth-child(3) {
+  grid-template-columns: 1fr 1rem 1fr;
+  align-items: center;
+  column-gap: .35rem;
+}
+
+.preidr-claims-filter label:nth-child(3)::before {
+  content: "Encounter date";
+  grid-column: 1 / -1;
+}
+
+.preidr-claims-filter input,
+.preidr-claims-filter select {
+  width: 100%;
+  height: 2.55rem;
+  border: 1px solid #d6dde6;
+  border-radius: .45rem;
+  background: #fff;
+  padding: 0 .75rem;
+}
+
+.preidr-claims-table tbody tr:hover {
+  background: #f7f9fc;
+}
+
 .lc-shell.preidr-compact .lc-sidebar {
   flex: 0 0 228px;
   padding: 1rem 0.85rem;
