@@ -4753,45 +4753,6 @@ label {
   }
 }
 
-.dash-kpi-exposure strong {
-  color: #b45309;
-}
-
-.dash-days-pill {
-  display: inline-block;
-  margin-left: .4rem;
-  padding: .1rem .45rem;
-  border-radius: 999px;
-  font-size: .72rem;
-  font-weight: 700;
-  background: #fffbeb;
-  border: 1px solid #f0c987;
-  color: #b45309;
-  vertical-align: middle;
-}
-
-.dash-payer-active {
-  background: #f5f7ff;
-}
-
-.queue-table button.dash-payer-text-btn {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  padding: 0;
-  font: inherit;
-  font-weight: 600;
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
-}
-
-.queue-table button.dash-payer-text-btn:hover {
-  background: transparent;
-  color: var(--accent);
-}
-
 .document-drawer-body {
   position: relative;
 }
@@ -8641,45 +8602,6 @@ label {
   }
 }
 
-.dash-kpi-exposure strong {
-  color: #b45309;
-}
-
-.dash-days-pill {
-  display: inline-block;
-  margin-left: .4rem;
-  padding: .1rem .45rem;
-  border-radius: 999px;
-  font-size: .72rem;
-  font-weight: 700;
-  background: #fffbeb;
-  border: 1px solid #f0c987;
-  color: #b45309;
-  vertical-align: middle;
-}
-
-.dash-payer-active {
-  background: #f5f7ff;
-}
-
-.queue-table button.dash-payer-text-btn {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  padding: 0;
-  font: inherit;
-  font-weight: 600;
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
-}
-
-.queue-table button.dash-payer-text-btn:hover {
-  background: transparent;
-  color: var(--accent);
-}
-
 .document-drawer-body {
   position: relative;
 }
@@ -9099,16 +9021,10 @@ label {
 }
 
 /* Subtle executive motion & transitions */
-.dash-kpi,
 .idr-step,
 .idr-section-card,
 .idr-action-card {
   transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease, background-color .18s ease;
-}
-
-.dash-kpi:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 20px rgba(15, 23, 42, .06);
 }
 
 .workspace-sidebar nav button {
@@ -9128,19 +9044,6 @@ label {
   .login-steps li:nth-child(3) { animation-delay: .1s; }
   .login-steps li:nth-child(4) { animation-delay: .15s; }
   .login-steps li:nth-child(5) { animation-delay: .2s; }
-
-  .dash-kpi {
-    animation: cf-card-enter .34s cubic-bezier(.22, 1, .36, 1) both;
-  }
-
-  .dash-kpi:nth-child(2) { animation-delay: .05s; }
-  .dash-kpi:nth-child(3) { animation-delay: .1s; }
-  .dash-kpi:nth-child(4) { animation-delay: .15s; }
-
-  .dashboard-underpayment-track > span {
-    transform-origin: left center;
-    animation: cf-fill-x .6s cubic-bezier(.22, 1, .36, 1) .15s both;
-  }
 
   .claim-panel {
     animation: cf-card-enter .25s ease-out both;
