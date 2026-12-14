@@ -31,6 +31,10 @@
   overflow-wrap: anywhere;
 }
 
+.preidr-triage .dash-kpi.dash-kpi-exposure strong {
+  color: #b45309;
+}
+
 .preidr-triage .dash-kpi-top {
   color: var(--dim);
   font-weight: 600;
@@ -184,6 +188,25 @@
 
 .dashboard-claims button.dashboard-claim-id:hover {
   text-decoration: underline;
+}
+
+.preidr-triage .queue-table button.dash-payer-text-btn {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  box-shadow: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.preidr-triage .queue-table button.dash-payer-text-btn:hover {
+  background: transparent;
+  color: var(--accent);
 }
 
 .dashboard-deadline {
