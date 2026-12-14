@@ -823,13 +823,21 @@ def _critical_deadline_coverage(db, provider_id):
         return None
     return dict(db.execute(text("""
         WITH inventory AS (
-            SELECT canonical_claim_id FROM public.canonical_claim
-            WHERE provider_organization_id = :provider_id
+            SELECT DISTINCT ON (cc.source_system, cc.source_claim_id)
+                   cc.canonical_claim_id,
+                   COALESCE(cc.normalized_claim->'selected_business_identifier'->>'value', cc.source_claim_id) AS claim_label,
+                   intake.linked_dispute_id
+            FROM public.canonical_claim cc
+            LEFT JOIN public.claim_intake intake ON intake.intake_id = cc.intake_id
+              AND intake.provider_organization_id = cc.provider_organization_id
+            WHERE cc.provider_organization_id = :provider_id
+            ORDER BY cc.source_system, cc.source_claim_id, cc.registration_version DESC, cc.canonical_claim_id
         ), latest AS (
             SELECT DISTINCT ON (a.canonical_claim_id)
-                   a.canonical_claim_id, a.created_at, a.result
+                   a.canonical_claim_id, inventory.claim_label, a.created_at, a.result
             FROM public.a06_deadline_assessment a
             JOIN inventory USING (canonical_claim_id)
+            WHERE a.inputs->>'dispute_id' IS NOT DISTINCT FROM CAST(inventory.linked_dispute_id AS text)
             ORDER BY a.canonical_claim_id, a.created_at DESC, a.assessment_id DESC
         ), freshness AS (
             SELECT *, result->>'as_of_date' IS DISTINCT FROM
@@ -856,6 +864,16 @@ def _critical_deadline_coverage(db, provider_id):
         SELECT CASE WHEN COUNT(*) > 0 THEN
                    COUNT(*) FILTER (WHERE result->>'overall_urgency' = 'CRITICAL') END AS critical_count,
                COUNT(*) AS assessed_count,
+               COUNT(*) FILTER (
+                   WHERE CAST(result->>'business_days_to_next_deadline' AS integer) BETWEEN 0 AND 7
+               ) AS approaching_count,
+               COALESCE(jsonb_agg(jsonb_build_object(
+                   'claim_id', canonical_claim_id,
+                   'claim_label', claim_label,
+                   'name', result->>'next_deadline_name',
+                   'date', result->>'next_deadline_date',
+                   'business_days_remaining', result->'business_days_to_next_deadline'
+               ) ORDER BY result->>'next_deadline_date', canonical_claim_id), '[]'::jsonb) AS deadlines,
                (SELECT COUNT(*) FROM freshness WHERE stale) AS stale_count,
                (SELECT COUNT(*) FROM inventory) - COUNT(*)
                  - (SELECT COUNT(*) FROM freshness WHERE stale) AS unavailable_count

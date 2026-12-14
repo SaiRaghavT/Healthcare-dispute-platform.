@@ -16,7 +16,7 @@ const storySteps = [
   ["evidence", "Reduce invalid filing", "Check pathway, timing and batching first."],
   ["payment", "Convert outcomes to cash", "Track every award through to payment."],
 ];
-const pageTitles = { dashboard: "Dashboard", queue: "Claims Queue", intake: "Import claim", claim: "Claim Workspace", notFound: "Page not found" };
+const pageTitles = { dashboard: "Pre-IDR Dashboard", queue: "Claims Queue", intake: "Import claim", claim: "Claim Workspace", notFound: "Page not found" };
 const stageIcons = { variance: "recovery", pathway: "deadlines", financials: "payment", idr: "evidence" };
 const unavailable = "The sign-in service is unavailable. Try again shortly.";
 
@@ -226,10 +226,10 @@ function App() {
     return data;
   }
 
-  function openClaim(claim) {
+  function openClaim(claim, stage = page === "stage" ? claimStage : "intake", tab) {
     if (claim.provider_organization_id !== activeProvider?.id) return;
     setError("");
-    navigate({ page: "claim", claimId: claim.canonical_claim_id, stage: page === "stage" ? claimStage : "intake" }, claim);
+    navigate({ page: "claim", claimId: claim.canonical_claim_id, stage, tab }, claim);
   }
 
   function openImportedClaim(id) {

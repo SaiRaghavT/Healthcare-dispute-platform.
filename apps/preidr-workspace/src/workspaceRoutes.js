@@ -7,6 +7,7 @@ const claimViews = {
   "contract-pricing": { stage: "variance", tab: "Contract & Pricing" },
   "payment-variance": { stage: "variance", tab: "Payment Variance" },
   evidence: { stage: "pathway", tab: null },
+  deadlines: { stage: "pathway", tab: "Deadlines" },
   financials: { stage: "financials", tab: null },
   "idr-preparation": { stage: "idr", tab: null },
 };
